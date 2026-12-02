@@ -15,7 +15,7 @@ metrics, and CLI/logging.
 
 ## Backlog
 - [x] Minimal OS syscall shims (`os_darwin.S`, `os_linux.S`) + `mako_hex_encode_u64` + `mako_cstr_len_bounded` + 100% Z3 proofs
-- [ ] `src/utilities/fmt/`: decimal u64/i64 encode & strict parse (`mako_u64_to_dec`, `mako_dec_to_u64`), hex byte-slice encode/decode (`mako_hex_encode`, `mako_hex_decode`) + Z3 round-trip proofs
+- [x] `src/utilities/fmt/`: decimal u64/i64 encode & strict parse (`mako_u64_to_dec`, `mako_dec_to_u64`), hex byte-slice encode/decode (`mako_hex_encode`, `mako_hex_decode`) + Z3 round-trip proofs
 - [ ] `src/utilities/io/`: `IoVtable` dispatcher, bounded ring buffer (`mako_ring_push`, `mako_ring_pop`), Darwin `kqueue`/`kevent` & POSIX socket shims (`socket`, `bind`, `listen`, `accept`, `connect`, `setsockopt`, `fcntl`, `close`, `kqueue`, `kevent`) + Z3 ring-buffer proofs
 - [ ] `src/utilities/time/`: 200 ms Base L2 slot clock (`mako_slot_next`, `mako_seal_deadline` at +150 ms) with overflow-safe Z3 proofs
 - [ ] `src/utilities/net/`: non-blocking TCP listener/connection state machine and UDP datagram framing over `IoVtable`
@@ -28,3 +28,4 @@ metrics, and CLI/logging.
 
 ## Log
 - 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).
+- 2026-12-02: Landed `src/utilities/fmt/{hex_slice,dec,fmt_test}.S` (`mako_hex_decode_nibble`, `mako_hex_encode`, `mako_hex_decode`, `mako_u64_divmod10`, `mako_u64_mul10_add`, `mako_u64_to_dec`, `mako_dec_to_u64`, `mako_i64_to_dec`, `mako_dec_to_i64`) + 100% Z3 proofs & 4096-iter round-trip fuzz.
