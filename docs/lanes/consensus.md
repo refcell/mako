@@ -12,9 +12,12 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
   injected `IoVtable` so the entire CL runs identically in production and in `mako-sim` DST.
 - Sequencer builds regular full L2 blocks at 200 ms cadence (150 ms seal deadline, zero
   flashblocks).
+- Consensus struct layouts and protocol constants live in `src/consensus/consensus.inc`
+  (zero-copy `FrameView`, `MAKO_FORK_NEVER = -1` for unscheduled forks) to stay strictly
+  disjoint from other lanes.
 
 ## Backlog
-- [ ] `src/consensus/protocol/`: `L2BlockInfo`, `L1BlockInfo`, `SystemConfig`, `RollupConfig`, `Epoch`, and OP Stack `Frame` binary wire parser/serializer (channel_id[16], frame_number[2], frame_data_len[4], data, is_last[1]) + Z3 round-trip & bounds proofs
+- [x] `src/consensus/protocol/`: `L2BlockInfo`, `L1BlockInfo`, `SystemConfig`, `RollupConfig`, `Epoch`, and OP Stack `Frame` binary wire parser/serializer (channel_id[16], frame_number[2], frame_data_len[4], data, is_last[1]) + Z3 round-trip & bounds proofs
 - [ ] `src/consensus/protocol/`: `SingularBatch` & `SpanBatch` (Delta+) binary codec (varints, bitlists, origin bits, tx type/data reconstruction) + Z3 bounds proofs + seeded fuzz
 - [ ] `src/consensus/protocol/`: L1BlockInfo system deposit tx (`0x7e`) builder (Bedrock, Ecotone, Isthmus, Jovian calldata layouts) + Z3 byte-exact spec proofs
 - [ ] `src/consensus/derive/`: Stage 1–3 (`L1Traversal`, `L1Retrieval` calldata + EIP-4844 blob decoding, `FrameQueue` version-0 derivation byte parser) + Z3 state-machine invariant proofs
@@ -27,3 +30,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
+- 2026-12-02: Shipped `src/consensus/consensus.inc` and verified `protocol/{types,frame}.S` (15 functions, 100% Z3 proofs incl. universal Skolem byte-copy + v0 framing, 4 native/fuzz tests).
