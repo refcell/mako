@@ -26,3 +26,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 
 ## Log
 - 2026-12-02: Bootstrap landed — initial `etc/devnet/devnet.just` scaffold.
+- 2026-12-02: Added verified pure-ASM Adler-32 (`src/batcher/compress/adler32.S`) and RFC 1950/1951 table-free DEFLATE Fixed Huffman / LZ77 length+distance bijection codecs (`src/batcher/compress/deflate_codec.S`, 11 Z3-proved functions).
