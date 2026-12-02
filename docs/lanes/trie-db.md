@@ -14,7 +14,7 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
   syscalls.
 
 ## Backlog
-- [ ] Nibble unpacking (`mako_trie_key_to_nibbles`), common prefix length (`mako_trie_common_prefix`), and Hex-Prefix (HP) compact encoding/decoding (`src/execution/trie/nibbles.S`) + Z3 bijection proofs
+- [x] Nibble unpacking (`mako_trie_key_to_nibbles`), common prefix length (`mako_trie_common_prefix`), and Hex-Prefix (HP) compact encoding/decoding (`src/execution/trie/nibbles.S`) + Z3 bijection proofs
 - [ ] MPT node types (Empty, Leaf, Extension, Branch-16+value) RLP node hashing (`>= 32` bytes hashed via Keccak-256, `< 32` bytes inlined) (`src/execution/trie/node.S`) + Z3 proofs
 - [ ] Ordered MPT root builder from sorted `(key, value)` pairs (`mako_trie_root_sorted`) — computes exact tx root, receipt root, withdrawal root, storage root, and state root + Ethereum trie test vectors
 - [ ] Dynamic mutable MPT (`insert`, `get`, `delete`, `root`) over fixed node arena (`src/execution/trie/mpt.S`) + Z3 structural & bounds proofs + seeded fuzzing against naive sorted-root oracle
@@ -26,3 +26,4 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
+- 2026-12-02: Shipped `src/execution/trie/nibbles.S` (5 functions, 82 Z3 obligations incl. HP & nibble bijections, Yellow Paper Appendix C vectors + 1024-iter fuzz).
