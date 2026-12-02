@@ -29,7 +29,13 @@ from aarch64_sem import (  # noqa: E402
     store_le,
 )
 from obj_loader import load_object  # noqa: E402
-from spec_api import ProofSpec, mount_rodata, verify_function  # noqa: E402
+from spec_api import (  # noqa: E402
+    ProofSpec,
+    check_contract_cycles,
+    contract_return,
+    mount_rodata,
+    verify_function,
+)
 
 
 def _eval_concrete_fn(func, regs_in, mem_bytes):
@@ -525,6 +531,122 @@ def _test_armv82_crypto(td: Path, rng: random.Random) -> int:
     return checks
 
 
+_ITEM5_CONTRACT_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN selftest_leaf_mix
+    // x0 -> (x0 * 3) ^ 0xff
+    add     x1, x0, x0, lsl #1
+    eor     x0, x1, #0xff
+    ret
+FN_END selftest_leaf_mix
+
+FN_BEGIN selftest_caller_auto
+    // Calls selftest_leaf_mix twice without any hand-written call_handler!
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      SYM(selftest_leaf_mix)
+    bl      SYM(selftest_leaf_mix)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END selftest_caller_auto
+
+FN_BEGIN selftest_self_rec
+    stp     x29, x30, [sp, #-16]!
+    bl      SYM(selftest_self_rec)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END selftest_self_rec
+
+FN_BEGIN selftest_cyc_a
+    stp     x29, x30, [sp, #-16]!
+    bl      SYM(selftest_cyc_b)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END selftest_cyc_a
+
+FN_BEGIN selftest_cyc_b
+    stp     x29, x30, [sp, #-16]!
+    bl      SYM(selftest_cyc_a)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END selftest_cyc_b
+"""
+
+
+def _test_contract_registry(td: Path) -> int:
+    """Verify automatic @contract composition, self-recursion rejection, and cycle detection."""
+    src = td / "item5_contracts.S"
+    obj = td / "item5_contracts.o"
+    src.write_text(_ITEM5_CONTRACT_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    funcs = load_object(obj)
+    checks = 0
+
+    def _mix_spec(x: z3.BitVecRef) -> z3.BitVecRef:
+        return (x * bv64(3)) ^ bv64(0xFF)
+
+    # 1. Prove leaf function itself.
+    verify_function(
+        funcs["selftest_leaf_mix"],
+        ProofSpec(
+            name="selftest_leaf_mix", postcond=lambda e, r: r.regs[0] == _mix_spec(e.regs[0]),
+        ),
+    )
+    checks += 1
+
+    # 2. Prove caller automatically via contract map (zero call_handler boilerplate).
+    def _leaf_contract(st: SymState, obs: list) -> None:
+        res = _mix_spec(st.regs[0])
+        contract_return(st, "leaf_mix", x0=res)
+
+    cmap = {"selftest_leaf_mix": _leaf_contract}
+    verify_function(
+        funcs["selftest_caller_auto"],
+        ProofSpec(
+            name="selftest_caller_auto",
+            postcond=lambda e, r: r.regs[0] == _mix_spec(_mix_spec(e.regs[0])),
+        ),
+        contracts=cmap,
+    )
+    checks += 1
+
+    # 3. Circular self-call via @contract must be rejected fail-closed!
+    self_rejected = False
+    try:
+        verify_function(
+            funcs["selftest_self_rec"],
+            ProofSpec(name="selftest_self_rec"),
+            contracts={"selftest_self_rec": lambda st, obs: contract_return(st, "sr")},
+        )
+    except AssertionError:
+        self_rejected = True
+    assert self_rejected, "circular self-call via @contract was NOT rejected!"
+    checks += 1
+
+    # 4. Mutual recursion cycle (cyc_a <-> cyc_b) must be rejected by check_contract_cycles!
+    cyc_rejected = False
+    try:
+        check_contract_cycles(
+            {"selftest_cyc_a": funcs["selftest_cyc_a"], "selftest_cyc_b": funcs["selftest_cyc_b"]},
+            {
+                "selftest_cyc_a": ProofSpec(name="selftest_cyc_a"),
+                "selftest_cyc_b": ProofSpec(name="selftest_cyc_b"),
+            },
+            {
+                "selftest_cyc_a": lambda st, obs: contract_return(st, "ca"),
+                "selftest_cyc_b": lambda st, obs: contract_return(st, "cb"),
+            },
+        )
+    except AssertionError:
+        cyc_rejected = True
+    assert cyc_rejected, "mutual recursion cycle in @contract registry was NOT rejected!"
+    checks += 1
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -618,6 +740,7 @@ def main() -> int:
             _test_ccmp_lit_rodata(Path(td), rng)
             + _test_neon_simd(Path(td), rng)
             + _test_armv82_crypto(Path(td), rng)
+            + _test_contract_registry(Path(td))
         )
     total = 64 + extra
     print(f"verify-selftest: PASS ({total} randomized hardware-vs-semantics differential checks)")

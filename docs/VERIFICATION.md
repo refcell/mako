@@ -36,8 +36,11 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
      - Inductive preservation (`I ∧ guard -> I'`), and
      - Strictly decreasing unsigned ranking variant (`I ∧ guard -> variant' < variant`),
        guaranteeing termination with zero infinite loops.
-   - **Compositional calls:** calling an already-proved function checks its precondition at
-     the call site and applies its proven postcondition + caller-saved clobbering.
+   - **Compositional calls:** calling an already-proved function via `@contract("fn_name")` (or
+     a per-spec `call_handler`) checks its precondition at the call site and applies its proven
+     postcondition + AAPCS64 caller-saved clobbering (`contract_return`). `verify.py` enforces
+     that every `@contract` has a matching verified `ProofSpec` and that `@contract` call graphs
+     form an acyclic DAG (rejecting circular self-calls or mutual recursion).
    - **Functional postcondition:** exact equivalence to the mathematical / protocol spec for
      all possible bit-vector inputs.
 5. **100% Coverage Gate (`proofs/verifier/verify.py`):**

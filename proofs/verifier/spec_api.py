@@ -69,6 +69,8 @@ class ProofSpec:
 
 
 _REGISTRY: Dict[str, ProofSpec] = {}
+ContractFn = Callable[[SymState, List[Tuple[str, z3.BoolRef]]], None]
+_CONTRACTS: Dict[str, ContractFn] = {}
 
 
 def register_spec(spec: ProofSpec) -> ProofSpec:
@@ -80,6 +82,132 @@ def register_spec(spec: ProofSpec) -> ProofSpec:
 
 def get_registry() -> Dict[str, ProofSpec]:
     return dict(_REGISTRY)
+
+
+def register_contract(name: str, fn: ContractFn) -> ContractFn:
+    """Register a reusable compositional callee contract for an already-proved function."""
+    if not name or not isinstance(name, str):
+        raise ValueError("contract name must be a non-empty string")
+    if name in _CONTRACTS:
+        raise ValueError(f"duplicate contract registered for {name}")
+    _CONTRACTS[name] = fn
+    return fn
+
+
+def contract(name: str) -> Callable[[ContractFn], ContractFn]:
+    """Decorator registering a reusable compositional contract for `name`."""
+    def _wrap(fn: ContractFn) -> ContractFn:
+        return register_contract(name, fn)
+    return _wrap
+
+
+def get_contract_registry() -> Dict[str, ContractFn]:
+    return dict(_CONTRACTS)
+
+
+def has_contract(name: str) -> bool:
+    return name in _CONTRACTS
+
+
+def call_contract(
+    st: SymState,
+    target: str,
+    obligations: List[Tuple[str, z3.BoolRef]],
+    *,
+    caller_name: str = "",
+    contracts: Optional[Dict[str, ContractFn]] = None,
+) -> None:
+    """Invoke a registered @contract for `target`, rejecting circular self-recursion."""
+    reg = _CONTRACTS if contracts is None else contracts
+    if caller_name and target == caller_name:
+        raise AssertionError(
+            f"[{caller_name}] circular self-call via @contract('{target}') is forbidden"
+        )
+    fn = reg.get(target)
+    if fn is None:
+        raise RuntimeError(f"no @contract registered for call target '{target}'")
+    sp_before = st.sp
+    fn(st, obligations)
+    if not st.sp.eq(sp_before):
+        raise AssertionError(f"contract '{target}' violated AAPCS64 SP preservation")
+
+
+def contract_return(
+    st: SymState,
+    tag: str,
+    *,
+    x0: Optional[z3.BitVecRef] = None,
+    x1: Optional[z3.BitVecRef] = None,
+    x2: Optional[z3.BitVecRef] = None,
+    x3: Optional[z3.BitVecRef] = None,
+    v0: Optional[z3.BitVecRef] = None,
+) -> None:
+    """Clobber AAPCS64 caller-saved registers/flags and bind specified return values."""
+    clobber_caller_saved(st, f"{tag}_{st.steps}")
+    if x0 is not None:
+        st.regs[0] = x0
+    if x1 is not None:
+        st.regs[1] = x1
+    if x2 is not None:
+        st.regs[2] = x2
+    if x3 is not None:
+        st.regs[3] = x3
+    if v0 is not None:
+        st.write_vreg(0, v0)
+
+
+def direct_call_targets(func: FuncImage) -> List[str]:
+    """Extract sorted unique direct BL and external tail-call B symbol targets of `func`."""
+    targets = set()
+    for addr, (word, reloc) in func.insns.items():
+        if ((word >> 26) & 0x1F) != 0x05:
+            continue
+        is_bl = bool((word >> 31) & 1)
+        if is_bl:
+            if reloc is not None:
+                targets.add(reloc.target)
+            else:
+                insn = decode_aarch64(word, addr)
+                sym = func.all_text_syms.get(insn.imm)
+                if sym:
+                    targets.add(sym)
+        elif reloc is not None:
+            targets.add(reloc.target)
+    return sorted(targets)
+
+
+def check_contract_cycles(
+    funcs: Dict[str, FuncImage],
+    specs: Dict[str, ProofSpec],
+    contracts: Optional[Dict[str, ContractFn]] = None,
+) -> None:
+    """Fail closed if @contract-dispatched calls contain any self or mutual recursion cycle."""
+    reg = _CONTRACTS if contracts is None else contracts
+    edges: Dict[str, List[str]] = {}
+    for name, func in funcs.items():
+        sp = specs.get(name)
+        if sp is None or sp.os_boundary_shim or sp.call_handler is not None:
+            continue
+        edges[name] = [t for t in direct_call_targets(func) if t in reg]
+    color: Dict[str, int] = {}
+    stack: List[str] = []
+
+    def _dfs(u: str) -> None:
+        color[u] = 1
+        stack.append(u)
+        for v in edges.get(u, ()):
+            c = color.get(v, 0)
+            if c == 1:
+                cyc = stack[stack.index(v) :] + [v]
+                raise AssertionError(f"circular @contract dependency: {' -> '.join(cyc)}")
+            if c == 0:
+                _dfs(v)
+        stack.pop()
+        color[u] = 2
+
+    for node in sorted(edges.keys()):
+        if color.get(node, 0) == 0:
+            _dfs(node)
 
 
 def _fresh_state(func: FuncImage, stack_limit: int) -> SymState:
@@ -238,7 +366,10 @@ def _make_havoc_loop_state(
 
 
 def verify_function(
-    func: FuncImage, spec: ProofSpec, emit_dir: Optional[Path] = None
+    func: FuncImage,
+    spec: ProofSpec,
+    emit_dir: Optional[Path] = None,
+    contracts: Optional[Dict[str, ContractFn]] = None,
 ) -> int:
     """Run full formal verification of one compiled AArch64 function. Returns obligation count."""
     if spec.os_boundary_shim:
@@ -305,6 +436,19 @@ def verify_function(
         worklist.append((lst, laddr, v0, -1))
 
     completed_returns: List[SymState] = []
+    if spec.call_handler is not None:
+        eff_handler: Optional[CallHandler] = spec.call_handler
+    elif contracts is not None or _CONTRACTS:
+        reg_map = _CONTRACTS if contracts is None else contracts
+
+        def _auto_handler(
+            cst: SymState, tgt: str, obs: List[Tuple[str, z3.BoolRef]]
+        ) -> None:
+            call_contract(cst, tgt, obs, caller_name=func.name, contracts=reg_map)
+
+        eff_handler = _auto_handler
+    else:
+        eff_handler = None
 
     while worklist:
         st, origin_loop, v0, checked_len = worklist.pop()
@@ -324,7 +468,7 @@ def verify_function(
         word, reloc = func.insns[st.pc]
         insn = decode_aarch64(word, st.pc)
         st.steps += 1
-        nexts = step_insn(st, insn, reloc, func, spec.call_handler, obligations)
+        nexts = step_insn(st, insn, reloc, func, eff_handler, obligations)
 
         for tag, nxt in nexts:
             if tag == "ret":

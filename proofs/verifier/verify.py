@@ -31,24 +31,34 @@ if str(VERIFIER_DIR) not in sys.path:
 import z3  # noqa: E402
 from obj_loader import FuncImage, load_object  # noqa: E402
 from obj_loader import Reloc, RodataSection  # noqa: E402
-from spec_api import get_registry, verify_function  # noqa: E402
+from spec_api import (  # noqa: E402
+    check_contract_cycles,
+    direct_call_targets,
+    get_contract_registry,
+    get_registry,
+    verify_function,
+)
 
 
-def _load_specs(specs_root: Path) -> Tuple[int, Dict[str, Path]]:
+def _load_specs(specs_root: Path) -> Tuple[int, Dict[str, Path], Dict[str, Path]]:
     count = 0
     sources: Dict[str, Path] = {}
+    contract_sources: Dict[str, Path] = {}
     for path in sorted(specs_root.rglob("*_spec.py")):
-        before = set(get_registry().keys())
+        before_specs = set(get_registry().keys())
+        before_contracts = set(get_contract_registry().keys())
         mod_name = f"mako_spec_{count}_{path.stem}"
         loader = importlib.util.spec_from_file_location(mod_name, path)
         if loader is None or loader.loader is None:
             raise RuntimeError(f"cannot load spec module {path}")
         mod = importlib.util.module_from_spec(loader)
         loader.loader.exec_module(mod)
-        for name in set(get_registry().keys()) - before:
+        for name in set(get_registry().keys()) - before_specs:
             sources[name] = path
+        for cname in set(get_contract_registry().keys()) - before_contracts:
+            contract_sources[cname] = path
         count += 1
-    return count, sources
+    return count, sources, contract_sources
 
 
 def _collect_functions() -> Dict[str, FuncImage]:
@@ -124,6 +134,7 @@ def _func_digest(
     name: str,
     func: FuncImage,
     spec_path: Path,
+    contract_sources: Dict[str, Path],
     engine_hash: str,
     memo: Dict[Path, str],
 ) -> str:
@@ -131,6 +142,11 @@ def _func_digest(
     h.update(f"{engine_hash}\0{name}\0".encode())
     h.update(f"O:{_sha256_file(Path(func.obj_path), memo)}\0".encode())
     h.update(f"S:{_sha256_file(spec_path, memo)}\0".encode())
+    dep_paths = sorted({
+        contract_sources[t] for t in direct_call_targets(func) if t in contract_sources
+    })
+    for dp in dep_paths:
+        h.update(f"C:{dp.name}:{_sha256_file(dp, memo)}\0".encode())
     return h.hexdigest()
 
 
@@ -327,9 +343,10 @@ def main() -> int:
 
     t0 = time.monotonic()
     specs_root = REPO_ROOT / "proofs" / "specs"
-    spec_files, spec_sources = _load_specs(specs_root)
+    spec_files, spec_sources, contract_sources = _load_specs(specs_root)
     funcs = _collect_functions()
     specs = get_registry()
+    contracts = get_contract_registry()
 
     # 100% coverage enforcement (no unproven assembly function can land on main).
     missing = sorted(set(funcs.keys()) - set(specs.keys()))
@@ -343,6 +360,17 @@ def main() -> int:
         print("verify: FAIL — stale proof specs without matching symbol:", file=sys.stderr)
         for s in stale:
             print(f"  STALE SPEC: {s}", file=sys.stderr)
+        return 1
+    unproved_contracts = sorted(set(contracts.keys()) - set(specs.keys()))
+    if unproved_contracts:
+        print("verify: FAIL — @contract without matching verified ProofSpec:", file=sys.stderr)
+        for c in unproved_contracts:
+            print(f"  UNPROVED CONTRACT: {c}", file=sys.stderr)
+        return 1
+    try:
+        check_contract_cycles(funcs, specs, contracts)
+    except AssertionError as exc:
+        print(f"verify: FAIL — {exc}", file=sys.stderr)
         return 1
 
     emit_dir = (REPO_ROOT / ".cache" / "verify") if args.emit_smt2 else None
@@ -358,7 +386,9 @@ def main() -> int:
     heavy_to_run: List[str] = []
 
     for name in selected:
-        dig = _func_digest(name, funcs[name], spec_sources[name], engine_hash, file_memo)
+        dig = _func_digest(
+            name, funcs[name], spec_sources[name], contract_sources, engine_hash, file_memo
+        )
         digests[name] = dig
         cached = cache_entries.get(name) if use_cache else None
         if (
