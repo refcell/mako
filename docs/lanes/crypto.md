@@ -14,7 +14,7 @@ verified cryptographic primitives for Ethereum & Base L2.
   must be constant-time (branchless `CSEL`/`ADC`/`SBC`).
 
 ## Backlog
-- [ ] Keccak-f[1600] permutation (`src/common/crypto/keccak.S`) + Keccak-256 sponge (`init`, `update`, `final`, one-shot `mako_keccak256`) + official NIST/Ethereum vectors + Z3 round proofs
+- [x] Keccak-f[1600] permutation (`src/common/crypto/keccak.S`) + Keccak-256 sponge (`init`, `update`, `final`, one-shot `mako_keccak256`) + official NIST/Ethereum vectors + Z3 round proofs
 - [ ] SHA-256 (`src/common/crypto/sha256.S`) + HMAC-SHA256 (`mako_hmac_sha256`, needed by JWT Engine API auth) + NIST FIPS 180-4 vectors + Z3 proofs
 - [ ] RIPEMD-160 (`src/common/crypto/ripemd160.S`, EVM precompile `0x03`) + vectors + Z3 proofs
 - [ ] BLAKE2b F compression (`src/common/crypto/blake2f.S`, EIP-152 EVM precompile `0x09`) + EIP-152 vectors + Z3 proofs
@@ -27,3 +27,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
+- 2026-12-02: Shipped Keccak-f[1600], Keccak-256, and SHA3-256 (`src/common/crypto/keccak.S`, 15 verified fns, 357 SMT obligations UNSAT, Ethereum + FIPS 202 vectors + streaming fuzz).

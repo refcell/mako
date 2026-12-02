@@ -45,4 +45,10 @@
 #define MAKO_L2_BLOCK_MS      200
 #define MAKO_L2_SEAL_MS       150
 
+/* Keccak-256 sponge context: 25 x u64 state (200B) + u64 pos (8B) = 208B. */
+#define KECCAK_STATE_SIZE  200
+#define KECCAK_RATE        136
+#define KECCAK_POS_OFF     200
+#define KECCAK_CTX_SIZE    208
+
 #endif /* MAKO_LAYOUT_INC */
