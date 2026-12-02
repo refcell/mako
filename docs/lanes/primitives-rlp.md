@@ -15,7 +15,7 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 
 ## Backlog
 - [x] `mako_u256_{add,sub,cmp,is_zero,eq}`, `mako_bswap64`, `mako_clz64` + 100% Z3 proofs + seeded fuzz
-- [ ] `U256` big-endian load/store (`mako_u256_from_be`, `mako_u256_to_be`), bitwise (`and`, `or`, `xor`, `not`), shifts (`shl`, `shr`, `sar`), signed `sgt`/`slt`
+- [x] `U256` big-endian load/store (`mako_u256_from_be`, `mako_u256_to_be`), bitwise (`and`, `or`, `xor`, `not`), shifts (`shl`, `shr`, `sar`), signed `sgt`/`slt`
 - [ ] `U256` full multiplication (`mako_u256_mul`, `mako_u256_mul_wide` -> `U512`) using `MUL`/`UMULH` + 100% Z3 proofs
 - [ ] `U256` unsigned & signed division/modulo (`mako_u256_udivmod`, `mako_u256_sdivmod`), `addmod`, `mulmod`, `exp`, `signextend`, `byte`
 - [ ] `B256`, `Address`, `Bytes` slice helpers: constant-time compare, zero check, hex encode/decode (0x-prefixed + EIP-55 checksum)
@@ -28,3 +28,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 
 ## Log
 - 2026-12-02: Bootstrap landed — `u256.S` (7 functions, 100% verified, 1.25 ns/add, 4096-iter fuzz).
+- 2026-12-02: Landed `u256_bits.S` (11 branchless functions: BE load/store, bitwise, shifts, slt/sgt; 100% Z3 verified, unit+vector+2048-iter fuzz).
