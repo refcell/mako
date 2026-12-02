@@ -11,6 +11,8 @@ from obj_loader import FuncImage, Reloc
 
 CALLEE_SAVED = (19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
 CALLER_CLOBBERED = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
+SIMD_CALLEE_SAVED = (8, 9, 10, 11, 12, 13, 14, 15)
+SIMD_CALLER_CLOBBERED = (0, 1, 2, 3, 4, 5, 6, 7) + tuple(range(16, 32))
 BV64 = z3.BitVecSort(64)
 BV8 = z3.BitVecSort(8)
 
@@ -21,6 +23,10 @@ def bv64(val: int) -> z3.BitVecRef:
 
 def bv32(val: int) -> z3.BitVecRef:
     return z3.BitVecVal(val & 0xFFFFFFFF, 32)
+
+
+def bv128(val: int) -> z3.BitVecRef:
+    return z3.BitVecVal(val & ((1 << 128) - 1), 128)
 
 
 def _has_array(expr: z3.ExprRef) -> bool:
@@ -216,6 +222,7 @@ class SymState:
     steps: int = 0
     sym_addrs: Dict[str, z3.BitVecRef] = dataclasses.field(default_factory=dict)
     rodata_bases: Dict[str, Tuple[z3.BitVecRef, int]] = dataclasses.field(default_factory=dict)
+    vregs: Dict[int, z3.BitVecRef] = dataclasses.field(default_factory=dict)
 
     def sync_mem_conds(self) -> None:
         self.mem = self.mem.with_conds(self.path_conds)
@@ -237,6 +244,7 @@ class SymState:
             steps=self.steps,
             sym_addrs=dict(self.sym_addrs),
             rodata_bases=dict(self.rodata_bases),
+            vregs=dict(self.vregs),
         )
 
     def read_reg(self, r: int, sf: int = 1, sp_ok: bool = False) -> z3.BitVecRef:
@@ -255,6 +263,14 @@ class SymState:
                 self.sp = val64
         else:
             self.regs[r] = val64
+
+    def read_vreg(self, r: int, nbits: int = 128) -> z3.BitVecRef:
+        val = self.vregs[r]
+        return val if nbits == 128 else z3.Extract(nbits - 1, 0, val)
+
+    def write_vreg(self, r: int, val: z3.BitVecRef) -> None:
+        sz = val.size()
+        self.vregs[r] = val if sz == 128 else z3.ZeroExt(128 - sz, val)
 
 
 def _in_region(
@@ -352,6 +368,33 @@ def _rbit_bv(val: z3.BitVecRef, width: int) -> z3.BitVecRef:
 def _rev_bytes(val: z3.BitVecRef, width: int) -> z3.BitVecRef:
     nbytes = width // 8
     return z3.Concat(*[z3.Extract(i * 8 + 7, i * 8, val) for i in range(nbytes)])
+
+
+def _vrev_chunks(val: z3.BitVecRef, nbits: int, chunk_bytes: int, elem_bytes: int) -> z3.BitVecRef:
+    elems_per_chunk = chunk_bytes // elem_bytes
+    nchunks = (nbits // 8) // chunk_bytes
+    out_chunks = []
+    for ci in range(nchunks):
+        c_base = ci * chunk_bytes * 8
+        elems = [
+            z3.Extract(c_base + (ei + 1) * elem_bytes * 8 - 1, c_base + ei * elem_bytes * 8, val)
+            for ei in range(elems_per_chunk)
+        ]
+        out_chunks.append(z3.Concat(*elems))
+    return out_chunks[0] if len(out_chunks) == 1 else z3.Concat(*reversed(out_chunks))
+
+
+def _tbl_lookup_byte(
+    table_bytes: List[z3.BitVecRef], idx: z3.BitVecRef, default_byte: z3.BitVecRef
+) -> z3.BitVecRef:
+    idx_s = z3.simplify(idx)
+    if z3.is_bv_value(idx_s):
+        k = idx_s.as_long()
+        return table_bytes[k] if k < len(table_bytes) else default_byte
+    res = default_byte
+    for k in range(len(table_bytes) - 1, -1, -1):
+        res = z3.If(idx_s == z3.BitVecVal(k, 8), table_bytes[k], res)
+    return res
 
 
 def _extend_reg(val64: z3.BitVecRef, option: int, width: int) -> z3.BitVecRef:
@@ -848,6 +891,198 @@ def step_insn(
             st.write_reg(insn.rt, res, insn.sf)
         if insn.mode in ("pre", "post"):
             st.write_reg(insn.rn, base + bv64(insn.imm), 1, sp_ok=True)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "VLDR_LIT":
+        if reloc is not None:
+            addr, _ = _resolve_reloc_addr(st, reloc, func)
+        else:
+            text_ro = _find_text_rodata(st)
+            if text_ro is None:
+                raise RuntimeError(f"SIMD LDR literal without text rodata in {func.name}")
+            ro_base, sec_base = text_ro
+            addr = z3.simplify(ro_base + bv64(insn.imm - sec_base))
+        check_mem_access(st, addr, insn.size, False, obligations, f"vldr_lit_0x{st.pc:x}")
+        st.write_vreg(insn.rt, st.mem.load(addr, insn.size))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VLDP", "VSTP"):
+        base = st.read_reg(insn.rn, 1, sp_ok=True)
+        addr = base + bv64(insn.imm) if insn.mode in ("off", "pre") else base
+        nb = insn.size
+        if op == "VSTP":
+            check_mem_access(st, addr, nb * 2, True, obligations, f"vstp_0x{st.pc:x}")
+            v1 = st.read_vreg(insn.rt, nb * 8)
+            v2 = st.read_vreg(insn.rt2, nb * 8)
+            st.mem = st.mem.store(addr, v1, nb).store(addr + bv64(nb), v2, nb)
+        else:
+            check_mem_access(st, addr, nb * 2, False, obligations, f"vldp_0x{st.pc:x}")
+            st.write_vreg(insn.rt, st.mem.load(addr, nb))
+            st.write_vreg(insn.rt2, st.mem.load(addr + bv64(nb), nb))
+        if insn.mode in ("pre", "post"):
+            st.write_reg(insn.rn, base + bv64(insn.imm), 1, sp_ok=True)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VLDR", "VSTR"):
+        base = st.read_reg(insn.rn, 1, sp_ok=True)
+        if (
+            reloc is not None
+            and insn.mode == "uoff"
+            and ("PAGEOFF" in reloc.kind or "LO12" in reloc.kind)
+        ):
+            addr = _apply_pageoff(base, reloc, st, func)
+        elif insn.mode == "reg":
+            off_v = _extend_reg(st.read_reg(insn.rm, 1), insn.extra, 64)
+            if insn.shift_amt:
+                off_v = off_v << bv64(insn.shift_amt)
+            addr = base + off_v
+        elif insn.mode == "post":
+            addr = base
+        else:
+            addr = base + bv64(insn.imm)
+        nb = insn.size
+        if op == "VSTR":
+            check_mem_access(st, addr, nb, True, obligations, f"vstr_0x{st.pc:x}")
+            st.mem = st.mem.store(addr, st.read_vreg(insn.rt, nb * 8), nb)
+        else:
+            check_mem_access(st, addr, nb, False, obligations, f"vldr_0x{st.pc:x}")
+            st.write_vreg(insn.rt, st.mem.load(addr, nb))
+        if insn.mode in ("pre", "post"):
+            st.write_reg(insn.rn, base + bv64(insn.imm), 1, sp_ok=True)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VAND", "VBIC", "VORR", "VORN", "VEOR", "VBSL", "VBIT", "VBIF"):
+        nbits = 128 if insn.sf else 64
+        vn = st.read_vreg(insn.rn, nbits)
+        vm = st.read_vreg(insn.rm, nbits)
+        if op == "VAND":
+            res = vn & vm
+        elif op == "VBIC":
+            res = vn & ~vm
+        elif op == "VORR":
+            res = vn | vm
+        elif op == "VORN":
+            res = vn | ~vm
+        elif op == "VEOR":
+            res = vn ^ vm
+        else:
+            vd = st.read_vreg(insn.rd, nbits)
+            if op == "VBSL":
+                res = (vd & vn) | (~vd & vm)
+            elif op == "VBIT":
+                res = (vn & vm) | (vd & ~vm)
+            else:
+                res = (vd & vm) | (vn & ~vm)
+        st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VNOT", "VREV64", "VREV32", "VREV16"):
+        nbits = 128 if insn.sf else 64
+        vn = st.read_vreg(insn.rn, nbits)
+        if op == "VNOT":
+            res = ~vn
+        elif op == "VREV64":
+            res = _vrev_chunks(vn, nbits, 8, insn.size)
+        elif op == "VREV32":
+            res = _vrev_chunks(vn, nbits, 4, insn.size)
+        else:
+            res = _vrev_chunks(vn, nbits, 2, 1)
+        st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "VEXT":
+        nbits = 128 if insn.sf else 64
+        vn = st.read_vreg(insn.rn, nbits)
+        vm = st.read_vreg(insn.rm, nbits)
+        cat = z3.Concat(vm, vn)
+        lo = insn.imm * 8
+        st.write_vreg(insn.rd, z3.Extract(lo + nbits - 1, lo, cat))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VTBL", "VTBX"):
+        nlanes = 16 if insn.sf else 8
+        table_bytes: List[z3.BitVecRef] = []
+        for k in range(insn.extra):
+            vreg = st.read_vreg((insn.rn + k) % 32, 128)
+            for b in range(16):
+                table_bytes.append(z3.Extract(b * 8 + 7, b * 8, vreg))
+        vm = st.read_vreg(insn.rm, nlanes * 8)
+        vd = st.read_vreg(insn.rd, nlanes * 8) if op == "VTBX" else None
+        out_bytes = []
+        for i in range(nlanes):
+            idx_b = z3.Extract(i * 8 + 7, i * 8, vm)
+            dflt = z3.Extract(i * 8 + 7, i * 8, vd) if vd is not None else z3.BitVecVal(0, 8)
+            out_bytes.append(_tbl_lookup_byte(table_bytes, idx_b, dflt))
+        st.write_vreg(insn.rd, z3.Concat(*reversed(out_bytes)))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "FMOV_G2V":
+        if insn.extra == 1:
+            lo = st.read_vreg(insn.rd, 64)
+            hi = st.read_reg(insn.rn, 1)
+            st.write_vreg(insn.rd, z3.Concat(hi, lo))
+        else:
+            val = st.read_reg(insn.rn, 1 if insn.size == 8 else 0)
+            st.write_vreg(insn.rd, val)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "FMOV_V2G":
+        if insn.extra == 1:
+            val = z3.Extract(127, 64, st.read_vreg(insn.rn, 128))
+            st.write_reg(insn.rd, val, 1)
+        else:
+            val = st.read_vreg(insn.rn, insn.size * 8)
+            st.write_reg(insn.rd, val, 1 if insn.size == 8 else 0)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "VINS_G":
+        ebits = insn.size * 8
+        lo = insn.extra * ebits
+        hi = lo + ebits - 1
+        cur = st.read_vreg(insn.rd, 128)
+        src = z3.Extract(ebits - 1, 0, st.read_reg(insn.rn, 1))
+        parts: List[z3.BitVecRef] = []
+        if hi < 127:
+            parts.append(z3.Extract(127, hi + 1, cur))
+        parts.append(src)
+        if lo > 0:
+            parts.append(z3.Extract(lo - 1, 0, cur))
+        st.write_vreg(insn.rd, parts[0] if len(parts) == 1 else z3.Concat(*parts))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "VUMOV":
+        ebits = insn.size * 8
+        lo = insn.extra * ebits
+        elem = z3.Extract(lo + ebits - 1, lo, st.read_vreg(insn.rn, 128))
+        w_out = 64 if insn.sf else 32
+        val = elem if ebits == w_out else z3.ZeroExt(w_out - ebits, elem)
+        st.write_reg(insn.rd, val, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "VDUP_G":
+        nbits = 128 if insn.sf else 64
+        ebits = insn.size * 8
+        elem = z3.Extract(ebits - 1, 0, st.read_reg(insn.rn, 1))
+        st.write_vreg(insn.rd, z3.Concat(*([elem] * (nbits // ebits))))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "VMOVI":
+        pat = bv64(insn.imm)
+        res = z3.Concat(pat, pat) if insn.sf else pat
+        st.write_vreg(insn.rd, res)
         st.pc = next_pc
         return [("next", st)]
 

@@ -17,6 +17,7 @@ sys.path.insert(0, str(VERIFIER_DIR))
 
 from aarch64_decode import decode_aarch64  # noqa: E402
 from aarch64_sem import (  # noqa: E402
+    bv128,
     BV64,
     BV8,
     MemRegion,
@@ -47,6 +48,7 @@ def _eval_concrete_fn(func, regs_in, mem_bytes):
         c=z3.BoolVal(False), v=z3.BoolVal(False),
         mem=mem, pc=func.start_addr, path_conds=[],
         regions=regions, stack_top=sp0, stack_limit=256,
+        vregs={r: bv128(0) for r in range(32)},
     )
     ro_regions = mount_rodata(st, func, concrete_base=0x01000000)
     st.regions.extend(ro_regions)
@@ -247,6 +249,152 @@ def _test_ccmp_lit_rodata(td: Path, rng: random.Random) -> int:
     return checks
 
 
+_ITEM3_NEON_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN selftest_neon_ops
+    // x0 = in_buf (64 bytes = 4 Q-regs), x1 = out_buf (64 bytes = 4 Q-regs), x2 = idx_buf (16B)
+    ldp     q0, q1, [x0]
+    ldp     q2, q3, [x0, #32]
+    ldr     q4, [x2]
+    // Bitwise vector ops (16B & 8B)
+    eor     v5.16b, v0.16b, v1.16b
+    and     v6.16b, v5.16b, v2.16b
+    bic     v7.16b, v3.16b, v0.16b
+    orr     v5.16b, v6.16b, v7.16b
+    orn     v6.16b, v5.16b, v1.16b
+    not     v7.16b, v6.16b
+    mov     v16.16b, v0.16b
+    bsl     v16.16b, v1.16b, v2.16b
+    mov     v17.16b, v7.16b
+    bit     v17.16b, v16.16b, v3.16b
+    bif     v17.16b, v5.16b, v2.16b
+    // EXT (16B and 8B)
+    ext     v18.16b, v17.16b, v16.16b, #5
+    ext     v19.8b, v0.8b, v1.8b, #3
+    eor     v18.16b, v18.16b, v19.16b
+    // TBL (1-reg, 2-reg, 4-reg) and TBX (2-reg)
+    tbl     v20.16b, {v0.16b}, v4.16b
+    tbl     v21.16b, {v0.16b, v1.16b, v2.16b, v3.16b}, v4.16b
+    mov     v22.16b, v3.16b
+    tbx     v22.16b, {v0.16b, v1.16b}, v4.16b
+    // REV64 / REV32 / REV16 + MOVI + DUP + INS + UMOV + FMOV + literal LDR Q
+    rev64   v23.16b, v20.16b
+    rev32   v24.16b, v21.16b
+    rev16   v25.16b, v22.16b
+    ldr     q26, .Lneon_lit
+    eor     v23.16b, v23.16b, v26.16b
+    movi    v27.16b, #0x5a
+    eor     v24.16b, v24.16b, v27.16b
+    umov    x9, v25.d[1]
+    fmov    x10, d23
+    eor     x11, x9, x10
+    dup     v28.2d, x11
+    ins     v28.s[1], w9
+    fmov    v28.d[1], x10
+    eor     v25.16b, v25.16b, v28.16b
+    stp     q18, q23, [x1]
+    stp     q24, q25, [x1, #32]
+    ret
+.p2align 4
+.Lneon_lit:
+    .quad   0x0123456789abcdef, 0xfedcba9876543210
+FN_END selftest_neon_ops
+
+FN_BEGIN selftest_neon_xor_ext
+    // Pure symbolic Z3 proof target: out = ext(a ^ b, a & ~b, 4)
+    ldr     q0, [x1]
+    ldr     q1, [x2]
+    eor     v2.16b, v0.16b, v1.16b
+    bic     v3.16b, v0.16b, v1.16b
+    ext     v4.16b, v2.16b, v3.16b, #4
+    str     q4, [x0]
+    ret
+FN_END selftest_neon_xor_ext
+
+FN_BEGIN selftest_neon_bad_abi
+    // Deliberately clobbers D8 (callee-saved!) without restoring: verifier must reject!
+    movi    v8.16b, #0x11
+    ret
+FN_END selftest_neon_bad_abi
+"""
+
+
+def _test_neon_simd(td: Path, rng: random.Random) -> int:
+    """Hardware differential + Z3 formal proof checks for NEON/SIMD 128-bit semantics."""
+    src = td / "item3_neon.S"
+    obj = td / "item3_neon.o"
+    dylib = td / "libitem3_neon.dylib"
+    src.write_text(_ITEM3_NEON_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])
+    lib = ctypes.CDLL(str(dylib))
+    funcs = load_object(obj)
+    checks = 0
+
+    # 1. Differential test of all NEON ops against real Apple Silicon hardware.
+    for _ in range(16):
+        in_b = bytes(rng.getrandbits(8) for _ in range(64))
+        idx_choices = [0, 1, 15, 16, 31, 47, 63, 64, 255]
+        idx_b = bytes(rng.choice(idx_choices + [rng.getrandbits(6)]) for _ in range(16))
+        out_hw = ctypes.create_string_buffer(64)
+        lib.selftest_neon_ops(
+            ctypes.create_string_buffer(in_b, 64), out_hw, ctypes.create_string_buffer(idx_b, 16),
+        )
+        st = _eval_concrete_fn(
+            funcs["selftest_neon_ops"],
+            {0: 0x1000, 1: 0x2000, 2: 0x3000},
+            {0x1000: in_b, 0x2000: bytes(64), 0x3000: idx_b},
+        )
+        sem_out = b"".join(
+            z3.simplify(load_le(st.mem, bv64(0x2000 + off), 16)).as_long().to_bytes(16, "little")
+            for off in (0, 16, 32, 48)
+        )
+        assert out_hw.raw == sem_out, (
+            f"neon ops mismatch: hw={out_hw.raw.hex()} sem={sem_out.hex()}"
+        )
+        checks += 1
+
+    # 2. Full symbolic Z3 proof of NEON EOR + BIC + EXT + Q-reg LDR/STR.
+    def _setup_xe(st: SymState) -> None:
+        st.regions.extend([
+            MemRegion("out", st.regs[0], bv64(16), writable=True),
+            MemRegion("a", st.regs[1], bv64(16), writable=False),
+            MemRegion("b", st.regs[2], bv64(16), writable=False),
+        ])
+    def _pre_xe(st: SymState) -> z3.BoolRef:
+        o, a, b = st.regs[0], st.regs[1], st.regs[2]
+        return z3.And(
+            z3.Or(z3.ULE(o + bv64(16), a), z3.ULE(a + bv64(16), o)),
+            z3.Or(z3.ULE(o + bv64(16), b), z3.ULE(b + bv64(16), o)),
+        )
+    def _post_xe(e: SymState, r: SymState) -> z3.BoolRef:
+        a = load_le(e.mem, e.regs[1], 16)
+        b = load_le(e.mem, e.regs[2], 16)
+        cat = z3.Concat(a & ~b, a ^ b)
+        exp = z3.Extract(159, 32, cat)
+        return load_le(r.mem, e.regs[0], 16) == exp
+    verify_function(
+        funcs["selftest_neon_xor_ext"],
+        ProofSpec(
+            name="selftest_neon_xor_ext", setup=_setup_xe, precond=_pre_xe, postcond=_post_xe,
+        ),
+    )
+    checks += 1
+
+    # 3. Fail-closed AAPCS64 check: clobbering callee-saved D8 must FAIL verification!
+    rejected = False
+    try:
+        verify_function(funcs["selftest_neon_bad_abi"], ProofSpec(name="selftest_neon_bad_abi"))
+    except AssertionError:
+        rejected = True
+    assert rejected, "clobbering callee-saved D8 was NOT rejected!"
+    checks += 1
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -336,7 +484,7 @@ def main() -> int:
             assert hw_len == sem_len == 16
             assert out.raw == sem_hex, f"hex mismatch: hw={out.raw!r} sem={sem_hex!r}"
 
-        extra = _test_ccmp_lit_rodata(Path(td), rng)
+        extra = _test_ccmp_lit_rodata(Path(td), rng) + _test_neon_simd(Path(td), rng)
     total = 64 + extra
     print(f"verify-selftest: PASS ({total} randomized hardware-vs-semantics differential checks)")
     return 0

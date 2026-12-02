@@ -13,6 +13,8 @@ from aarch64_sem import (
     BV8,
     CALLEE_SAVED,
     CALLER_CLOBBERED,
+    SIMD_CALLEE_SAVED,
+    SIMD_CALLER_CLOBBERED,
     CallHandler,
     MemRegion,
     SymMem,
@@ -34,6 +36,11 @@ def load_u256_le(mem: z3.ArrayRef, base: z3.BitVecRef) -> z3.BitVecRef:
     return z3.Concat(w3, w2, w1, w0)
 
 
+def load_u128_le(mem: SymMem | z3.ArrayRef, base: z3.BitVecRef) -> z3.BitVecRef:
+    """Interpret 16 bytes at base as an exact 128-bit unsigned little-endian integer."""
+    return load_le(mem, base, 16)
+
+
 @dataclasses.dataclass
 class LoopInvariant:
     """Inductive Hoare loop invariant and nonnegative decreasing ranking measure."""
@@ -44,6 +51,7 @@ class LoopInvariant:
     havoc_regs: Tuple[int, ...] = ()
     havoc_mem: bool = False
     havoc_sp: bool = False
+    havoc_vregs: Tuple[int, ...] = ()
 
 
 @dataclasses.dataclass
@@ -76,6 +84,7 @@ def get_registry() -> Dict[str, ProofSpec]:
 
 def _fresh_state(func: FuncImage, stack_limit: int) -> SymState:
     regs = {r: z3.BitVec(f"x{r}_0", 64) for r in range(31)}
+    vregs = {r: z3.BitVec(f"v{r}_0", 128) for r in range(32)}
     sp0 = z3.BitVec("sp_0", 64)
     pconds: List[z3.BoolRef] = [
         z3.Extract(3, 0, sp0) == z3.BitVecVal(0, 4),
@@ -96,6 +105,7 @@ def _fresh_state(func: FuncImage, stack_limit: int) -> SymState:
         regions=[],
         stack_top=sp0,
         stack_limit=stack_limit,
+        vregs=vregs,
     )
 
 
@@ -106,7 +116,7 @@ def _needed_rodata_sections(func: FuncImage) -> List[str]:
         if reloc is not None and reloc.target in func.rodata_syms:
             needed.add(func.rodata_syms[reloc.target][0])
         elif reloc is None and (
-            (word & 0x1F000000) == 0x10000000 or (word & 0x3F000000) == 0x18000000
+            (word & 0x1F000000) == 0x10000000 or (word & 0x3B000000) == 0x18000000
         ):
             for tname in ("__TEXT,__text", ".text"):
                 if tname in sec_names:
@@ -213,6 +223,8 @@ def _make_havoc_loop_state(
     st.path_conds = list(entry_state.path_conds)
     for r in loop.havoc_regs:
         st.regs[r] = z3.BitVec(f"loop{idx}_x{r}", 64)
+    for r in loop.havoc_vregs:
+        st.vregs[r] = z3.BitVec(f"loop{idx}_v{r}", 128)
     if loop.havoc_mem:
         st.mem = SymMem(z3.Array(f"loop{idx}_mem", BV64, BV8), rodata=entry_state.mem.rodata)
     st.sync_mem_conds()
@@ -355,6 +367,12 @@ def verify_function(
         abi_eqs = [ret_st.sp == entry.sp] + [
             ret_st.regs[r] == entry.regs[r] for r in CALLEE_SAVED
         ]
+        for r in SIMD_CALLEE_SAVED:
+            if not ret_st.vregs[r].eq(entry.vregs[r]):
+                lo_ret = z3.simplify(z3.Extract(63, 0, ret_st.vregs[r]))
+                lo_ent = z3.simplify(z3.Extract(63, 0, entry.vregs[r]))
+                if not lo_ret.eq(lo_ent):
+                    abi_eqs.append(lo_ret == lo_ent)
         obligations.append((f"abi_preserve_path{ridx}", z3.Implies(pcond, z3.And(*abi_eqs))))
         if spec.postcond is not None:
             obligations.append((
@@ -376,3 +394,9 @@ def clobber_caller_saved(st: SymState, tag: str) -> None:
     st.z = z3.Bool(f"{tag}_z")
     st.c = z3.Bool(f"{tag}_c")
     st.v = z3.Bool(f"{tag}_v")
+    for r in SIMD_CALLER_CLOBBERED:
+        st.vregs[r] = z3.BitVec(f"{tag}_v{r}", 128)
+    for r in SIMD_CALLEE_SAVED:
+        if r in st.vregs:
+            lo = z3.Extract(63, 0, st.vregs[r])
+            st.vregs[r] = z3.Concat(z3.BitVec(f"{tag}_v{r}_hi", 64), lo)

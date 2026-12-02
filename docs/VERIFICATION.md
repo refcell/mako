@@ -16,16 +16,19 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    Decodes each 32-bit machine word from ARMv8-A encoding bitfields directly (never via
    fragile text disassembly regexes). Unmodeled encodings fail closed immediately.
 3. **Exact Bit-Vector Operational Semantics (`proofs/verifier/aarch64_sem.py`):**
-   Models `X0..X30`, `XZR`, `SP` as 64-bit Z3 bit-vectors, `N/Z/C/V` flags per ARMv8
-   `AddWithCarry` (including `CCMP`/`CCMN`), `LDR`/`LDRSW` literals, `ADR`/`ADRP`+`PAGEOFF`
-   constant-pool loads from immutable rodata tables, and byte-addressed little-endian memory
-   (`SymMem`) with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
+   Models `X0..X30`, `XZR`, `SP` (64-bit) and NEON/SIMD `V0..V31` / `Q0..Q31` (128-bit) as Z3
+   bit-vectors, `N/Z/C/V` flags per ARMv8 `AddWithCarry` (including `CCMP`/`CCMN`),
+   `LDR`/`LDRSW`/`VLDR` literals, `ADR`/`ADRP`+`PAGEOFF` constant-pool loads from immutable
+   rodata tables, NEON vector ops (`VLDR`/`VSTR`/`VLDP`/`VSTP`, `VAND`/`VBIC`/`VORR`/`VORN`/
+   `VEOR`/`VBSL`/`VBIT`/`VBIF`/`VNOT`, `VEXT`, `VTBL`/`VTBX`, `VREV*`, `FMOV`/`INS`/`UMOV`/
+   `DUP`/`MOVI`), and byte-addressed little-endian memory (`SymMem`) with sound `QF_BV`-proven
+   mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
    - **Memory safety:** every `LDR`/`STR`/`LDP`/`STP` address lies within the stack frame
      `[sp_0 - stack_limit, sp_0)` or an explicitly declared readable/writable `MemRegion`.
-   - **AAPCS64 ABI preservation:** `X19..X30` and `SP` equal their entry values on every
-     return path, and `SP` is 16-byte aligned at every `BL`/`BLR`.
+   - **AAPCS64 ABI preservation:** `X19..X30`, `SP`, and callee-saved SIMD `D8..D15` equal their
+     entry values on every return path, and `SP` is 16-byte aligned at every `BL`/`BLR`.
    - **Trap unreachability:** any `BRK` trap instruction is proven unreachable under `precond`.
    - **Total loop correctness:** unbounded or large loops supply a `LoopInvariant` with:
      - Base case (`entry -> I`),

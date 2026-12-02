@@ -64,6 +64,36 @@ def decode_bitmasks(imm_n: int, imms: int, immr: int, sf: int) -> Tuple[int, int
     return wmask & full_mask, tmask & full_mask
 
 
+def _ctz5(imm5: int) -> Tuple[int, int]:
+    """Decode ARMv8 SIMD imm5 into (esize_shift 0..3, lane_index)."""
+    if imm5 == 0:
+        raise ValueError("invalid SIMD imm5=0")
+    shift = (imm5 & -imm5).bit_length() - 1
+    if shift > 3:
+        raise ValueError(f"invalid SIMD imm5=0x{imm5:x}")
+    return shift, imm5 >> (shift + 1)
+
+
+def _advsimd_expand_imm(op: int, cmode: int, imm8: int) -> int:
+    """Exact ARMv8 AdvSIMDExpandImm returning the 64-bit repeated pattern."""
+    if (cmode & 0x9) == 0x0:
+        sh = (cmode >> 1) * 8
+        w32 = (imm8 << sh) & 0xFFFFFFFF
+        return w32 | (w32 << 32)
+    if (cmode & 0xD) == 0x8:
+        sh = ((cmode >> 1) & 1) * 8
+        h16 = (imm8 << sh) & 0xFFFF
+        return h16 | (h16 << 16) | (h16 << 32) | (h16 << 48)
+    if (cmode & 0xE) == 0xC:
+        w32 = ((imm8 << 8) | 0xFF) if (cmode & 1) == 0 else ((imm8 << 16) | 0xFFFF)
+        return w32 | (w32 << 32)
+    if cmode == 0xE and op == 0:
+        return sum(imm8 << (i * 8) for i in range(8))
+    if cmode == 0xE and op == 1:
+        return sum((0xFF if ((imm8 >> i) & 1) else 0) << (i * 8) for i in range(8))
+    raise ValueError(f"unsupported AdvSIMDExpandImm op={op} cmode={cmode}")
+
+
 def decode_aarch64(w: int, pc: int) -> Insn:
     """Decode one 32-bit AArch64 instruction word. Fails closed on unknown encodings."""
     if w == 0xD503201F:
@@ -126,6 +156,14 @@ def decode_aarch64(w: int, pc: int) -> Insn:
             signed=(opc == 2),
             raw=w,
         )
+
+    # Load Register (literal) SIMD/FP (V=1): LDR St / Dt / Qt
+    if (w & 0x3F000000) == 0x1C000000:
+        opc = (w >> 30) & 3
+        if opc > 2:
+            raise ValueError(f"unsupported SIMD LDR literal opc={opc} word=0x{w:08x}")
+        off = sext((w >> 5) & 0x7FFFF, 19) << 2
+        return Insn(op="VLDR_LIT", rt=w & 0x1F, imm=pc + off, size=(4 << opc), raw=w)
 
     # Add/Sub immediate
     if (w & 0x1F800000) == 0x11000000:
@@ -296,16 +334,25 @@ def decode_aarch64(w: int, pc: int) -> Insn:
             rm=(w >> 16) & 0x1F, ra=(w >> 10) & 0x1F, raw=w,
         )
 
-    # Load/Store Pair (non-SIMD): LDP / STP
-    if (w & 0x3A000000) == 0x28000000 and ((w >> 26) & 1) == 0:
+    # Load/Store Pair (GPR & SIMD, including LDNP/STNP)
+    if (w & 0x3A000000) == 0x28000000:
+        is_simd = bool((w >> 26) & 1)
         opc = (w >> 30) & 3
         mode_bits = (w >> 23) & 3
         is_load = bool((w >> 22) & 1)
+        modes = {0: "off", 1: "post", 2: "off", 3: "pre"}
+        if is_simd:
+            if opc > 2:
+                raise ValueError(f"unsupported SIMD ldp/stp opc={opc} word=0x{w:08x}")
+            scale = 2 + opc
+            imm = sext((w >> 15) & 0x7F, 7) << scale
+            return Insn(
+                op="VLDP" if is_load else "VSTP",
+                rt=w & 0x1F, rt2=(w >> 10) & 0x1F, rn=(w >> 5) & 0x1F,
+                imm=imm, mode=modes[mode_bits], size=(1 << scale), raw=w,
+            )
         scale = 3 if opc == 2 else 2
         imm = sext((w >> 15) & 0x7F, 7) << scale
-        modes = {1: "post", 2: "off", 3: "pre"}
-        if mode_bits not in modes:
-            raise ValueError(f"unsupported ldp/stp mode={mode_bits} word=0x{w:08x}")
         return Insn(
             op="LDP" if is_load else "STP",
             sf=1 if opc == 2 else 0,
@@ -314,21 +361,115 @@ def decode_aarch64(w: int, pc: int) -> Insn:
             signed=(opc == 1), raw=w,
         )
 
-    # Load/Store Register (unsigned offset)
-    if (w & 0x3B000000) == 0x39000000:
+    # Load/Store Register GPR (V=0: unsigned offset, pre/post/unscaled, reg offset)
+    if (w & 0x3F000000) == 0x39000000:
         return _decode_ldst_single(w, "uoff")
-
-    # Load/Store Register (pre / post / unscaled imm9)
-    if (w & 0x3B200000) == 0x38000000:
+    if (w & 0x3F200000) == 0x38000000:
         m = (w >> 10) & 3
         modes = {0: "unscaled", 1: "post", 3: "pre"}
         if m not in modes:
             raise ValueError(f"unsupported ldst imm9 mode={m} word=0x{w:08x}")
         return _decode_ldst_single(w, modes[m])
-
-    # Load/Store Register (register offset)
-    if (w & 0x3B200C00) == 0x38200800:
+    if (w & 0x3F200C00) == 0x38200800:
         return _decode_ldst_single(w, "reg")
+
+    # Load/Store Register SIMD/FP (V=1: B/H/S/D/Q)
+    if (w & 0x3F000000) == 0x3D000000:
+        return _decode_simd_ldst(w, "uoff")
+    if (w & 0x3F200000) == 0x3C000000:
+        m = (w >> 10) & 3
+        modes = {0: "unscaled", 1: "post", 3: "pre"}
+        if m not in modes:
+            raise ValueError(f"unsupported simd ldst imm9 mode={m} word=0x{w:08x}")
+        return _decode_simd_ldst(w, modes[m])
+    if (w & 0x3F200C00) == 0x3C200800:
+        return _decode_simd_ldst(w, "reg")
+
+    # NEON/SIMD three-same bitwise: AND/BIC/ORR(MOV)/ORN/EOR/BSL/BIT/BIF
+    if (w & 0x9F20FC00) == 0x0E201C00:
+        u_bit = (w >> 29) & 1
+        sz = (w >> 22) & 3
+        tbl = {
+            (0, 0): "VAND", (0, 1): "VBIC", (0, 2): "VORR", (0, 3): "VORN",
+            (1, 0): "VEOR", (1, 1): "VBSL", (1, 2): "VBIT", (1, 3): "VBIF",
+        }
+        return Insn(
+            op=tbl[(u_bit, sz)], sf=(w >> 30) & 1, rd=w & 0x1F,
+            rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w,
+        )
+
+    # NEON/SIMD NOT (MVN) and REV64 / REV32 / REV16
+    if (w & 0xBFFFFC00) == 0x2E205800:
+        return Insn(op="VNOT", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, raw=w)
+    if (w & 0xBF3FFC00) == 0x0E200800:
+        return Insn(
+            op="VREV64", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F,
+            size=1 << ((w >> 22) & 3), raw=w,
+        )
+    if (w & 0xBF3FFC00) == 0x2E200800:
+        return Insn(
+            op="VREV32", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F,
+            size=1 << ((w >> 22) & 3), raw=w,
+        )
+    if (w & 0xBF3FFC00) == 0x0E201800:
+        return Insn(op="VREV16", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1, raw=w)
+
+    # NEON/SIMD EXT (extract byte-shifted pair)
+    if (w & 0xBFE08400) == 0x2E000000:
+        q = (w >> 30) & 1
+        imm4 = (w >> 11) & 0xF
+        if q == 0 and imm4 >= 8:
+            raise ValueError(f"invalid 8B EXT imm4={imm4} word=0x{w:08x}")
+        return Insn(
+            op="VEXT", sf=q, rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+            imm=imm4, raw=w,
+        )
+
+    # NEON/SIMD TBL / TBX (table byte lookup across 1..4 registers)
+    if (w & 0xBFE08C00) == 0x0E000000:
+        is_tbx = bool((w >> 12) & 1)
+        return Insn(
+            op="VTBX" if is_tbx else "VTBL", sf=(w >> 30) & 1, rd=w & 0x1F,
+            rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, extra=((w >> 13) & 3) + 1, raw=w,
+        )
+
+    # GPR <-> SIMD moves: FMOV, INS (general), UMOV, DUP (general), MOVI/MVNI
+    fmov_map = {
+        0x9E670000: ("FMOV_G2V", 8, 0),
+        0x9E660000: ("FMOV_V2G", 8, 0),
+        0x1E270000: ("FMOV_G2V", 4, 0),
+        0x1E260000: ("FMOV_V2G", 4, 0),
+        0x9EAF0000: ("FMOV_G2V", 8, 1),
+        0x9EAE0000: ("FMOV_V2G", 8, 1),
+    }
+    fmov_hit = fmov_map.get(w & 0xFFFFFC00)
+    if fmov_hit is not None:
+        fop, fsz, lane = fmov_hit
+        return Insn(op=fop, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=fsz, extra=lane, raw=w)
+    if (w & 0xFFE0FC00) == 0x4E001C00:
+        shift, idx = _ctz5((w >> 16) & 0x1F)
+        return Insn(op="VINS_G", rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1 << shift, extra=idx, raw=w)
+    if (w & 0xBFE0FC00) == 0x0E003C00:
+        shift, idx = _ctz5((w >> 16) & 0x1F)
+        return Insn(
+            op="VUMOV", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F,
+            size=1 << shift, extra=idx, raw=w,
+        )
+    if (w & 0xBFE0FC00) == 0x0E000C00:
+        shift, _ = _ctz5((w >> 16) & 0x1F)
+        return Insn(
+            op="VDUP_G", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1 << shift, raw=w,
+        )
+    if (w & 0x9FF80C00) == 0x0F000400:
+        op_bit = (w >> 29) & 1
+        cmode = (w >> 12) & 0xF
+        if cmode != 15 and not (cmode < 12 and (cmode & 1) == 1):
+            imm8 = (((w >> 16) & 7) << 5) | ((w >> 5) & 0x1F)
+            is_mvni = op_bit == 1 and cmode != 0xE
+            pat64 = _advsimd_expand_imm(op_bit, cmode, imm8)
+            if is_mvni:
+                pat64 = (~pat64) & 0xFFFFFFFFFFFFFFFF
+            return Insn(op="VMOVI", sf=(w >> 30) & 1, rd=w & 0x1F, imm=pat64, raw=w)
 
     raise ValueError(f"unmodeled AArch64 machine word 0x{w:08x} at pc=0x{pc:x}")
 
@@ -361,4 +502,29 @@ def _decode_ldst_single(w: int, mode: str) -> Insn:
         extra=(w >> 13) & 7,
         shift_amt=(size_code if ((w >> 12) & 1) else 0),
         mode="reg", size=nbytes, signed=signed, raw=w,
+    )
+
+
+def _decode_simd_ldst(w: int, mode: str) -> Insn:
+    size_code = (w >> 30) & 3
+    opc = (w >> 22) & 3
+    if opc in (2, 3):
+        if size_code != 0:
+            raise ValueError(f"invalid SIMD ldst size={size_code} opc={opc} word=0x{w:08x}")
+        scale = 4
+    else:
+        scale = size_code
+    nbytes = 1 << scale
+    is_load = bool(opc & 1)
+    op = "VLDR" if is_load else "VSTR"
+    if mode == "uoff":
+        imm = ((w >> 10) & 0xFFF) << scale
+        return Insn(op=op, rt=w & 0x1F, rn=(w >> 5) & 0x1F, imm=imm, mode=mode, size=nbytes, raw=w)
+    if mode in ("unscaled", "pre", "post"):
+        imm = sext((w >> 12) & 0x1FF, 9)
+        return Insn(op=op, rt=w & 0x1F, rn=(w >> 5) & 0x1F, imm=imm, mode=mode, size=nbytes, raw=w)
+    return Insn(
+        op=op, rt=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+        extra=(w >> 13) & 7, shift_amt=(scale if ((w >> 12) & 1) else 0),
+        mode="reg", size=nbytes, raw=w,
     )
