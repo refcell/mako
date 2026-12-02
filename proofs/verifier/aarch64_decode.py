@@ -414,6 +414,47 @@ def decode_aarch64(w: int, pc: int) -> Insn:
     if (w & 0xBF3FFC00) == 0x0E201800:
         return Insn(op="VREV16", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1, raw=w)
 
+    # NEON/SIMD integer vector ADD / SUB (.8B/.16B/.4H/.8H/.2S/.4S/.2D)
+    if (w & 0x9F20FC00) == 0x0E208400:
+        q = (w >> 30) & 1
+        sz = (w >> 22) & 3
+        if q == 0 and sz == 3:
+            raise ValueError(f"invalid 64-bit vector ADD/SUB size=3 word=0x{w:08x}")
+        op = "VSUB" if ((w >> 29) & 1) else "VADD"
+        return Insn(
+            op=op, sf=q, rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+            size=1 << sz, raw=w,
+        )
+
+    # ARMv8.2 SHA3 (Keccak): EOR3, BCAX, RAX1, XAR
+    if (w & 0xFFE08000) == 0xCE000000:
+        return Insn(
+            op="EOR3", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+            ra=(w >> 10) & 0x1F, raw=w,
+        )
+    if (w & 0xFFE08000) == 0xCE200000:
+        return Insn(
+            op="BCAX", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+            ra=(w >> 10) & 0x1F, raw=w,
+        )
+    if (w & 0xFFE0FC00) == 0xCE608C00:
+        return Insn(op="RAX1", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w)
+    if (w & 0xFFE00000) == 0xCE800000:
+        return Insn(
+            op="XAR", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+            imm=(w >> 10) & 0x3F, raw=w,
+        )
+
+    # ARMv8 SHA-256: SHA256H, SHA256H2, SHA256SU0, SHA256SU1
+    if (w & 0xFFE0FC00) == 0x5E004000:
+        return Insn(op="SHA256H", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w)
+    if (w & 0xFFE0FC00) == 0x5E005000:
+        return Insn(op="SHA256H2", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w)
+    if (w & 0xFFFFFC00) == 0x5E282800:
+        return Insn(op="SHA256SU0", rd=w & 0x1F, rn=(w >> 5) & 0x1F, raw=w)
+    if (w & 0xFFE0FC00) == 0x5E006000:
+        return Insn(op="SHA256SU1", rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w)
+
     # NEON/SIMD EXT (extract byte-shifted pair)
     if (w & 0xBFE08400) == 0x2E000000:
         q = (w >> 30) & 1

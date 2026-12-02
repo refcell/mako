@@ -397,6 +397,44 @@ def _tbl_lookup_byte(
     return res
 
 
+def _sha256_sigma0(x: z3.BitVecRef) -> z3.BitVecRef:
+    return z3.RotateRight(x, 2) ^ z3.RotateRight(x, 13) ^ z3.RotateRight(x, 22)
+
+
+def _sha256_sigma1(x: z3.BitVecRef) -> z3.BitVecRef:
+    return z3.RotateRight(x, 6) ^ z3.RotateRight(x, 11) ^ z3.RotateRight(x, 25)
+
+
+def _sha256_msg_s0(x: z3.BitVecRef) -> z3.BitVecRef:
+    return z3.RotateRight(x, 7) ^ z3.RotateRight(x, 18) ^ z3.LShR(x, bv32(3))
+
+
+def _sha256_msg_s1(x: z3.BitVecRef) -> z3.BitVecRef:
+    return z3.RotateRight(x, 17) ^ z3.RotateRight(x, 19) ^ z3.LShR(x, bv32(10))
+
+
+def _split_lanes(v: z3.BitVecRef, ebits: int, nlanes: int) -> List[z3.BitVecRef]:
+    return [z3.Extract((i + 1) * ebits - 1, i * ebits, v) for i in range(nlanes)]
+
+
+def _sha256_hash(
+    x_v: z3.BitVecRef, y_v: z3.BitVecRef, w_v: z3.BitVecRef, part1: bool
+) -> z3.BitVecRef:
+    """Exact ARMv8 SHA256hash(x, y, w, part1) operating on four 32-bit lanes."""
+    x = _split_lanes(x_v, 32, 4)
+    y = _split_lanes(y_v, 32, 4)
+    w = _split_lanes(w_v, 32, 4)
+    for e in range(4):
+        chs = ((y[1] ^ y[2]) & y[0]) ^ y[2]
+        maj = (x[0] & x[1]) | ((x[0] | x[1]) & x[2])
+        t = y[3] + _sha256_sigma1(y[0]) + chs + w[e]
+        x_next = [t + _sha256_sigma0(x[0]) + maj, x[0], x[1], x[2]]
+        y_next = [t + x[3], y[0], y[1], y[2]]
+        x, y = x_next, y_next
+    out = x if part1 else y
+    return z3.Concat(out[3], out[2], out[1], out[0])
+
+
 def _extend_reg(val64: z3.BitVecRef, option: int, width: int) -> z3.BitVecRef:
     if option == 0:
         ext = z3.ZeroExt(56, z3.Extract(7, 0, val64))
@@ -1083,6 +1121,87 @@ def step_insn(
         pat = bv64(insn.imm)
         res = z3.Concat(pat, pat) if insn.sf else pat
         st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VADD", "VSUB"):
+        nbits = 128 if insn.sf else 64
+        ebits = insn.size * 8
+        nlanes = nbits // ebits
+        a_lanes = _split_lanes(st.read_vreg(insn.rn, nbits), ebits, nlanes)
+        b_lanes = _split_lanes(st.read_vreg(insn.rm, nbits), ebits, nlanes)
+        res_lanes = [
+            (a + b) if op == "VADD" else (a - b) for a, b in zip(a_lanes, b_lanes)
+        ]
+        st.write_vreg(insn.rd, z3.Concat(*reversed(res_lanes)))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "EOR3":
+        res = st.read_vreg(insn.rn) ^ st.read_vreg(insn.rm) ^ st.read_vreg(insn.ra)
+        st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "BCAX":
+        res = st.read_vreg(insn.rn) ^ (st.read_vreg(insn.rm) & ~st.read_vreg(insn.ra))
+        st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "RAX1":
+        vn = _split_lanes(st.read_vreg(insn.rn), 64, 2)
+        vm = _split_lanes(st.read_vreg(insn.rm), 64, 2)
+        r0 = vn[0] ^ z3.RotateLeft(vm[0], 1)
+        r1 = vn[1] ^ z3.RotateLeft(vm[1], 1)
+        st.write_vreg(insn.rd, z3.Concat(r1, r0))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "XAR":
+        vn = _split_lanes(st.read_vreg(insn.rn), 64, 2)
+        vm = _split_lanes(st.read_vreg(insn.rm), 64, 2)
+        r0 = z3.RotateRight(vn[0] ^ vm[0], insn.imm)
+        r1 = z3.RotateRight(vn[1] ^ vm[1], insn.imm)
+        st.write_vreg(insn.rd, z3.Concat(r1, r0))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "SHA256H":
+        res = _sha256_hash(
+            st.read_vreg(insn.rd), st.read_vreg(insn.rn), st.read_vreg(insn.rm), part1=True
+        )
+        st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "SHA256H2":
+        res = _sha256_hash(
+            st.read_vreg(insn.rn), st.read_vreg(insn.rd), st.read_vreg(insn.rm), part1=False
+        )
+        st.write_vreg(insn.rd, res)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "SHA256SU0":
+        d = _split_lanes(st.read_vreg(insn.rd), 32, 4)
+        n = _split_lanes(st.read_vreg(insn.rn), 32, 4)
+        t = [d[1], d[2], d[3], n[0]]
+        r = [d[i] + _sha256_msg_s0(t[i]) for i in range(4)]
+        st.write_vreg(insn.rd, z3.Concat(r[3], r[2], r[1], r[0]))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "SHA256SU1":
+        d = _split_lanes(st.read_vreg(insn.rd), 32, 4)
+        n = _split_lanes(st.read_vreg(insn.rn), 32, 4)
+        m = _split_lanes(st.read_vreg(insn.rm), 32, 4)
+        t0 = [n[1], n[2], n[3], m[0]]
+        r0 = d[0] + t0[0] + _sha256_msg_s1(m[2])
+        r1 = d[1] + t0[1] + _sha256_msg_s1(m[3])
+        r2 = d[2] + t0[2] + _sha256_msg_s1(r0)
+        r3 = d[3] + t0[3] + _sha256_msg_s1(r1)
+        st.write_vreg(insn.rd, z3.Concat(r3, r2, r1, r0))
         st.pc = next_pc
         return [("next", st)]
 

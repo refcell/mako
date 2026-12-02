@@ -395,6 +395,136 @@ def _test_neon_simd(td: Path, rng: random.Random) -> int:
     return checks
 
 
+_ITEM4_CRYPTO_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN selftest_sha3_ops
+    // x0 = in (64B: v0..v3), x1 = out (64B: eor3, bcax, rax1, xar)
+    ldp     q0, q1, [x0]
+    ldp     q2, q3, [x0, #32]
+    eor3    v4.16b, v0.16b, v1.16b, v2.16b
+    bcax    v5.16b, v4.16b, v3.16b, v1.16b
+    rax1    v6.2d, v5.2d, v2.2d
+    xar     v7.2d, v6.2d, v0.2d, #27
+    xar     v7.2d, v7.2d, v3.2d, #0
+    xar     v7.2d, v7.2d, v1.2d, #63
+    stp     q4, q5, [x1]
+    stp     q6, q7, [x1, #32]
+    ret
+FN_END selftest_sha3_ops
+
+FN_BEGIN selftest_sha256_ops
+    // x0 = in (96B: abcd, efgh, w0, w1, w2, w3), x1 = out (48B: abcd', efgh', w0_next)
+    ldp     q0, q1, [x0]
+    ldp     q2, q3, [x0, #32]
+    ldp     q4, q5, [x0, #64]
+    add     v6.4s, v2.4s, v3.4s
+    sub     v6.4s, v6.4s, v4.4s
+    mov     v7.16b, v0.16b
+    sha256h   q0, q1, v6.4s
+    sha256h2  q1, q7, v6.4s
+    sha256su0 v2.4s, v3.4s
+    sha256su1 v2.4s, v4.4s, v5.4s
+    stp     q0, q1, [x1]
+    str     q2, [x1, #32]
+    ret
+FN_END selftest_sha256_ops
+
+FN_BEGIN selftest_keccak_theta_chi
+    // Pure symbolic Z3 proof target combining RAX1 + EOR3 + XAR + BCAX
+    ldp     q0, q1, [x1]
+    ldr     q2, [x1, #32]
+    rax1    v3.2d, v0.2d, v1.2d
+    xar     v4.2d, v3.2d, v2.2d, #19
+    bcax    v5.16b, v4.16b, v1.16b, v2.16b
+    eor3    v6.16b, v5.16b, v0.16b, v3.16b
+    str     q6, [x0]
+    ret
+FN_END selftest_keccak_theta_chi
+"""
+
+
+def _test_armv82_crypto(td: Path, rng: random.Random) -> int:
+    """Hardware differential + Z3 formal proof checks for ARMv8.2 SHA3 + SHA256 + VADD/VSUB."""
+    src = td / "item4_crypto.S"
+    obj = td / "item4_crypto.o"
+    dylib = td / "libitem4_crypto.dylib"
+    src.write_text(_ITEM4_CRYPTO_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto",
+        f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])
+    lib = ctypes.CDLL(str(dylib))
+    funcs = load_object(obj)
+    checks = 0
+
+    # 1. Differential test EOR3, BCAX, RAX1, XAR against real Apple Silicon hardware.
+    for _ in range(16):
+        in_b = bytes(rng.getrandbits(8) for _ in range(64))
+        out_hw = ctypes.create_string_buffer(64)
+        lib.selftest_sha3_ops(ctypes.create_string_buffer(in_b, 64), out_hw)
+        st = _eval_concrete_fn(
+            funcs["selftest_sha3_ops"],
+            {0: 0x1000, 1: 0x2000},
+            {0x1000: in_b, 0x2000: bytes(64)},
+        )
+        sem_out = b"".join(
+            z3.simplify(load_le(st.mem, bv64(0x2000 + off), 16)).as_long().to_bytes(16, "little")
+            for off in (0, 16, 32, 48)
+        )
+        assert out_hw.raw == sem_out, f"sha3 mismatch: hw={out_hw.raw.hex()} sem={sem_out.hex()}"
+        checks += 1
+
+    # 2. Differential test SHA256H, SHA256H2, SHA256SU0, SHA256SU1, VADD/VSUB on real hardware.
+    for _ in range(16):
+        in_b = bytes(rng.getrandbits(8) for _ in range(96))
+        out_hw = ctypes.create_string_buffer(48)
+        lib.selftest_sha256_ops(ctypes.create_string_buffer(in_b, 96), out_hw)
+        st = _eval_concrete_fn(
+            funcs["selftest_sha256_ops"],
+            {0: 0x1000, 1: 0x2000},
+            {0x1000: in_b, 0x2000: bytes(48)},
+        )
+        sem_out = b"".join(
+            z3.simplify(load_le(st.mem, bv64(0x2000 + off), 16)).as_long().to_bytes(16, "little")
+            for off in (0, 16, 32)
+        )
+        assert out_hw.raw == sem_out, f"sha256 mismatch: hw={out_hw.raw.hex()} sem={sem_out.hex()}"
+        checks += 1
+
+    # 3. Full symbolic Z3 proof of RAX1 + XAR + BCAX + EOR3 equivalence.
+    def _setup_kc(st: SymState) -> None:
+        st.regions.extend([
+            MemRegion("out", st.regs[0], bv64(16), writable=True),
+            MemRegion("inp", st.regs[1], bv64(48), writable=False),
+        ])
+    def _pre_kc(st: SymState) -> z3.BoolRef:
+        o, inp = st.regs[0], st.regs[1]
+        return z3.Or(z3.ULE(o + bv64(16), inp), z3.ULE(inp + bv64(48), o))
+    def _post_kc(e: SymState, r: SymState) -> z3.BoolRef:
+        v0 = load_le(e.mem, e.regs[1] + bv64(0), 16)
+        v1 = load_le(e.mem, e.regs[1] + bv64(16), 16)
+        v2 = load_le(e.mem, e.regs[1] + bv64(32), 16)
+        v3_0 = z3.Extract(63, 0, v0) ^ z3.RotateLeft(z3.Extract(63, 0, v1), 1)
+        v3_1 = z3.Extract(127, 64, v0) ^ z3.RotateLeft(z3.Extract(127, 64, v1), 1)
+        v3 = z3.Concat(v3_1, v3_0)
+        v4_0 = z3.RotateRight(v3_0 ^ z3.Extract(63, 0, v2), 19)
+        v4_1 = z3.RotateRight(v3_1 ^ z3.Extract(127, 64, v2), 19)
+        v4 = z3.Concat(v4_1, v4_0)
+        v5 = v4 ^ (v1 & ~v2)
+        v6 = v5 ^ v0 ^ v3
+        return load_le(r.mem, e.regs[0], 16) == v6
+    verify_function(
+        funcs["selftest_keccak_theta_chi"],
+        ProofSpec(
+            name="selftest_keccak_theta_chi", setup=_setup_kc, precond=_pre_kc, postcond=_post_kc,
+        ),
+    )
+    checks += 1
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -484,7 +614,11 @@ def main() -> int:
             assert hw_len == sem_len == 16
             assert out.raw == sem_hex, f"hex mismatch: hw={out.raw!r} sem={sem_hex!r}"
 
-        extra = _test_ccmp_lit_rodata(Path(td), rng) + _test_neon_simd(Path(td), rng)
+        extra = (
+            _test_ccmp_lit_rodata(Path(td), rng)
+            + _test_neon_simd(Path(td), rng)
+            + _test_armv82_crypto(Path(td), rng)
+        )
     total = 64 + extra
     print(f"verify-selftest: PASS ({total} randomized hardware-vs-semantics differential checks)")
     return 0

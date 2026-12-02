@@ -20,9 +20,10 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    bit-vectors, `N/Z/C/V` flags per ARMv8 `AddWithCarry` (including `CCMP`/`CCMN`),
    `LDR`/`LDRSW`/`VLDR` literals, `ADR`/`ADRP`+`PAGEOFF` constant-pool loads from immutable
    rodata tables, NEON vector ops (`VLDR`/`VSTR`/`VLDP`/`VSTP`, `VAND`/`VBIC`/`VORR`/`VORN`/
-   `VEOR`/`VBSL`/`VBIT`/`VBIF`/`VNOT`, `VEXT`, `VTBL`/`VTBX`, `VREV*`, `FMOV`/`INS`/`UMOV`/
-   `DUP`/`MOVI`), and byte-addressed little-endian memory (`SymMem`) with sound `QF_BV`-proven
-   mod-$2^{64}$ read-over-write simplification.
+   `VEOR`/`VBSL`/`VBIT`/`VBIF`/`VNOT`, `VADD`/`VSUB`, `VEXT`, `VTBL`/`VTBX`, `VREV*`, `FMOV`/
+   `INS`/`UMOV`/`DUP`/`MOVI`), ARMv8.2 Crypto/SHA3 (`EOR3`, `BCAX`, `RAX1`, `XAR`, `SHA256H`,
+   `SHA256H2`, `SHA256SU0`, `SHA256SU1`), and byte-addressed little-endian memory (`SymMem`)
+   with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
    - **Memory safety:** every `LDR`/`STR`/`LDP`/`STP` address lies within the stack frame
