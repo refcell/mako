@@ -45,6 +45,21 @@ def _raw_store_le(
     return arr
 
 
+_RODATA_ARR_CACHE: Dict[bytes, z3.ArrayRef] = {}
+
+
+def _rodata_z3_array(data: bytes) -> z3.ArrayRef:
+    cached = _RODATA_ARR_CACHE.get(data)
+    if cached is not None:
+        return cached
+    arr = z3.K(BV64, z3.BitVecVal(0, 8))
+    for i, b in enumerate(data):
+        if b != 0:
+            arr = z3.Store(arr, bv64(i), z3.BitVecVal(b, 8))
+    _RODATA_ARR_CACHE[data] = arr
+    return arr
+
+
 def _ranges_disjoint(
     a1: z3.BitVecRef,
     l1: int,
@@ -73,13 +88,19 @@ class SymMem:
     base: z3.ArrayRef
     writes: Tuple[Tuple[z3.BitVecRef, z3.BitVecRef, int], ...] = ()
     bv_conds: Tuple[z3.BoolRef, ...] = ()
+    rodata: Tuple[Tuple[z3.BitVecRef, bytes], ...] = ()
 
     def with_conds(self, conds: List[z3.BoolRef]) -> "SymMem":
         bvc = tuple(c for c in conds if not _has_array(c))
-        return SymMem(self.base, self.writes, bvc)
+        return SymMem(self.base, self.writes, bvc, self.rodata)
 
     def store(self, addr: z3.BitVecRef, val: z3.BitVecRef, nbytes: int) -> "SymMem":
-        return SymMem(self.base, self.writes + ((z3.simplify(addr), val, nbytes),), self.bv_conds)
+        return SymMem(
+            self.base,
+            self.writes + ((z3.simplify(addr), val, nbytes),),
+            self.bv_conds,
+            self.rodata,
+        )
 
     def load(
         self,
@@ -91,13 +112,33 @@ class SymMem:
         bvc = self.bv_conds
         if extra_conds:
             bvc = bvc + tuple(c for c in extra_conds if not _has_array(c))
+        maybe_ro: List[Tuple[z3.BitVecRef, bytes]] = []
+        for ro_base, ro_bytes in self.rodata:
+            diff = z3.simplify(addr_s - ro_base)
+            if z3.is_bv_value(diff):
+                d = diff.as_long()
+                if d + nbytes <= len(ro_bytes):
+                    val = int.from_bytes(ro_bytes[d : d + nbytes], "little")
+                    return z3.BitVecVal(val, nbytes * 8)
+                continue
+            if _ranges_disjoint(addr_s, nbytes, ro_base, len(ro_bytes), bvc):
+                continue
+            s_in = z3.SolverFor("QF_BV")
+            s_in.add(*bvc)
+            s_in.add(z3.Not(_in_region(addr_s, nbytes, ro_base, bv64(len(ro_bytes)))))
+            if s_in.check() == z3.unsat:
+                ro_arr = _rodata_z3_array(ro_bytes)
+                return _raw_load_le(ro_arr, z3.simplify(addr_s - ro_base), nbytes)
+            maybe_ro.append((ro_base, ro_bytes))
+        res: Optional[z3.BitVecRef] = None
         for idx in range(len(self.writes) - 1, -1, -1):
             w_addr, w_val, w_len = self.writes[idx]
             diff = z3.simplify(addr_s - w_addr)
             if z3.is_bv_value(diff):
                 d = diff.as_long()
                 if d + nbytes <= w_len:
-                    return z3.Extract((d + nbytes) * 8 - 1, d * 8, w_val)
+                    res = z3.Extract((d + nbytes) * 8 - 1, d * 8, w_val)
+                    break
                 if w_len <= d <= ((1 << 64) - nbytes):
                     continue
             elif _ranges_disjoint(addr_s, nbytes, w_addr, w_len, bvc):
@@ -108,8 +149,15 @@ class SymMem:
                 wa, wv, wl = self.writes[j]
                 if not _ranges_disjoint(addr_s, nbytes, wa, wl, bvc):
                     arr = _raw_store_le(arr, wa, wv, wl)
-            return _raw_load_le(arr, addr_s, nbytes)
-        return _raw_load_le(self.base, addr_s, nbytes)
+            res = _raw_load_le(arr, addr_s, nbytes)
+            break
+        if res is None:
+            res = _raw_load_le(self.base, addr_s, nbytes)
+        for ro_base, ro_bytes in maybe_ro:
+            ro_arr = _rodata_z3_array(ro_bytes)
+            ro_val = _raw_load_le(ro_arr, z3.simplify(addr_s - ro_base), nbytes)
+            res = z3.If(_in_region(addr_s, nbytes, ro_base, bv64(len(ro_bytes))), ro_val, res)
+        return res
 
     def to_z3_array(self) -> z3.ArrayRef:
         arr = self.base
@@ -167,6 +215,7 @@ class SymState:
     stack_limit: int
     steps: int = 0
     sym_addrs: Dict[str, z3.BitVecRef] = dataclasses.field(default_factory=dict)
+    rodata_bases: Dict[str, Tuple[z3.BitVecRef, int]] = dataclasses.field(default_factory=dict)
 
     def sync_mem_conds(self) -> None:
         self.mem = self.mem.with_conds(self.path_conds)
@@ -187,6 +236,7 @@ class SymState:
             stack_limit=self.stack_limit,
             steps=self.steps,
             sym_addrs=dict(self.sym_addrs),
+            rodata_bases=dict(self.rodata_bases),
         )
 
     def read_reg(self, r: int, sf: int = 1, sp_ok: bool = False) -> z3.BitVecRef:
@@ -327,6 +377,44 @@ def _extend_reg(val64: z3.BitVecRef, option: int, width: int) -> z3.BitVecRef:
 CallHandler = Callable[[SymState, str, List[Tuple[str, z3.BoolRef]]], None]
 
 
+def _resolve_reloc_addr(
+    st: SymState, reloc: Reloc, func: FuncImage
+) -> Tuple[z3.BitVecRef, Optional[Tuple[z3.BitVecRef, int]]]:
+    """Resolve a relocation to (symbolic_addr, (ro_base, section_offset) | None)."""
+    if reloc.target in func.rodata_syms:
+        sec_name, sym_addr = func.rodata_syms[reloc.target]
+        if sec_name in st.rodata_bases:
+            ro_base, sec_base = st.rodata_bases[sec_name]
+            off = (sym_addr - sec_base) + reloc.addend
+            return z3.simplify(ro_base + bv64(off)), (ro_base, off)
+    sym = reloc.target
+    if sym not in st.sym_addrs:
+        st.sym_addrs[sym] = z3.BitVec(f"sym_{sym}", 64)
+    base_sym = st.sym_addrs[sym]
+    full = z3.simplify(base_sym + bv64(reloc.addend)) if reloc.addend else base_sym
+    return full, None
+
+
+def _apply_pageoff(
+    base_reg: z3.BitVecRef, reloc: Reloc, st: SymState, func: FuncImage
+) -> z3.BitVecRef:
+    full, ro_info = _resolve_reloc_addr(st, reloc, func)
+    if ro_info is not None:
+        _, off = ro_info
+        return z3.simplify(base_reg + bv64(off & 0xFFF))
+    page_base = full & bv64(~0xFFF)
+    if base_reg.eq(page_base):
+        return full
+    return base_reg + (full & bv64(0xFFF))
+
+
+def _find_text_rodata(st: SymState) -> Optional[Tuple[z3.BitVecRef, int]]:
+    for sec_name in ("__TEXT,__text", ".text"):
+        if sec_name in st.rodata_bases:
+            return st.rodata_bases[sec_name]
+    return None
+
+
 def step_insn(
     st: SymState,
     insn: Insn,
@@ -340,7 +428,7 @@ def step_insn(
     next_pc = st.pc + 4
     op = insn.op
 
-    if op == "NOP":
+    if op in ("NOP", "PRFM_LIT"):
         st.pc = next_pc
         return [("next", st)]
 
@@ -423,22 +511,60 @@ def step_insn(
 
     if op in ("ADR", "ADRP"):
         if reloc is not None:
-            sym = reloc.target
-            if sym not in st.sym_addrs:
-                st.sym_addrs[sym] = z3.BitVec(f"sym_{sym}", 64)
-            st.write_reg(insn.rd, st.sym_addrs[sym], 1)
+            full, ro_info = _resolve_reloc_addr(st, reloc, func)
+            if op == "ADRP":
+                if ro_info is not None:
+                    ro_base, off = ro_info
+                    val = z3.simplify(ro_base + bv64(off & ~0xFFF))
+                else:
+                    val = full & bv64(~0xFFF)
+            else:
+                val = full
+            st.write_reg(insn.rd, val, 1)
         else:
-            base = (st.pc & ~0xFFF) + (insn.imm << 12) if op == "ADRP" else st.pc + insn.imm
-            st.write_reg(insn.rd, bv64(base), 1)
+            text_ro = _find_text_rodata(st)
+            if text_ro is not None:
+                ro_base, sec_base = text_ro
+                if op == "ADRP":
+                    off = ((st.pc & ~0xFFF) + (insn.imm << 12)) - sec_base
+                else:
+                    off = (st.pc + insn.imm) - sec_base
+                st.write_reg(insn.rd, z3.simplify(ro_base + bv64(off)), 1)
+            else:
+                base = (st.pc & ~0xFFF) + (insn.imm << 12) if op == "ADRP" else st.pc + insn.imm
+                st.write_reg(insn.rd, bv64(base), 1)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "LDR_LIT":
+        if reloc is not None:
+            addr, _ = _resolve_reloc_addr(st, reloc, func)
+        else:
+            text_ro = _find_text_rodata(st)
+            if text_ro is None:
+                raise RuntimeError(f"LDR literal without text rodata in {func.name} at 0x{st.pc:x}")
+            ro_base, sec_base = text_ro
+            addr = z3.simplify(ro_base + bv64(insn.imm - sec_base))
+        nb = insn.size
+        check_mem_access(st, addr, nb, False, obligations, f"ldr_lit_0x{st.pc:x}")
+        raw_v = st.mem.load(addr, nb)
+        if insn.signed:
+            res = z3.SignExt(width - nb * 8, raw_v) if nb * 8 < width else raw_v
+        else:
+            res = z3.ZeroExt(width - nb * 8, raw_v) if nb * 8 < width else raw_v
+        st.write_reg(insn.rt, res, insn.sf)
         st.pc = next_pc
         return [("next", st)]
 
     if op in ("ADD_IMM", "SUB_IMM"):
-        if op == "ADD_IMM" and reloc is not None and "PAGEOFF" in reloc.kind:
-            sym = reloc.target
-            if sym not in st.sym_addrs:
-                st.sym_addrs[sym] = z3.BitVec(f"sym_{sym}", 64)
-            st.write_reg(insn.rd, st.sym_addrs[sym], 1, sp_ok=(not insn.set_flags))
+        if (
+            op == "ADD_IMM"
+            and reloc is not None
+            and ("PAGEOFF" in reloc.kind or "LO12" in reloc.kind)
+        ):
+            rn_val = st.read_reg(insn.rn, 1, sp_ok=True)
+            res = _apply_pageoff(rn_val, reloc, st, func)
+            st.write_reg(insn.rd, res, 1, sp_ok=(not insn.set_flags))
             st.pc = next_pc
             return [("next", st)]
         a = st.read_reg(insn.rn, insn.sf, sp_ok=True)
@@ -564,6 +690,26 @@ def step_insn(
         st.pc = next_pc
         return [("next", st)]
 
+    if op in ("CCMP_REG", "CCMN_REG", "CCMP_IMM", "CCMN_IMM"):
+        cond_expr = eval_cond(st, insn.cond)
+        a = st.read_reg(insn.rn, insn.sf)
+        b = (
+            st.read_reg(insn.rm, insn.sf)
+            if op.endswith("_REG")
+            else z3.BitVecVal(insn.imm, width)
+        )
+        if op.startswith("CCMP"):
+            _, nf, zf, cf, vf = _add_with_carry(a, ~b, z3.BoolVal(True), width)
+        else:
+            _, nf, zf, cf, vf = _add_with_carry(a, b, z3.BoolVal(False), width)
+        nzcv = insn.extra
+        st.n = z3.If(cond_expr, nf, z3.BoolVal(bool((nzcv >> 3) & 1)))
+        st.z = z3.If(cond_expr, zf, z3.BoolVal(bool((nzcv >> 2) & 1)))
+        st.c = z3.If(cond_expr, cf, z3.BoolVal(bool((nzcv >> 1) & 1)))
+        st.v = z3.If(cond_expr, vf, z3.BoolVal(bool((nzcv >> 0) & 1)))
+        st.pc = next_pc
+        return [("next", st)]
+
     if op in ("CSEL", "CSINC", "CSINV", "CSNEG"):
         cond_expr = eval_cond(st, insn.cond)
         t_val = st.read_reg(insn.rn, insn.sf)
@@ -672,7 +818,13 @@ def step_insn(
 
     if op in ("LDR", "STR"):
         base = st.read_reg(insn.rn, 1, sp_ok=True)
-        if insn.mode == "reg":
+        if (
+            reloc is not None
+            and insn.mode == "uoff"
+            and ("PAGEOFF" in reloc.kind or "LO12" in reloc.kind)
+        ):
+            addr = _apply_pageoff(base, reloc, st, func)
+        elif insn.mode == "reg":
             off_v = _extend_reg(st.read_reg(insn.rm, 1), insn.extra, 64)
             if insn.shift_amt:
                 off_v = off_v << bv64(insn.shift_amt)

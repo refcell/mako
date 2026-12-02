@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 import hashlib
 import importlib.util
@@ -29,7 +30,7 @@ if str(VERIFIER_DIR) not in sys.path:
 
 import z3  # noqa: E402
 from obj_loader import FuncImage, load_object  # noqa: E402
-from obj_loader import Reloc  # noqa: E402
+from obj_loader import Reloc, RodataSection  # noqa: E402
 from spec_api import get_registry, verify_function  # noqa: E402
 
 
@@ -172,8 +173,12 @@ def _worker_verify(task: Tuple[str, FuncImage, Optional[str]]) -> Tuple[str, int
 
 def _func_to_json(func: FuncImage) -> Dict[str, Any]:
     insns_j = [
-        [addr, word, [rel.kind, rel.target] if rel is not None else None]
+        [addr, word, [rel.kind, rel.target, rel.addend] if rel is not None else None]
         for addr, (word, rel) in func.insns.items()
+    ]
+    ro_secs_j = [
+        [s.name, s.base_addr, base64.b64encode(s.data).decode("ascii")]
+        for s in func.rodata_sections
     ]
     return {
         "name": func.name,
@@ -183,14 +188,21 @@ def _func_to_json(func: FuncImage) -> Dict[str, Any]:
         "insns": insns_j,
         "local_syms": [[a, s] for a, s in func.local_syms.items()],
         "all_text_syms": [[a, s] for a, s in func.all_text_syms.items()],
+        "rodata_sections": ro_secs_j,
+        "rodata_syms": [[k, v[0], v[1]] for k, v in func.rodata_syms.items()],
     }
 
 
 def _func_from_json(data: Dict[str, Any]) -> FuncImage:
     insns = {
-        int(a): (int(w), Reloc(r[0], r[1]) if r is not None else None)
+        int(a): (int(w), Reloc(r[0], r[1], int(r[2])) if r is not None else None)
         for a, w, r in data["insns"]
     }
+    ro_secs = tuple(
+        RodataSection(name=n, base_addr=int(b), data=base64.b64decode(d))
+        for n, b, d in data.get("rodata_sections", [])
+    )
+    ro_syms = {k: (s, int(a)) for k, s, a in data.get("rodata_syms", [])}
     return FuncImage(
         name=data["name"],
         obj_path=data["obj_path"],
@@ -199,6 +211,8 @@ def _func_from_json(data: Dict[str, Any]) -> FuncImage:
         insns=insns,
         local_syms={int(a): s for a, s in data["local_syms"]},
         all_text_syms={int(a): s for a, s in data["all_text_syms"]},
+        rodata_sections=ro_secs,
+        rodata_syms=ro_syms,
     )
 
 

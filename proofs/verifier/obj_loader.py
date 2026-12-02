@@ -13,6 +13,14 @@ from typing import Dict, List, Optional, Tuple
 class Reloc:
     kind: str
     target: str
+    addend: int = 0
+
+
+@dataclasses.dataclass(frozen=True)
+class RodataSection:
+    name: str
+    base_addr: int
+    data: bytes
 
 
 @dataclasses.dataclass(frozen=True)
@@ -24,11 +32,38 @@ class FuncImage:
     insns: Dict[int, Tuple[int, Optional[Reloc]]]
     local_syms: Dict[int, str]
     all_text_syms: Dict[int, str]
+    rodata_sections: Tuple[RodataSection, ...] = ()
+    rodata_syms: Dict[str, Tuple[str, int]] = dataclasses.field(default_factory=dict)
 
 
 _NM_RE = re.compile(r"^([0-9a-fA-F]+)\s+([Tt])\s+(\S+)$")
 _INSN_RE = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]{8})\s+")
 _RELOC_RE = re.compile(r"^\s*([0-9a-fA-F]+):\s+((?:ARM64_RELOC|R_AARCH64)\w*)\s+(\S+)")
+_ADDEND_SPLIT_RE = re.compile(r"^(.+?)([+-])(0x[0-9a-fA-F]+|[0-9]+)$")
+_SEC_HDR_RE = re.compile(r"^Contents of section ([^:]+):$")
+_RODATA_EXACT = frozenset({
+    "__TEXT,__text",
+    "__TEXT,__const",
+    "__TEXT,__cstring",
+    "__TEXT,__literal4",
+    "__TEXT,__literal8",
+    "__TEXT,__literal16",
+    ".text",
+    ".rodata",
+})
+
+
+def _is_rodata_section(sec_name: str) -> bool:
+    return sec_name in _RODATA_EXACT or sec_name.startswith(".rodata.")
+
+
+def _split_target_addend(raw: str) -> Tuple[str, int]:
+    m = _ADDEND_SPLIT_RE.match(raw)
+    if not m:
+        return canonical_sym(raw), 0
+    sym = canonical_sym(m.group(1))
+    val = int(m.group(3), 0)
+    return sym, (val if m.group(2) == "+" else -val)
 
 
 def canonical_sym(sym: str) -> str:
@@ -62,6 +97,7 @@ def _parse_nm(obj_path: Path) -> Tuple[List[Tuple[int, str]], Dict[int, str], Di
 def _parse_objdump(obj_path: Path) -> Dict[int, Tuple[int, Optional[Reloc]]]:
     out = subprocess.check_output(["objdump", "-d", "-r", str(obj_path)], text=True)
     insns: Dict[int, Tuple[int, Optional[Reloc]]] = {}
+    pending_addends: Dict[int, int] = {}
     in_text = False
     for line in out.splitlines():
         if "Disassembly of section" in line:
@@ -72,9 +108,16 @@ def _parse_objdump(obj_path: Path) -> Dict[int, Tuple[int, Optional[Reloc]]]:
         mr = _RELOC_RE.match(line)
         if mr:
             addr = int(mr.group(1), 16)
+            rkind = mr.group(2)
+            rtgt = mr.group(3)
+            if rkind == "ARM64_RELOC_ADDEND":
+                pending_addends[addr] = int(rtgt, 0)
+                continue
             if addr in insns:
                 word, _ = insns[addr]
-                insns[addr] = (word, Reloc(mr.group(2), canonical_sym(mr.group(3))))
+                sym, inline_addend = _split_target_addend(rtgt)
+                addend = pending_addends.pop(addr, 0) + inline_addend
+                insns[addr] = (word, Reloc(rkind, sym, addend))
             continue
         mi = _INSN_RE.match(line)
         if mi:
@@ -84,10 +127,92 @@ def _parse_objdump(obj_path: Path) -> Dict[int, Tuple[int, Optional[Reloc]]]:
     return insns
 
 
+def _parse_rodata(
+    obj_path: Path,
+) -> Tuple[Tuple[RodataSection, ...], Dict[str, Tuple[str, int]]]:
+    out = subprocess.check_output(["objdump", "-t", "-s", str(obj_path)], text=True)
+    sections_raw: Dict[str, Tuple[int, bytearray]] = {}
+    sym_lines: List[str] = []
+    in_symtab = False
+    cur_sec: Optional[str] = None
+    for line in out.splitlines():
+        if line.startswith("SYMBOL TABLE:"):
+            in_symtab = True
+            cur_sec = None
+            continue
+        mh = _SEC_HDR_RE.match(line.strip())
+        if mh:
+            in_symtab = False
+            sec_name = mh.group(1).strip()
+            cur_sec = sec_name if _is_rodata_section(sec_name) else None
+            continue
+        if in_symtab:
+            if line.strip():
+                sym_lines.append(line)
+            continue
+        if cur_sec is None:
+            continue
+        stripped = line.lstrip()
+        if not stripped:
+            continue
+        left = stripped.split("  ", 1)[0]
+        toks = left.split()
+        if len(toks) < 2:
+            continue
+        try:
+            line_addr = int(toks[0], 16)
+        except ValueError:
+            continue
+        chunk = bytearray()
+        valid = True
+        for tok in toks[1:]:
+            if len(tok) % 2 != 0:
+                valid = False
+                break
+            try:
+                chunk.extend(bytes.fromhex(tok))
+            except ValueError:
+                valid = False
+                break
+        if not valid or not chunk:
+            continue
+        if cur_sec not in sections_raw:
+            sections_raw[cur_sec] = (line_addr, bytearray())
+        base_addr, buf = sections_raw[cur_sec]
+        expected_addr = base_addr + len(buf)
+        if line_addr > expected_addr:
+            buf.extend(b"\x00" * (line_addr - expected_addr))
+        buf.extend(chunk)
+
+    ro_sections = tuple(
+        RodataSection(name=sec_name, base_addr=base_addr, data=bytes(buf))
+        for sec_name, (base_addr, buf) in sections_raw.items()
+        if len(buf) > 0
+    )
+    sec_set = {s.name for s in ro_sections}
+    ro_syms: Dict[str, Tuple[str, int]] = {s.name: (s.name, s.base_addr) for s in ro_sections}
+    for sline in sym_lines:
+        parts = sline.split()
+        if len(parts) < 3:
+            continue
+        try:
+            addr = int(parts[0], 16)
+        except ValueError:
+            continue
+        sec_match = next((p for p in parts[1:-1] if p in sec_set), None)
+        if sec_match is None:
+            continue
+        sym_name = canonical_sym(parts[-1])
+        if sym_name and not sym_name.startswith("$"):
+            ro_syms[sym_name] = (sec_match, addr)
+    return ro_sections, ro_syms
+
+
 def load_object(obj_path: Path) -> Dict[str, FuncImage]:
     """Extract all global text functions and their exact 32-bit machine words."""
     globals_list, local_syms, all_text = _parse_nm(obj_path)
     all_insns = _parse_objdump(obj_path)
+    ro_sections, ro_syms = _parse_rodata(obj_path)
     if not all_insns or not globals_list:
         return {}
     max_addr = max(all_insns.keys()) + 4
@@ -104,5 +229,7 @@ def load_object(obj_path: Path) -> Dict[str, FuncImage]:
             insns=fn_insns,
             local_syms=fn_locals,
             all_text_syms=all_text,
+            rodata_sections=ro_sections,
+            rodata_syms=ro_syms,
         )
     return funcs

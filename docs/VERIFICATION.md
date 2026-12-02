@@ -8,15 +8,18 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
 
 1. **Object Extraction (`proofs/verifier/obj_loader.py`):**
    Reads every compiled `.o` under `build/obj/lib/` and `build/obj/bin/` via `nm` and
-   `objdump -d -r`, recovering exact global text symbol bounds, local branch labels,
-   relocations, and raw 32-bit instruction words.
+   `objdump -d -r -t -s`, recovering exact global text symbol bounds, local branch labels,
+   relocations (including Mach-O `ARM64_RELOC_ADDEND` and ELF `sym±addend`), raw 32-bit
+   instruction words, and immutable read-only section bytes (`__TEXT,__const`, `.rodata`, text
+   literal pools).
 2. **Bit-Level ARMv8 Decoding (`proofs/verifier/aarch64_decode.py`):**
    Decodes each 32-bit machine word from ARMv8-A encoding bitfields directly (never via
    fragile text disassembly regexes). Unmodeled encodings fail closed immediately.
 3. **Exact Bit-Vector Operational Semantics (`proofs/verifier/aarch64_sem.py`):**
    Models `X0..X30`, `XZR`, `SP` as 64-bit Z3 bit-vectors, `N/Z/C/V` flags per ARMv8
-   `AddWithCarry`, and byte-addressed little-endian memory (`SymMem`) with sound
-   `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
+   `AddWithCarry` (including `CCMP`/`CCMN`), `LDR`/`LDRSW` literals, `ADR`/`ADRP`+`PAGEOFF`
+   constant-pool loads from immutable rodata tables, and byte-addressed little-endian memory
+   (`SymMem`) with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
    - **Memory safety:** every `LDR`/`STR`/`LDP`/`STP` address lies within the stack frame

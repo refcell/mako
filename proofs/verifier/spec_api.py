@@ -99,8 +99,58 @@ def _fresh_state(func: FuncImage, stack_limit: int) -> SymState:
     )
 
 
+def _needed_rodata_sections(func: FuncImage) -> List[str]:
+    needed = set()
+    sec_names = {s.name for s in func.rodata_sections}
+    for word, reloc in func.insns.values():
+        if reloc is not None and reloc.target in func.rodata_syms:
+            needed.add(func.rodata_syms[reloc.target][0])
+        elif reloc is None and (
+            (word & 0x1F000000) == 0x10000000 or (word & 0x3F000000) == 0x18000000
+        ):
+            for tname in ("__TEXT,__text", ".text"):
+                if tname in sec_names:
+                    needed.add(tname)
+    return [s.name for s in func.rodata_sections if s.name in needed]
+
+
+def mount_rodata(
+    entry: SymState, func: FuncImage, concrete_base: Optional[int] = None
+) -> List[MemRegion]:
+    """Mount referenced read-only sections into entry state; return mounted rodata MemRegions."""
+    needed = set(_needed_rodata_sections(func))
+    if not needed:
+        return []
+    ro_entries: List[Tuple[z3.BitVecRef, bytes]] = []
+    ro_regions: List[MemRegion] = []
+    cur_va = concrete_base if concrete_base is not None else 0
+    for idx, sec in enumerate(func.rodata_sections):
+        if sec.name not in needed:
+            continue
+        sec_len = len(sec.data)
+        if concrete_base is not None:
+            ro_base = bv64(cur_va)
+            cur_va = (cur_va + sec_len + 0xFFFF) & ~0xFFF
+        else:
+            ro_base = z3.BitVec(f"robase_{idx}", 64)
+            entry.path_conds.extend([
+                z3.Extract(11, 0, ro_base) == z3.BitVecVal(0, 12),
+                z3.UGE(ro_base, bv64(0x10000)),
+                z3.ULE(ro_base, bv64(0x08000000 - sec_len)),
+            ])
+        entry.rodata_bases[sec.name] = (ro_base, sec.base_addr)
+        ro_entries.append((ro_base, sec.data))
+        ro_regions.append(MemRegion(f"rodata:{sec.name}", ro_base, bv64(sec_len), writable=False))
+    for sym, (sec_name, sym_addr) in func.rodata_syms.items():
+        if sec_name in entry.rodata_bases:
+            ro_base, sec_base = entry.rodata_bases[sec_name]
+            entry.sym_addrs[sym] = z3.simplify(ro_base + bv64(sym_addr - sec_base))
+    entry.mem = SymMem(entry.mem.base, entry.mem.writes, entry.mem.bv_conds, tuple(ro_entries))
+    return ro_regions
+
+
 def _is_sat(conds: List[z3.BoolRef]) -> bool:
-    s = z3.Solver()
+    s = z3.SolverFor("QF_AUFBV")
     s.add(*conds)
     return s.check() == z3.sat
 
@@ -164,7 +214,8 @@ def _make_havoc_loop_state(
     for r in loop.havoc_regs:
         st.regs[r] = z3.BitVec(f"loop{idx}_x{r}", 64)
     if loop.havoc_mem:
-        st.mem = SymMem(z3.Array(f"loop{idx}_mem", BV64, BV8))
+        st.mem = SymMem(z3.Array(f"loop{idx}_mem", BV64, BV8), rodata=entry_state.mem.rodata)
+    st.sync_mem_conds()
     if loop.havoc_sp:
         st.sp = z3.BitVec(f"loop{idx}_sp", 64)
     st.n = z3.Bool(f"loop{idx}_n")
@@ -182,14 +233,18 @@ def verify_function(
         return _verify_os_shim(func, spec)
 
     entry = _fresh_state(func, spec.stack_limit)
+    ro_regions = mount_rodata(entry, func)
     if spec.setup is not None:
         spec.setup(entry)
-    if spec.precond is not None:
-        entry.path_conds.append(spec.precond(entry))
 
+    user_regions = list(entry.regions)
+    entry.regions.extend(ro_regions)
     # Regions must not overlap the function's own stack frame [sp_0 - stack_limit, sp_0).
     stack_lo = entry.stack_top - bv64(entry.stack_limit)
+    ro_set = {id(r) for r in ro_regions}
     for reg in entry.regions:
+        if id(reg) in ro_set and entry.stack_limit <= 0x08000000:
+            continue
         entry.path_conds.append(
             z3.Or(
                 z3.ULE(reg.base + reg.length, stack_lo),
@@ -198,7 +253,25 @@ def verify_function(
         )
         # Region must not wrap 64-bit address space.
         entry.path_conds.append(z3.ULE(reg.base, reg.base + reg.length))
+    # Mounted rodata sections are pairwise disjoint and disjoint from non-rodata caller regions.
+    for i, r1 in enumerate(ro_regions):
+        for r2 in ro_regions[i + 1 :]:
+            entry.path_conds.append(
+                z3.Or(z3.ULE(r1.base + r1.length, r2.base), z3.ULE(r2.base + r2.length, r1.base))
+            )
+        for ureg in user_regions:
+            if "robase_" in str(ureg.base):
+                continue
+            entry.path_conds.append(
+                z3.Or(
+                    z3.ULE(r1.base + r1.length, ureg.base),
+                    z3.ULE(ureg.base + ureg.length, r1.base),
+                )
+            )
     entry.sync_mem_conds()
+    if spec.precond is not None:
+        entry.path_conds.append(spec.precond(entry))
+        entry.sync_mem_conds()
 
     loop_map: Dict[int, Tuple[int, LoopInvariant]] = {}
     for idx, lp in enumerate(spec.loops):
@@ -206,9 +279,9 @@ def verify_function(
         loop_map[laddr] = (idx, lp)
 
     obligations: List[Tuple[str, z3.BoolRef]] = []
-    # Worklist items: (SymState, origin_loop_pc_or_None, variant_at_entry_or_None)
-    worklist: List[Tuple[SymState, Optional[int], Optional[z3.BitVecRef]]] = [
-        (entry.clone(), None, None)
+    # Worklist items: (SymState, origin_loop_pc, variant_at_entry, sat_checked_len)
+    worklist: List[Tuple[SymState, Optional[int], Optional[z3.BitVecRef], int]] = [
+        (entry.clone(), None, None, -1)
     ]
 
     # Seed inductive step verification from each declared loop header!
@@ -217,14 +290,17 @@ def verify_function(
         lst.path_conds.append(lp.invariant(entry, lst))
         v0 = lp.variant(entry, lst)
         lst.sync_mem_conds()
-        worklist.append((lst, laddr, v0))
+        worklist.append((lst, laddr, v0, -1))
 
     completed_returns: List[SymState] = []
 
     while worklist:
-        st, origin_loop, v0 = worklist.pop()
-        if not _is_sat(st.path_conds):
-            continue
+        st, origin_loop, v0, checked_len = worklist.pop()
+        cur_len = len(st.path_conds)
+        if cur_len != checked_len:
+            if not _is_sat(st.path_conds):
+                continue
+            checked_len = cur_len
         if st.steps > spec.max_steps:
             raise AssertionError(
                 f"[{func.name}] symbolic execution exceeded max_steps={spec.max_steps} "
@@ -268,7 +344,7 @@ def verify_function(
                         z3.Implies(pcond, lp.invariant(entry, nxt)),
                     ))
                 continue
-            worklist.append((nxt, origin_loop, v0))
+            worklist.append((nxt, origin_loop, v0, checked_len))
 
     if not completed_returns:
         raise AssertionError(f"[{func.name}] no reachable return path found")

@@ -111,6 +111,22 @@ def decode_aarch64(w: int, pc: int) -> Insn:
         imm21 = sext((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3), 21)
         return Insn(op=op, rd=w & 0x1F, imm=imm21, raw=w)
 
+    # Load Register (literal) / PRFM literal (GPR, V=0)
+    if (w & 0x3F000000) == 0x18000000:
+        opc = (w >> 30) & 3
+        off = sext((w >> 5) & 0x7FFFF, 19) << 2
+        if opc == 3:
+            return Insn(op="PRFM_LIT", rt=w & 0x1F, imm=pc + off, raw=w)
+        return Insn(
+            op="LDR_LIT",
+            sf=1 if opc in (1, 2) else 0,
+            rt=w & 0x1F,
+            imm=pc + off,
+            size=8 if opc == 1 else 4,
+            signed=(opc == 2),
+            raw=w,
+        )
+
     # Add/Sub immediate
     if (w & 0x1F800000) == 0x11000000:
         sf = (w >> 31) & 1
@@ -212,6 +228,20 @@ def decode_aarch64(w: int, pc: int) -> Insn:
         return Insn(
             op=op, sf=(w >> 31) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F,
             rm=(w >> 16) & 0x1F, set_flags=bool((w >> 29) & 1), raw=w,
+        )
+
+    # Conditional compare (register / immediate): CCMP / CCMN
+    if (w & 0x3FE00C10) == 0x3A400000:
+        op = "CCMP_REG" if (w >> 30) & 1 else "CCMN_REG"
+        return Insn(
+            op=op, sf=(w >> 31) & 1, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+            cond=(w >> 12) & 0xF, extra=w & 0xF, set_flags=True, raw=w,
+        )
+    if (w & 0x3FE00C10) == 0x3A400800:
+        op = "CCMP_IMM" if (w >> 30) & 1 else "CCMN_IMM"
+        return Insn(
+            op=op, sf=(w >> 31) & 1, rn=(w >> 5) & 0x1F, imm=(w >> 16) & 0x1F,
+            cond=(w >> 12) & 0xF, extra=w & 0xF, set_flags=True, raw=w,
         )
 
     # Conditional select: CSEL / CSINC / CSINV / CSNEG
