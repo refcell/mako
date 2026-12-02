@@ -1,0 +1,16 @@
+build/
+out/
+*.o
+*.a
+*.elf
+*.bin
+*.dSYM/
+.devnet/
+.cache/
+.env
+.env.*
+*.pem
+*.key
+.pi/
+.claude/
+.DS_Store
