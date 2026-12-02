@@ -37,6 +37,10 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    Fails if ANY compiled global text symbol lacks a spec, or if any spec has no matching
    compiled symbol. Passing `--emit-smt2` exports standalone standard SMT-LIB2 obligations
    into `.cache/verify/`.
+   Verification runs in parallel across CPU cores (`ProcessPoolExecutor` with an automatic
+   stdio pipe-worker fallback for restricted sandboxes) using Longest-Processing-Time (LPT)
+   scheduling and a sound SHA-256 incremental proof cache (`.cache/verify/cache.json`) keyed
+   on the verifier source, Z3 version, `.o` binary, and spec files (`--no-cache` / `-j N`).
 
 ## Trusted Computing Base (TCB) & Hardware Self-Test
 

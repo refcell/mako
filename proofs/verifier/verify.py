@@ -4,48 +4,293 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+import hashlib
 import importlib.util
+import json
+import multiprocessing as mp
+import queue
+import subprocess
+import threading
+import os
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List, Optional, Tuple
+
+sys.dont_write_bytecode = True
 
 VERIFIER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = VERIFIER_DIR.parent.parent
-sys.path.insert(0, str(VERIFIER_DIR))
+CACHE_PATH = REPO_ROOT / ".cache" / "verify" / "cache.json"
+CACHE_VERSION = "mako-verify-cache-v1"
+if str(VERIFIER_DIR) not in sys.path:
+    sys.path.insert(0, str(VERIFIER_DIR))
 
+import z3  # noqa: E402
 from obj_loader import FuncImage, load_object  # noqa: E402
+from obj_loader import Reloc  # noqa: E402
 from spec_api import get_registry, verify_function  # noqa: E402
 
 
-def _load_specs(specs_root: Path) -> int:
+def _load_specs(specs_root: Path) -> Tuple[int, Dict[str, Path]]:
     count = 0
+    sources: Dict[str, Path] = {}
     for path in sorted(specs_root.rglob("*_spec.py")):
+        before = set(get_registry().keys())
         mod_name = f"mako_spec_{count}_{path.stem}"
         loader = importlib.util.spec_from_file_location(mod_name, path)
         if loader is None or loader.loader is None:
             raise RuntimeError(f"cannot load spec module {path}")
         mod = importlib.util.module_from_spec(loader)
         loader.loader.exec_module(mod)
+        for name in set(get_registry().keys()) - before:
+            sources[name] = path
         count += 1
-    return count
+    return count, sources
 
 
 def _collect_functions() -> Dict[str, FuncImage]:
-    funcs: Dict[str, FuncImage] = {}
     lib_dir = REPO_ROOT / "build" / "obj" / "lib"
     bin_dir = REPO_ROOT / "build" / "obj" / "bin"
-    for obj_path in sorted(lib_dir.glob("*.o")):
-        for name, img in load_object(obj_path).items():
+    lib_objs = sorted(lib_dir.glob("*.o")) if lib_dir.exists() else []
+    bin_objs = sorted(bin_dir.glob("*.o")) if bin_dir.exists() else []
+    all_objs = lib_objs + bin_objs
+    loaded: Dict[Path, Dict[str, FuncImage]] = {}
+    if len(all_objs) > 4:
+        workers = min(os.cpu_count() or 1, len(all_objs))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {pool.submit(load_object, p): p for p in all_objs}
+            for fut in as_completed(futs):
+                loaded[futs[fut]] = fut.result()
+    else:
+        for p in all_objs:
+            loaded[p] = load_object(p)
+
+    funcs: Dict[str, FuncImage] = {}
+    for obj_path in lib_objs:
+        for name, img in loaded[obj_path].items():
             if name in funcs:
                 raise RuntimeError(f"duplicate global text symbol {name}")
             funcs[name] = img
-    for obj_path in sorted(bin_dir.glob("*.o")):
+    for obj_path in bin_objs:
         bname = obj_path.stem.split("__")[0]
-        for name, img in load_object(obj_path).items():
+        for name, img in loaded[obj_path].items():
             key = f"{bname}::{name}" if name == "main" else name
             funcs[key] = img
     return funcs
+
+
+def _sha256_file(path: Path, memo: Dict[Path, str]) -> str:
+    resolved = path.resolve()
+    if resolved not in memo:
+        memo[resolved] = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    return memo[resolved]
+
+
+def _compute_engine_hash(specs_root: Path, memo: Dict[Path, str]) -> str:
+    h = hashlib.sha256()
+    h.update(f"{CACHE_VERSION}\0{z3.get_version_string()}\0".encode())
+    for py_path in sorted(VERIFIER_DIR.rglob("*.py")):
+        rel = py_path.relative_to(REPO_ROOT).as_posix()
+        h.update(f"V:{rel}:{_sha256_file(py_path, memo)}\n".encode())
+    for py_path in sorted(specs_root.rglob("*.py")):
+        if py_path.name.endswith("_spec.py"):
+            continue
+        rel = py_path.relative_to(REPO_ROOT).as_posix()
+        h.update(f"H:{rel}:{_sha256_file(py_path, memo)}\n".encode())
+    specs_resolved = specs_root.resolve()
+    extras: List[Tuple[str, str]] = []
+    for mod_name, mod in list(sys.modules.items()):
+        if mod_name.startswith("mako_spec_") or mod is None:
+            continue
+        mod_file = getattr(mod, "__file__", None)
+        if not mod_file:
+            continue
+        mp_path = Path(mod_file).resolve()
+        try:
+            mp_path.relative_to(specs_resolved)
+        except ValueError:
+            continue
+        rel = mp_path.relative_to(REPO_ROOT).as_posix()
+        extras.append((rel, _sha256_file(mp_path, memo)))
+    for rel, digest in sorted(set(extras)):
+        h.update(f"I:{rel}:{digest}\n".encode())
+    return h.hexdigest()
+
+
+def _func_digest(
+    name: str,
+    func: FuncImage,
+    spec_path: Path,
+    engine_hash: str,
+    memo: Dict[Path, str],
+) -> str:
+    h = hashlib.sha256()
+    h.update(f"{engine_hash}\0{name}\0".encode())
+    h.update(f"O:{_sha256_file(Path(func.obj_path), memo)}\0".encode())
+    h.update(f"S:{_sha256_file(spec_path, memo)}\0".encode())
+    return h.hexdigest()
+
+
+def _load_cache(path: Path) -> Dict[str, Dict[str, Any]]:
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text())
+        if raw.get("version") != CACHE_VERSION or not isinstance(raw.get("entries"), dict):
+            return {}
+        return dict(raw["entries"])
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache(path: Path, entries: Dict[str, Dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".tmp.{os.getpid()}")
+    payload = {"version": CACHE_VERSION, "entries": entries}
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+def _worker_init(specs_root_str: str) -> None:
+    sys.dont_write_bytecode = True
+    if str(VERIFIER_DIR) not in sys.path:
+        sys.path.insert(0, str(VERIFIER_DIR))
+    _load_specs(Path(specs_root_str))
+
+
+def _worker_verify(task: Tuple[str, FuncImage, Optional[str]]) -> Tuple[str, int, float]:
+    name, func, emit_dir_str = task
+    spec = get_registry()[name]
+    emit_dir = Path(emit_dir_str) if emit_dir_str is not None else None
+    t0 = time.monotonic()
+    n_obs = verify_function(func, spec, emit_dir=emit_dir)
+    dt_ms = (time.monotonic() - t0) * 1000.0
+    return name, n_obs, dt_ms
+
+
+def _func_to_json(func: FuncImage) -> Dict[str, Any]:
+    insns_j = [
+        [addr, word, [rel.kind, rel.target] if rel is not None else None]
+        for addr, (word, rel) in func.insns.items()
+    ]
+    return {
+        "name": func.name,
+        "obj_path": func.obj_path,
+        "start_addr": func.start_addr,
+        "end_addr": func.end_addr,
+        "insns": insns_j,
+        "local_syms": [[a, s] for a, s in func.local_syms.items()],
+        "all_text_syms": [[a, s] for a, s in func.all_text_syms.items()],
+    }
+
+
+def _func_from_json(data: Dict[str, Any]) -> FuncImage:
+    insns = {
+        int(a): (int(w), Reloc(r[0], r[1]) if r is not None else None)
+        for a, w, r in data["insns"]
+    }
+    return FuncImage(
+        name=data["name"],
+        obj_path=data["obj_path"],
+        start_addr=int(data["start_addr"]),
+        end_addr=int(data["end_addr"]),
+        insns=insns,
+        local_syms={int(a): s for a, s in data["local_syms"]},
+        all_text_syms={int(a): s for a, s in data["all_text_syms"]},
+    )
+
+
+def _run_pipe_worker(specs_root_str: str) -> int:
+    """Persistent stdin/stdout JSON-lines worker for sandboxed parallel verification."""
+    _load_specs(Path(specs_root_str))
+    specs = get_registry()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req = json.loads(line)
+        name = req["name"]
+        func = _func_from_json(req["func"])
+        emit_dir = Path(req["emit_dir"]) if req["emit_dir"] is not None else None
+        t0 = time.monotonic()
+        try:
+            n_obs = verify_function(func, specs[name], emit_dir=emit_dir)
+            dt_ms = (time.monotonic() - t0) * 1000.0
+            resp: Dict[str, Any] = {"ok": True, "name": name, "n_obs": n_obs, "dt_ms": dt_ms}
+        except Exception as exc:  # noqa: BLE001
+            resp = {"ok": False, "name": name, "error": str(exc)}
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+def _run_pipe_pool(
+    ordered: List[str],
+    funcs: Dict[str, FuncImage],
+    emit_str: Optional[str],
+    specs_root: Path,
+    n_workers: int,
+) -> Dict[str, Tuple[int, float, bool]]:
+    work_q: queue.Queue[str] = queue.Queue()
+    for name in ordered:
+        work_q.put(name)
+    out: Dict[str, Tuple[int, float, bool]] = {}
+    lock = threading.Lock()
+    first_err: List[str] = []
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--worker", str(specs_root)]
+
+    def _driver() -> None:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            while True:
+                with lock:
+                    if first_err:
+                        break
+                try:
+                    name = work_q.get_nowait()
+                except queue.Empty:
+                    break
+                payload = {
+                    "name": name,
+                    "func": _func_to_json(funcs[name]),
+                    "emit_dir": emit_str,
+                }
+                proc.stdin.write(json.dumps(payload) + "\n")
+                proc.stdin.flush()
+                resp_line = proc.stdout.readline()
+                if not resp_line:
+                    with lock:
+                        first_err.append(f"worker exited unexpectedly while proving {name}")
+                    break
+                resp = json.loads(resp_line)
+                if not resp.get("ok"):
+                    with lock:
+                        first_err.append(resp.get("error", f"worker failed on {name}"))
+                    break
+                with lock:
+                    out[resp["name"]] = (int(resp["n_obs"]), float(resp["dt_ms"]), False)
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            proc.wait()
+
+    threads = [threading.Thread(target=_driver, daemon=True) for _ in range(n_workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if first_err:
+        raise AssertionError(first_err[0])
+    return out
 
 
 def main() -> int:
@@ -53,10 +298,22 @@ def main() -> int:
     ap.add_argument("--filter", default="", help="Only run specs containing substring")
     ap.add_argument("--emit-smt2", action="store_true", help="Emit .smt2 proof files")
     ap.add_argument("--verbose", "-v", action="store_true", help="Per-function details")
+    ap.add_argument(
+        "--jobs", "-j", type=int, default=0, help="Worker processes (0 = CPU count)"
+    )
+    ap.add_argument("--no-cache", action="store_true", help="Bypass incremental proof cache")
+    ap.add_argument("--clear-cache", action="store_true", help="Delete proof cache first")
+    ap.add_argument("--worker", default="", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.worker:
+        return _run_pipe_worker(args.worker)
+
+    if args.clear_cache and CACHE_PATH.exists():
+        CACHE_PATH.unlink()
 
     t0 = time.monotonic()
-    spec_files = _load_specs(REPO_ROOT / "proofs" / "specs")
+    specs_root = REPO_ROOT / "proofs" / "specs"
+    spec_files, spec_sources = _load_specs(specs_root)
     funcs = _collect_functions()
     specs = get_registry()
 
@@ -75,25 +332,109 @@ def main() -> int:
         return 1
 
     emit_dir = (REPO_ROOT / ".cache" / "verify") if args.emit_smt2 else None
-    total_obligations = 0
-    verified_fns = 0
+    use_cache = (not args.no_cache) and (emit_dir is None)
+    cache_entries = _load_cache(CACHE_PATH)
+    file_memo: Dict[Path, str] = {}
+    engine_hash = _compute_engine_hash(specs_root, file_memo)
 
-    for name in sorted(funcs.keys()):
-        if args.filter and args.filter not in name:
-            continue
-        fn_t0 = time.monotonic()
-        n_obs = verify_function(funcs[name], specs[name], emit_dir=emit_dir)
-        dt_ms = (time.monotonic() - fn_t0) * 1000.0
+    selected = [n for n in sorted(funcs.keys()) if (not args.filter or args.filter in n)]
+    digests: Dict[str, str] = {}
+    results: Dict[str, Tuple[int, float, bool]] = {}
+    shims_to_run: List[str] = []
+    heavy_to_run: List[str] = []
+
+    for name in selected:
+        dig = _func_digest(name, funcs[name], spec_sources[name], engine_hash, file_memo)
+        digests[name] = dig
+        cached = cache_entries.get(name) if use_cache else None
+        if (
+            cached is not None
+            and cached.get("digest") == dig
+            and isinstance(cached.get("obligations"), int)
+        ):
+            results[name] = (cached["obligations"], 0.0, True)
+        elif specs[name].os_boundary_shim:
+            shims_to_run.append(name)
+        else:
+            heavy_to_run.append(name)
+
+    try:
+        for name in shims_to_run:
+            fn_t0 = time.monotonic()
+            n_obs = verify_function(funcs[name], specs[name], emit_dir=emit_dir)
+            results[name] = (n_obs, (time.monotonic() - fn_t0) * 1000.0, False)
+
+        cpu_cnt = os.cpu_count() or 1
+        req_jobs = cpu_cnt if args.jobs <= 0 else max(1, args.jobs)
+        n_workers = min(req_jobs, len(heavy_to_run)) if heavy_to_run else 0
+        if n_workers <= 1:
+            for name in heavy_to_run:
+                fn_t0 = time.monotonic()
+                n_obs = verify_function(funcs[name], specs[name], emit_dir=emit_dir)
+                results[name] = (n_obs, (time.monotonic() - fn_t0) * 1000.0, False)
+        else:
+            # LPT scheduling: submit slowest/largest functions first to minimize tail latency.
+            def _est_cost(fn_name: str) -> Tuple[float, int, str]:
+                prev = cache_entries.get(fn_name, {}).get("last_ms")
+                prev_ms = float(prev) if isinstance(prev, (int, float)) else -1.0
+                return (prev_ms, len(funcs[fn_name].insns), fn_name)
+
+            ordered = sorted(heavy_to_run, key=_est_cost, reverse=True)
+            emit_str = str(emit_dir) if emit_dir is not None else None
+            try:
+                ctx = mp.get_context("spawn")
+                with ProcessPoolExecutor(
+                    max_workers=n_workers,
+                    mp_context=ctx,
+                    initializer=_worker_init,
+                    initargs=(str(specs_root),),
+                ) as pool:
+                    futs = [pool.submit(_worker_verify, (n, funcs[n], emit_str)) for n in ordered]
+                    for fut in as_completed(futs):
+                        name, n_obs, dt_ms = fut.result()
+                        results[name] = (n_obs, dt_ms, False)
+            except (PermissionError, OSError):
+                results.update(
+                    _run_pipe_pool(ordered, funcs, emit_str, specs_root, n_workers)
+                )
+    except (AssertionError, RuntimeError, ValueError) as exc:
+        print(f"verify: FAIL — {exc}", file=sys.stderr)
+        return 1
+
+    # Persist verified results atomically.
+    new_cache = dict(cache_entries) if args.filter else {}
+    if not args.filter:
+        for k, v in cache_entries.items():
+            if k in funcs:
+                new_cache[k] = v
+    for name in selected:
+        n_obs, dt_ms, was_cached = results[name]
+        if not was_cached:
+            new_cache[name] = {
+                "digest": digests[name],
+                "obligations": n_obs,
+                "last_ms": round(dt_ms, 2),
+            }
+    _save_cache(CACHE_PATH, new_cache)
+
+    total_obligations = 0
+    cached_fns = 0
+    for name in selected:
+        n_obs, dt_ms, was_cached = results[name]
         total_obligations += n_obs
-        verified_fns += 1
+        if was_cached:
+            cached_fns += 1
         if args.verbose:
-            print(f"  PROVED {name:34s} ({n_obs:3d} obligations, {dt_ms:6.1f} ms)")
+            tag = "cached" if was_cached else f"{dt_ms:6.1f} ms"
+            print(f"  PROVED {name:34s} ({n_obs:3d} obligations, {tag})")
 
     dt_total = time.monotonic() - t0
+    verified_fns = len(selected)
     cov = 100.0 if not args.filter else (100.0 * verified_fns / max(1, len(funcs)))
+    cache_note = f" ({cached_fns} cached)" if cached_fns else ""
     print(
         f"verify: PASS — {verified_fns}/{len(funcs)} functions ({cov:.1f}% coverage), "
-        f"{total_obligations} SMT obligations UNSAT, {spec_files} spec modules, "
+        f"{total_obligations} SMT obligations UNSAT{cache_note}, {spec_files} spec modules, "
         f"0 unproven shortcuts, {dt_total:.2f}s"
     )
     return 0

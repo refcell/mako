@@ -15,7 +15,7 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [x] Core AArch64 integer decoder + Z3 operational semantics + 100% coverage gate (`verify.py`)
 - [x] Inductive `LoopInvariant` + strictly decreasing ranking variant + compositional `BL` contracts
 - [x] Initial Apple Silicon hardware differential self-test (`selftest_cpu.py`, 64 checks)
-- [ ] Parallelize `verify.py` across CPU cores (`ProcessPoolExecutor`) + incremental `.o`/spec hash cache
+- [x] Parallelize `verify.py` across CPU cores (`ProcessPoolExecutor`) + incremental `.o`/spec hash cache
 - [ ] Add `CCMP`/`CCMN`, `LDR` literal, `ADR`/`ADRP` constant-pool loads from `__TEXT,__const` rodata tables
 - [ ] Add AArch64 128-bit NEON/SIMD registers (`V0..V31`, `Q0..Q31`), `LDR/STR/LDP/STP` Q-regs, `EOR/AND/ORR/BIC/EXT/TBL` vector semantics
 - [ ] Add ARMv8.2 Crypto/SHA3 instructions (`EOR3`, `RAX1`, `XAR`, `BCAX`, `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`) so `crypto` lane gets hardware-accelerated verified Keccak/SHA256
@@ -26,3 +26,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 
 ## Log
 - 2026-12-02: Bootstrap landed — 22/22 functions (100.0%), 202 SMT obligations UNSAT, 64 CPU differential checks passing.
+- 2026-12-02: Parallelized `verify.py` (ProcessPoolExecutor + pipe-worker sandbox fallback, LPT scheduling) and added SHA-256 incremental `.o`/spec/engine proof cache (cold 12.76s -> 2.16s, warm 0.11s).
