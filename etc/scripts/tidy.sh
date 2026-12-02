@@ -104,6 +104,10 @@ for f in .env .pi/mcp.json .claude/settings.local.json; do
     fail=1
   fi
 done
+if git ls-files -co --exclude-standard '*.pyc' '*.pyo' '*__pycache__*' | grep -q .; then
+  echo "tidy: Python bytecode (__pycache__ / *.pyc) must never be tracked"
+  fail=1
+fi
 
 # 8. Scan recent commit messages for corporate domains or trailers.
 # Scan all commits after initial genesis commit a4bc2ac for corporate domains/trailers.

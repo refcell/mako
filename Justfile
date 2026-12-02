@@ -32,7 +32,7 @@ verify *args: build
     if [ ! -x "$PY" ]; then
       PY="$(command -v python3)"
     fi
-    "$PY" proofs/verifier/verify.py "$@"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/verify.py "$@"
 
 # Run concrete-vs-symbolic CPU semantics self-check against real hardware
 verify-selftest: build
@@ -42,7 +42,7 @@ verify-selftest: build
     if [ ! -x "$PY" ]; then
       PY="$(command -v python3)"
     fi
-    "$PY" proofs/verifier/selftest_cpu.py
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/selftest_cpu.py
 
 # Deterministic simulation testing
 sim seed='1': build
