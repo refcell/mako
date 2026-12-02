@@ -1,0 +1,29 @@
+# Lane: `consensus`
+
+**Owns:** `src/consensus/*`, `proofs/specs/consensus/*`
+**Reference:** `~/.cache/mako/base-ref/crates/consensus/*` and public OP Stack specs
+(Bedrock through Isthmus/Jovian/Denim).
+**Goal:** Pure AArch64, 100% formally verified Base / OP Stack Consensus Layer (CL):
+protocol types, full L1-to-L2 derivation pipeline, Engine API driver, 200 ms subsecond
+sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
+
+## Decisions
+- Derivation pipeline is implemented as a pull-based, bounded-memory state machine over
+  injected `IoVtable` so the entire CL runs identically in production and in `mako-sim` DST.
+- Sequencer builds regular full L2 blocks at 200 ms cadence (150 ms seal deadline, zero
+  flashblocks).
+
+## Backlog
+- [ ] `src/consensus/protocol/`: `L2BlockInfo`, `L1BlockInfo`, `SystemConfig`, `RollupConfig`, `Epoch`, and OP Stack `Frame` binary wire parser/serializer (channel_id[16], frame_number[2], frame_data_len[4], data, is_last[1]) + Z3 round-trip & bounds proofs
+- [ ] `src/consensus/protocol/`: `SingularBatch` & `SpanBatch` (Delta+) binary codec (varints, bitlists, origin bits, tx type/data reconstruction) + Z3 bounds proofs + seeded fuzz
+- [ ] `src/consensus/protocol/`: L1BlockInfo system deposit tx (`0x7e`) builder (Bedrock, Ecotone, Isthmus, Jovian calldata layouts) + Z3 byte-exact spec proofs
+- [ ] `src/consensus/derive/`: Stage 1–3 (`L1Traversal`, `L1Retrieval` calldata + EIP-4844 blob decoding, `FrameQueue` version-0 derivation byte parser) + Z3 state-machine invariant proofs
+- [ ] `src/consensus/derive/`: Stage 4 (`ChannelBank` — bounded static channel map, frame ordering, duplicate rejection, timeout pruning, max-channel-bank-size FIFO eviction, Holocene strict FIFO mode) + Z3 memory-bound & eviction invariant proofs
+- [ ] `src/consensus/derive/`: Stage 5–7 (`ChannelReader` zlib/brotli decompression dispatch, `BatchQueue` / `BatchMux` validation: `drop`/`accept`/`future`/`undecided` rules, `AttributesQueue` depositing L1BlockInfo + L1 receipt deposits)
+- [ ] `src/consensus/engine/`: Engine driver state machine (unsafe/safe/finalized head tracking, `forkchoiceUpdated` + `newPayload` + `getPayload` orchestration, L1 reorg reset & recovery) + Z3 head-monotonicity (`finalized <= safe <= unsafe`) invariant proofs!
+- [ ] `src/consensus/sequencer/`: 200 ms subsecond sequencer loop (150 ms seal timer, L1 origin drift bounds `max_sequencer_drift`, unsafe head publishing, clean handover to Engine driver)
+- [ ] `src/consensus/p2p/`: P2P unsafe L2 block envelope signing/verification (secp256k1 domain `0x00..0x00` + chain_id + payload_hash), snappy framing, bounded peer table & scoring
+- [ ] `src/consensus/rpc/`: `optimism_syncStatus`, `optimism_rollupConfig`, `optimism_outputAtBlock`, `optimism_safeHeadAtL1Block`
+
+## Log
+- 2026-12-02: Lane initialized in bootstrap.

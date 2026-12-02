@@ -1,0 +1,28 @@
+# Lane: `verifier`
+
+**Owns:** `proofs/verifier/*`, `docs/VERIFICATION.md`
+**Goal:** Expand the AArch64 machine-code formal verifier to cover every ISA extension used
+by `mako` (integer, NEON/SIMD, SHA3, SHA2, AES, atomics), make verification blazingly fast
+across hundreds of functions, and continuously strengthen TCB hardware validation.
+
+## Decisions
+- Direct machine-word decoding from compiled Mach-O/ELF `.o` files (`obj_loader.py` +
+  `aarch64_decode.py`) backed by Z3 `QF_AUFBV` bit-vector semantics (`aarch64_sem.py`).
+- Sound `QF_BV`-proven mod-$2^{64}$ interval disjointness in `SymMem` keeps proofs fast
+  without sacrificing soundness.
+
+## Backlog
+- [x] Core AArch64 integer decoder + Z3 operational semantics + 100% coverage gate (`verify.py`)
+- [x] Inductive `LoopInvariant` + strictly decreasing ranking variant + compositional `BL` contracts
+- [x] Initial Apple Silicon hardware differential self-test (`selftest_cpu.py`, 64 checks)
+- [ ] Parallelize `verify.py` across CPU cores (`ProcessPoolExecutor`) + incremental `.o`/spec hash cache
+- [ ] Add `CCMP`/`CCMN`, `LDR` literal, `ADR`/`ADRP` constant-pool loads from `__TEXT,__const` rodata tables
+- [ ] Add AArch64 128-bit NEON/SIMD registers (`V0..V31`, `Q0..Q31`), `LDR/STR/LDP/STP` Q-regs, `EOR/AND/ORR/BIC/EXT/TBL` vector semantics
+- [ ] Add ARMv8.2 Crypto/SHA3 instructions (`EOR3`, `RAX1`, `XAR`, `BCAX`, `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`) so `crypto` lane gets hardware-accelerated verified Keccak/SHA256
+- [ ] Add automatic compositional contract registry (`@contract("fn_name")`) so callers reuse proven callee contracts without repeating hand-written `call_handler` boilerplate
+- [ ] Add Z3 proof-certificate verification mode (`--check-smt2` re-verifying emitted `.smt2` files cleanly) and automatic `just verify-selftest` instruction-level random fuzzing covering every decoded opcode on real Apple Silicon hardware
+- [ ] Add frame-condition helper (`assert_only_modified(regions)`) and array/slice quantifier helpers for RLP, EVM, MPT, and derivation proofs
+- [ ] Add Linux ELF `R_AARCH64_*` relocation support in `obj_loader.py` and verify cross-assembled Linux ELF objects
+
+## Log
+- 2026-12-02: Bootstrap landed — 22/22 functions (100.0%), 202 SMT obligations UNSAT, 64 CPU differential checks passing.

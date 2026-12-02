@@ -1,0 +1,48 @@
+/* Canonical fixed-size struct layouts and offsets for mako (AArch64 LE). */
+#ifndef MAKO_LAYOUT_INC
+#define MAKO_LAYOUT_INC
+
+/* U256: 32 bytes, 4 x u64 limbs in little-endian limb order [w0, w1, w2, w3]. */
+#define U256_SIZE      32
+#define U256_W0        0
+#define U256_W1        8
+#define U256_W2        16
+#define U256_W3        24
+
+/* U512: 64 bytes, 8 x u64 limbs in little-endian limb order. */
+#define U512_SIZE      64
+
+/* B256 (hash / word): 32 bytes, big-endian wire order. */
+#define B256_SIZE      32
+
+/* Address: 20 bytes, big-endian wire order. */
+#define ADDR_SIZE      20
+
+/* Slice { ptr: u64, len: u64 }: 16 bytes. */
+#define SLICE_SIZE     16
+#define SLICE_PTR      0
+#define SLICE_LEN      8
+
+/* xoshiro256** PRNG state: 32 bytes (4 x u64). */
+#define PRNG_SIZE      32
+#define PRNG_S0        0
+#define PRNG_S1        8
+#define PRNG_S2        16
+#define PRNG_S3        24
+
+/* Injected IO vtable layout (all I/O routes through this for DST). */
+#define IO_VT_SIZE       64
+#define IO_VT_CTX        0
+#define IO_VT_CLOCK_NS   8
+#define IO_VT_WRITE      16
+#define IO_VT_READ       24
+#define IO_VT_NET_SEND   32
+#define IO_VT_NET_RECV   40
+#define IO_VT_DISK_READ  48
+#define IO_VT_DISK_WRITE 56
+
+/* Base L2 native subsecond cadence (regular 200ms block builder). */
+#define MAKO_L2_BLOCK_MS      200
+#define MAKO_L2_SEAL_MS       150
+
+#endif /* MAKO_LAYOUT_INC */

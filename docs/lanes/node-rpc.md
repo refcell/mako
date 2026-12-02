@@ -1,0 +1,33 @@
+# Lane: `node-rpc`
+
+**Owns:** `src/execution/{chainspec,txpool,payload,engine,rpc,node}/*`, `bin/mako/*`,
+`proofs/specs/execution/{chainspec,txpool,payload,engine,rpc,node}*`,
+`proofs/specs/bin/mako_main_spec.py`
+**Reference:** `~/.cache/mako/base-ref/crates/execution/{chainspec,txpool,payload,engine,rpc,node,consensus}`
+and `crates/builder/core` (non-flashblocks parts only!).
+**Goal:** Pure AArch64, 100% formally verified Base L2 Execution Layer node: chainspec,
+EIP-1559 + OP Stack fees, static txpool, native 200 ms block builder (NO flashblocks),
+Engine API V3/V4, `eth_*` JSON-RPC server, full block execution pipeline, and offline Base
+mainnet block replay.
+
+## Decisions
+- **NO flashblocks.** Regular full block builder at Base's native 200 ms slot / 150 ms seal
+  cadence (`MAKO_L2_BLOCK_MS = 200`, `MAKO_L2_SEAL_MS = 150`).
+- Block execution is a pure state transition `(StateDB, ParentHeader, PayloadAttrs) -> Block`
+  with deposit transactions first (including L1BlockInfo system tx), EIP-4788 beacon root,
+  EIP-2935 block hash history, and OP Stack fee vault routing (base fee, L1 fee, operator fee).
+
+## Backlog
+- [x] `bin/mako/main.S` verified CLI skeleton
+- [ ] `src/execution/chainspec/`: EIP-1559 Base fee calculator (Bedrock, Canyon, Holocene dynamic elasticity/denominator, Jovian min base fee) + exact Z3 arithmetic/bounds proofs
+- [ ] `src/execution/chainspec/`: OP Stack L1 data fee & operator fee deduction + fee-vault credit accounting (coinbase, base-fee vault, L1-fee vault, operator-fee vault) + Z3 conservation-of-ETH proof!
+- [ ] `src/execution/txpool/`: static-capacity nonce-ordered transaction pool (`insert`, `validate_intrinsic_gas`, `pop_best_by_effective_tip`, `evict_on_block`, `replace_by_fee` +10% bump) + Z3 capacity/ordering proofs
+- [ ] `src/execution/payload/`: regular 200 ms L2 block builder (`mako_payload_build`): applies L1 attributes deposit + user deposits first, packs txpool txs up to block gas limit & 150 ms seal deadline, computes state/txs/receipts roots & bloom
+- [ ] `src/execution/node/`: full block executor & validator (`mako_block_execute`): validates header, executes all txs, checks gas used, bloom, receipts root, state root, block hash
+- [ ] `src/execution/engine/`: Engine API V3/V4 handlers (`engine_forkchoiceUpdatedV3`, `engine_newPayloadV3/V4`, `engine_getPayloadV3/V4`, `engine_exchangeCapabilities`) over JWT-authenticated HTTP JSON-RPC
+- [ ] `src/execution/rpc/`: Ethereum JSON-RPC handlers (`eth_chainId`, `eth_blockNumber`, `eth_getBlockByNumber/Hash`, `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, `eth_getStorageAt`, `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction`, `eth_getTransactionReceipt`, `eth_gasPrice`, `eth_maxPriorityFeePerGas`, `web3_clientVersion`, `net_version`)
+- [ ] `bin/mako/main.S`: wire subcommand dispatch (`mako node`, `mako consensus`, `mako batcher`, `mako proof`, `mako replay`, `mako --dev-l1`)
+- [ ] Offline Base mainnet block replay (`mako replay`): replay real public Base mainnet blocks with witness data and assert exact state root, receipts root, bloom, gas used, and block hash
+
+## Log
+- 2026-12-02: Bootstrap landed — `bin/mako/main.S` verified (`mako::main`).

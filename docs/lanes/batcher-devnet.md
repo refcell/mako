@@ -1,0 +1,28 @@
+# Lane: `batcher-devnet`
+
+**Owns:** `src/batcher/*`, `etc/devnet/*`, `docs/DEVNET.md`, `proofs/specs/batcher/*`
+**Reference:** `~/.cache/mako/base-ref/crates/batcher/*` and public OP Stack batcher /
+devnet specs.
+**Goal:** Pure AArch64, 100% formally verified OP Stack batcher (channel builder, pure-ASM
+compression, frame splitter, EIP-4844 blob/calldata encoder, submission loop) AND a working
+native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devnet down`).
+
+## Decisions
+- Pure assembly compression (zlib/DEFLATE and Brotli framing) with zero external C libraries.
+- Devnet uses ONLY the well-known public Ethereum dev mnemonic
+  (`test test test test test test test test test test test junk`) and generates runtime
+  JWT secrets into git-ignored `.devnet/`.
+- Native 200 ms L2 blocks (150 ms seal), zero flashblocks.
+
+## Backlog
+- [ ] `src/batcher/compress/`: Pure-ASM RFC 1950/1951 zlib/DEFLATE encoder & decoder (stored + fixed Huffman + Adler-32 checksum) + Z3 Adler-32 & round-trip decompression proofs + seeded fuzz
+- [ ] `src/batcher/compress/`: Pure-ASM Brotli channel byte (`0x01`) framing + uncompressed/static-LZ77 encoder & decoder + Z3 round-trip proofs
+- [ ] `src/batcher/channel/`: `ChannelBuilder` state machine (accumulates L2 blocks into Singular/SpanBatch, tracks `max_channel_duration`, `target_frame_size`, `sub_safety_margin`, outputs ordered OP Stack frames) + Z3 frame-size bound proofs
+- [ ] `src/batcher/blob/`: EIP-4844 blob encoder/decoder (4096 field elements x 32 bytes, 31-byte payload packing per field element respecting BLS12-381 modulus `< r` with version byte `0x00`) + Z3 exact bijection & field-bound proofs!
+- [ ] `src/batcher/submit/`: Batcher L1 submission state machine (tracks pending L1 txs, handles receipt confirmation, gas-price bump on stall, requeue on L1 reorg, safe-head progression) over `IoVtable`
+- [ ] `etc/devnet/genesis.json` & `rollup.json`: clean public-only devnet genesis (chain ID 901 L2, 900 L1, 200 ms L2 block time, well-known test-junk prefunded accounts)
+- [ ] `etc/devnet/devnet.just` + `docs/DEVNET.md`: `just devnet up` launches native `mako` L1 dev node + L2 sequencer EL + L2 sequencer CL (200 ms blocks) + batcher + L2 verifier EL/CL
+- [ ] `just devnet smoke`: verifies L2 produces 200 ms blocks, processes deposits from L1, accepts user txs, batcher submits batches to L1, and verifier derives identical safe L2 block hashes & state roots from L1!
+
+## Log
+- 2026-12-02: Bootstrap landed — initial `etc/devnet/devnet.just` scaffold.

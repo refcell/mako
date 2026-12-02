@@ -1,0 +1,29 @@
+# Lane: `evm`
+
+**Owns:** `src/execution/evm/*`, `proofs/specs/execution/evm*`
+**Reference:** `~/.cache/mako/base-ref/crates/execution/evm` & `crates/common/evm` and public
+Ethereum Yellow Paper + Cancun/Prague/OP-Stack EIPs.
+**Goal:** Pure AArch64, static-arena, ultra-fast, 100% formally verified EVM interpreter
+supporting full Cancun + Prague + Base/OP-Stack execution semantics.
+
+## Decisions
+- Explicit fixed-capacity call frame stack (depth <= 1024), 1024-word 256-bit value stack
+  per frame, and bounded linear memory arena (no heap allocation during execution).
+- All state reads/writes route through a clean host vtable (`EvmHostVtable`: sload, sstore,
+  tload, tstore, account/code load, balance transfer, log emit, selfdestruct) so `evm` stays
+  decoupled from `trie-db` and 100% testable + verifiable independently.
+
+## Backlog
+- [ ] Canonical EVM frame, stack (`push`/`pop`/`dup`/`swap` with underflow/overflow bounds), gas meter (`charge_gas`, `refund_gas`), and `EvmHostVtable` layout (`src/execution/evm/state.S`) + Z3 proofs
+- [ ] EVM memory expansion & quadratic gas formula (`mako_evm_mem_expand`, `mload`, `mstore`, `mstore8`, `mcopy` EIP-5656) + overflow-safe Z3 proofs
+- [ ] Bytecode jumpdest analysis bitmap (`mako_evm_analyze_jumpdests` handling `PUSH1..PUSH32` skips cleanly) + Z3 proofs
+- [ ] Arithmetic, comparison & bitwise opcodes (`ADD`, `MUL`, `SUB`, `DIV`, `SDIV`, `MOD`, `SMOD`, `ADDMOD`, `MULMOD`, `EXP`, `SIGNEXTEND`, `LT`, `GT`, `SLT`, `SGT`, `EQ`, `ISZERO`, `AND`, `OR`, `XOR`, `NOT`, `BYTE`, `SHL`, `SHR`, `SAR`, `CLZ` EIP-7939)
+- [ ] Stack, control flow & environment opcodes (`STOP`, `POP`, `PUSH0..PUSH32`, `DUP1..16`, `SWAP1..16`, `JUMP`, `JUMPI`, `PC`, `MSIZE`, `GAS`, `JUMPDEST`, `RETURN`, `REVERT`, `INVALID`, `ADDRESS`, `BALANCE`, `ORIGIN`, `CALLER`, `CALLVALUE`, `CALLDATA*`, `CODESIZE`, `CODECOPY`, `GASPRICE`, `EXTCODE*`, `RETURNDATA*`, `BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `PREVRANDAO`, `GASLIMIT`, `CHAINID`, `SELFBALANCE`, `BASEFEE`, `BLOBHASH`, `BLOBBASEFEE`)
+- [ ] Storage, transient storage & logging opcodes (`SLOAD`, `SSTORE` EIP-2200/2929/3529 warm/cold + refunds, `TLOAD`/`TSTORE` EIP-1153, `LOG0..LOG4`, `KECCAK256`)
+- [ ] Call & creation opcodes (`CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`, `SELFDESTRUCT` EIP-6780, EIP-150 63/64 gas rule, EIP-3860 initcode limit, static-context write rejection)
+- [ ] Precompile dispatcher (`0x01..0x0a`, BLS12-381 `0x0b..0x11`, P256VERIFY RIP-7212 `0x100`) with exact Cancun/Prague/OP-Stack gas formulas
+- [ ] EIP-7702 delegation designator (`0xef0100 || address`) resolution + OP-Stack deposit tx / system tx execution hooks
+- [ ] Run curated public Ethereum GeneralStateTests vectors directly in `evm_test.S` + differential fuzzing
+
+## Log
+- 2026-12-02: Lane initialized in bootstrap.

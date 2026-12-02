@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: setup z3 verifier venv
+        run: |
+          python3 -m venv .cache/venv
+          .cache/venv/bin/pip install --quiet z3-solver
+      - name: tidy
+        run: bash etc/scripts/tidy.sh
+      - name: build
+        run: bash etc/scripts/build.sh
+      - name: formal verification (100% coverage, zero admit)
+        run: MAKO_PYTHON=.cache/venv/bin/python just verify --emit-smt2
+      - name: verifier CPU semantics self-test
+        run: MAKO_PYTHON=.cache/venv/bin/python just verify-selftest
+      - name: native assembly unit and fuzz tests
+        run: just test
+      - name: deterministic simulation smoke
+        run: just sim 1
+      - name: benchmarks smoke
+        run: just bench

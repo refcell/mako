@@ -1,0 +1,30 @@
+# Lane: `primitives-rlp`
+
+**Owns:** `src/common/{primitives,rlp,consensus,genesis,chains}/*`,
+`proofs/specs/common/{primitives,rlp,consensus,genesis,chains}*`
+**Reference:** `~/.cache/mako/base-ref/crates/common/{consensus,genesis,chains,base-tx,l1-fees,blobs}`
+**Goal:** Minimal-LOC, maximally performant, 100% formally verified Ethereum & OP Stack /
+Base primitives, canonical RLP codec, transactions (including `0x7e` deposits), headers,
+receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks).
+
+## Decisions
+- `U256` is 32 bytes (`4 x u64` little-endian limbs); `B256` is 32 bytes big-endian wire
+  order; `Address` is 20 bytes big-endian.
+- RLP decoder rejects all non-canonical encodings (leading zeros, non-minimal length tags,
+  trailing bytes) with `MAKO_ERR_RLP_CANON`.
+
+## Backlog
+- [x] `mako_u256_{add,sub,cmp,is_zero,eq}`, `mako_bswap64`, `mako_clz64` + 100% Z3 proofs + seeded fuzz
+- [ ] `U256` big-endian load/store (`mako_u256_from_be`, `mako_u256_to_be`), bitwise (`and`, `or`, `xor`, `not`), shifts (`shl`, `shr`, `sar`), signed `sgt`/`slt`
+- [ ] `U256` full multiplication (`mako_u256_mul`, `mako_u256_mul_wide` -> `U512`) using `MUL`/`UMULH` + 100% Z3 proofs
+- [ ] `U256` unsigned & signed division/modulo (`mako_u256_udivmod`, `mako_u256_sdivmod`), `addmod`, `mulmod`, `exp`, `signextend`, `byte`
+- [ ] `B256`, `Address`, `Bytes` slice helpers: constant-time compare, zero check, hex encode/decode (0x-prefixed + EIP-55 checksum)
+- [ ] Canonical RLP encoder (`src/common/rlp/encode.S`): single byte, short/long string, short/long list, `u64`, `U256`, `Address`, `B256` + bijection proofs
+- [ ] Canonical RLP decoder (`src/common/rlp/decode.S`): zero-copy header parser, strict canonicality enforcement, `u64`/`U256`/bytes/list cursor + round-trip proofs + seeded fuzz
+- [ ] OP Stack & Ethereum transaction codecs (`src/common/consensus/tx.S`): Legacy (`0x00`), EIP-2930 (`0x01`), EIP-1559 (`0x02`), EIP-4844 (`0x03`), EIP-7702 (`0x04`), OP Deposit (`0x7e`)
+- [ ] Block header, receipt, log, withdrawal, and 2048-bit logs bloom encoder/decoder (`src/common/consensus/header.S`, `receipt.S`, `bloom.S`)
+- [ ] Base Mainnet (8453), Base Sepolia (84532), and Devnet (901) chainspecs & hardfork activation tables (Bedrock, Regolith, Canyon, Delta, Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian, Denim 200 ms blocks) (`src/common/chains/`, `src/common/genesis/`)
+- [ ] OP Stack L1 data fee calculators (Bedrock, Ecotone, Fjord FastLZ estimator, Isthmus/Jovian operator fee) (`src/common/consensus/l1_fee.S`)
+
+## Log
+- 2026-12-02: Bootstrap landed — `u256.S` (7 functions, 100% verified, 1.25 ns/add, 4096-iter fuzz).

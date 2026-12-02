@@ -1,0 +1,53 @@
+# Formal Verification in mako
+
+Every compiled assembly function in `mako` is machine-checked by `just verify` directly
+over its assembled 32-bit AArch64 machine instruction words. Zero unproven functions, zero
+`sorry`, and zero `admit` shortcuts are permitted on `main`.
+
+## How Verification Works
+
+1. **Object Extraction (`proofs/verifier/obj_loader.py`):**
+   Reads every compiled `.o` under `build/obj/lib/` and `build/obj/bin/` via `nm` and
+   `objdump -d -r`, recovering exact global text symbol bounds, local branch labels,
+   relocations, and raw 32-bit instruction words.
+2. **Bit-Level ARMv8 Decoding (`proofs/verifier/aarch64_decode.py`):**
+   Decodes each 32-bit machine word from ARMv8-A encoding bitfields directly (never via
+   fragile text disassembly regexes). Unmodeled encodings fail closed immediately.
+3. **Exact Bit-Vector Operational Semantics (`proofs/verifier/aarch64_sem.py`):**
+   Models `X0..X30`, `XZR`, `SP` as 64-bit Z3 bit-vectors, `N/Z/C/V` flags per ARMv8
+   `AddWithCarry`, and byte-addressed little-endian memory (`SymMem`) with sound
+   `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
+4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
+   For every function `f`, Z3 proves `UNSAT` on the negation of:
+   - **Memory safety:** every `LDR`/`STR`/`LDP`/`STP` address lies within the stack frame
+     `[sp_0 - stack_limit, sp_0)` or an explicitly declared readable/writable `MemRegion`.
+   - **AAPCS64 ABI preservation:** `X19..X30` and `SP` equal their entry values on every
+     return path, and `SP` is 16-byte aligned at every `BL`/`BLR`.
+   - **Trap unreachability:** any `BRK` trap instruction is proven unreachable under `precond`.
+   - **Total loop correctness:** unbounded or large loops supply a `LoopInvariant` with:
+     - Base case (`entry -> I`),
+     - Inductive preservation (`I ∧ guard -> I'`), and
+     - Strictly decreasing unsigned ranking variant (`I ∧ guard -> variant' < variant`),
+       guaranteeing termination with zero infinite loops.
+   - **Compositional calls:** calling an already-proved function checks its precondition at
+     the call site and applies its proven postcondition + caller-saved clobbering.
+   - **Functional postcondition:** exact equivalence to the mathematical / protocol spec for
+     all possible bit-vector inputs.
+5. **100% Coverage Gate (`proofs/verifier/verify.py`):**
+   Fails if ANY compiled global text symbol lacks a spec, or if any spec has no matching
+   compiled symbol. Passing `--emit-smt2` exports standalone standard SMT-LIB2 obligations
+   into `.cache/verify/`.
+
+## Trusted Computing Base (TCB) & Hardware Self-Test
+
+The TCB consists of:
+- `proofs/verifier/aarch64_decode.py` + `aarch64_sem.py` (ARMv8 ISA semantics),
+- `z3` SMT solver (5.4.x),
+- The minimal OS syscall shims (`src/arch/aarch64/os_darwin.S`, `os_linux.S`), which are
+  verified to contain at most 8 instructions of pure constant setup + OS branch/syscall.
+
+To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py`)
+links the compiled assembly into a native shared library and differentially tests our formal
+AArch64 operational semantics directly against real Apple Silicon hardware execution on
+randomized inputs. The `verifier` lane continuously expands this CPU differential suite to
+cover every newly added instruction family (NEON, SHA3, AES, atomics, etc.).

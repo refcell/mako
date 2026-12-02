@@ -1,0 +1,30 @@
+# Lane: `io-net`
+
+**Owns:** `src/utilities/*`, `src/arch/*`, `proofs/specs/{utilities,arch}/*`
+**Reference:** `~/.cache/mako/base-ref/crates/utilities/*`
+**Goal:** Pure AArch64, zero-dependency, 100% formally verified OS/IO abstraction (`kqueue`
+on Darwin, `io_uring` on Linux, deterministic simulator backend), networking, zero-copy
+HTTP/1.1, strict RFC 8259 JSON, JSON-RPC 2.0, HS256 JWT Engine API auth, Prometheus
+metrics, and CLI/logging.
+
+## Decisions
+- Every I/O consumer calls through the 64-byte `IoVtable` (`include/mako/layout.inc`) so
+  identical assembly runs on live sockets/disk and inside `mako-sim`.
+- `src/arch/aarch64/os_darwin.S` remains strictly thin syscall tail-calls (<= 8 insns each,
+  zero logic) verified by `os_shim_spec.py`.
+
+## Backlog
+- [x] Minimal OS syscall shims (`os_darwin.S`, `os_linux.S`) + `mako_hex_encode_u64` + `mako_cstr_len_bounded` + 100% Z3 proofs
+- [ ] `src/utilities/fmt/`: decimal u64/i64 encode & strict parse (`mako_u64_to_dec`, `mako_dec_to_u64`), hex byte-slice encode/decode (`mako_hex_encode`, `mako_hex_decode`) + Z3 round-trip proofs
+- [ ] `src/utilities/io/`: `IoVtable` dispatcher, bounded ring buffer (`mako_ring_push`, `mako_ring_pop`), Darwin `kqueue`/`kevent` & POSIX socket shims (`socket`, `bind`, `listen`, `accept`, `connect`, `setsockopt`, `fcntl`, `close`, `kqueue`, `kevent`) + Z3 ring-buffer proofs
+- [ ] `src/utilities/time/`: 200 ms Base L2 slot clock (`mako_slot_next`, `mako_seal_deadline` at +150 ms) with overflow-safe Z3 proofs
+- [ ] `src/utilities/net/`: non-blocking TCP listener/connection state machine and UDP datagram framing over `IoVtable`
+- [ ] `src/utilities/http/`: zero-copy HTTP/1.1 request/response parser & serializer (`Content-Length`, headers, `Authorization: Bearer`, status codes, size bounds) + Z3 bounds proofs + seeded fuzz
+- [ ] `src/utilities/json/`: zero-alloc streaming RFC 8259 JSON lexer/parser (objects, arrays, strings, hex quantities, integers, booleans, null) & JSON writer + Z3 termination/bounds proofs + fuzz
+- [ ] `src/utilities/rpc/`: JSON-RPC 2.0 envelope parser, method router, error formatter (`-32700..-32603`), batch support
+- [ ] `src/utilities/jwt/`: HS256 JWT (RFC 7519) Engine API bearer token generator & verifier (Base64URL codec + HMAC-SHA256 + `iat` ±60 s window check) + Z3 constant-time compare proof
+- [ ] `src/utilities/metrics/`: atomic counters/gauges/histograms + Prometheus text exposition formatter
+- [ ] `src/utilities/cli/`: CLI flag/subcommand parser (`node`, `consensus`, `batcher`, `proof`, `replay`, `version`) + structured key=value logger
+
+## Log
+- 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).

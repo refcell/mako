@@ -1,0 +1,702 @@
+"""Exact Z3 bit-vector operational semantics and symbolic execution for AArch64."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Callable, Dict, List, Optional, Tuple
+import z3
+
+from aarch64_decode import Insn, decode_bitmasks
+from obj_loader import FuncImage, Reloc
+
+CALLEE_SAVED = (19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+CALLER_CLOBBERED = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
+BV64 = z3.BitVecSort(64)
+BV8 = z3.BitVecSort(8)
+
+
+def bv64(val: int) -> z3.BitVecRef:
+    return z3.BitVecVal(val & 0xFFFFFFFFFFFFFFFF, 64)
+
+
+def bv32(val: int) -> z3.BitVecRef:
+    return z3.BitVecVal(val & 0xFFFFFFFF, 32)
+
+
+def _has_array(expr: z3.ExprRef) -> bool:
+    if z3.is_array(expr):
+        return True
+    for ch in expr.children():
+        if _has_array(ch):
+            return True
+    return False
+
+
+def _raw_load_le(arr: z3.ArrayRef, addr: z3.BitVecRef, nbytes: int) -> z3.BitVecRef:
+    parts = [z3.Select(arr, addr + bv64(i)) for i in range(nbytes - 1, -1, -1)]
+    return parts[0] if nbytes == 1 else z3.Concat(*parts)
+
+
+def _raw_store_le(
+    arr: z3.ArrayRef, addr: z3.BitVecRef, val: z3.BitVecRef, nbytes: int
+) -> z3.ArrayRef:
+    for i in range(nbytes):
+        arr = z3.Store(arr, addr + bv64(i), z3.Extract(i * 8 + 7, i * 8, val))
+    return arr
+
+
+def _ranges_disjoint(
+    a1: z3.BitVecRef,
+    l1: int,
+    a2: z3.BitVecRef,
+    l2: int,
+    bv_conds: Tuple[z3.BoolRef, ...],
+) -> bool:
+    """Sound mod-2^64 interval disjointness test via fast constant check or QF_BV."""
+    diff = z3.simplify(a1 - a2)
+    if z3.is_bv_value(diff):
+        d = diff.as_long()
+        return l2 <= d <= ((1 << 64) - l1)
+    if not bv_conds:
+        return False
+    s = z3.SolverFor("QF_BV")
+    s.add(*bv_conds)
+    overlap = z3.Or(z3.ULT(a1 - a2, bv64(l2)), z3.ULT(a2 - a1, bv64(l1)))
+    s.add(overlap)
+    return s.check() == z3.unsat
+
+
+@dataclasses.dataclass(frozen=True)
+class SymMem:
+    """Byte-addressed symbolic memory with sound QF_BV read-over-write reduction."""
+
+    base: z3.ArrayRef
+    writes: Tuple[Tuple[z3.BitVecRef, z3.BitVecRef, int], ...] = ()
+    bv_conds: Tuple[z3.BoolRef, ...] = ()
+
+    def with_conds(self, conds: List[z3.BoolRef]) -> "SymMem":
+        bvc = tuple(c for c in conds if not _has_array(c))
+        return SymMem(self.base, self.writes, bvc)
+
+    def store(self, addr: z3.BitVecRef, val: z3.BitVecRef, nbytes: int) -> "SymMem":
+        return SymMem(self.base, self.writes + ((z3.simplify(addr), val, nbytes),), self.bv_conds)
+
+    def load(
+        self,
+        addr: z3.BitVecRef,
+        nbytes: int,
+        extra_conds: Optional[List[z3.BoolRef]] = None,
+    ) -> z3.BitVecRef:
+        addr_s = z3.simplify(addr)
+        bvc = self.bv_conds
+        if extra_conds:
+            bvc = bvc + tuple(c for c in extra_conds if not _has_array(c))
+        for idx in range(len(self.writes) - 1, -1, -1):
+            w_addr, w_val, w_len = self.writes[idx]
+            diff = z3.simplify(addr_s - w_addr)
+            if z3.is_bv_value(diff):
+                d = diff.as_long()
+                if d + nbytes <= w_len:
+                    return z3.Extract((d + nbytes) * 8 - 1, d * 8, w_val)
+                if w_len <= d <= ((1 << 64) - nbytes):
+                    continue
+            elif _ranges_disjoint(addr_s, nbytes, w_addr, w_len, bvc):
+                continue
+            # Potential overlap: materialize sound Z3 array up through write idx.
+            arr = self.base
+            for j in range(idx + 1):
+                wa, wv, wl = self.writes[j]
+                if not _ranges_disjoint(addr_s, nbytes, wa, wl, bvc):
+                    arr = _raw_store_le(arr, wa, wv, wl)
+            return _raw_load_le(arr, addr_s, nbytes)
+        return _raw_load_le(self.base, addr_s, nbytes)
+
+    def to_z3_array(self) -> z3.ArrayRef:
+        arr = self.base
+        for wa, wv, wl in self.writes:
+            arr = _raw_store_le(arr, wa, wv, wl)
+        return arr
+
+    def eq_mem(self, other: "SymMem") -> z3.BoolRef:
+        if self.base.eq(other.base) and len(self.writes) == len(other.writes):
+            if all(
+                a1.eq(a2) and v1.eq(v2) and l1 == l2
+                for (a1, v1, l1), (a2, v2, l2) in zip(self.writes, other.writes)
+            ):
+                return z3.BoolVal(True)
+        return self.to_z3_array() == other.to_z3_array()
+
+
+def load_le(mem: SymMem | z3.ArrayRef, addr: z3.BitVecRef, nbytes: int) -> z3.BitVecRef:
+    """Load little-endian nbytes from SymMem or raw Z3 byte array."""
+    if isinstance(mem, SymMem):
+        return mem.load(addr, nbytes)
+    return _raw_load_le(mem, addr, nbytes)
+
+
+def store_le(
+    mem: SymMem | z3.ArrayRef, addr: z3.BitVecRef, val: z3.BitVecRef, nbytes: int
+) -> SymMem | z3.ArrayRef:
+    """Store little-endian nbytes into SymMem or raw Z3 byte array."""
+    if isinstance(mem, SymMem):
+        return mem.store(addr, val, nbytes)
+    return _raw_store_le(mem, addr, val, nbytes)
+
+
+@dataclasses.dataclass(frozen=True)
+class MemRegion:
+    name: str
+    base: z3.BitVecRef
+    length: z3.BitVecRef
+    writable: bool = False
+
+
+@dataclasses.dataclass
+class SymState:
+    regs: Dict[int, z3.BitVecRef]
+    sp: z3.BitVecRef
+    n: z3.BoolRef
+    z: z3.BoolRef
+    c: z3.BoolRef
+    v: z3.BoolRef
+    mem: SymMem
+    pc: int
+    path_conds: List[z3.BoolRef]
+    regions: List[MemRegion]
+    stack_top: z3.BitVecRef
+    stack_limit: int
+    steps: int = 0
+    sym_addrs: Dict[str, z3.BitVecRef] = dataclasses.field(default_factory=dict)
+
+    def sync_mem_conds(self) -> None:
+        self.mem = self.mem.with_conds(self.path_conds)
+
+    def clone(self) -> "SymState":
+        return SymState(
+            regs=dict(self.regs),
+            sp=self.sp,
+            n=self.n,
+            z=self.z,
+            c=self.c,
+            v=self.v,
+            mem=self.mem,
+            pc=self.pc,
+            path_conds=list(self.path_conds),
+            regions=list(self.regions),
+            stack_top=self.stack_top,
+            stack_limit=self.stack_limit,
+            steps=self.steps,
+            sym_addrs=dict(self.sym_addrs),
+        )
+
+    def read_reg(self, r: int, sf: int = 1, sp_ok: bool = False) -> z3.BitVecRef:
+        if r == 31:
+            val = self.sp if sp_ok else bv64(0)
+        else:
+            val = self.regs[r]
+        return val if sf else z3.Extract(31, 0, val)
+
+    def write_reg(
+        self, r: int, val: z3.BitVecRef, sf: int = 1, sp_ok: bool = False
+    ) -> None:
+        val64 = val if sf else z3.ZeroExt(32, val)
+        if r == 31:
+            if sp_ok:
+                self.sp = val64
+        else:
+            self.regs[r] = val64
+
+
+def _in_region(
+    addr: z3.BitVecRef, size: int, base: z3.BitVecRef, length: z3.BitVecRef
+) -> z3.BoolRef:
+    sz = bv64(size)
+    return z3.And(
+        z3.UGE(addr, base),
+        z3.ULE(sz, length),
+        z3.ULE(addr - base, length - sz),
+    )
+
+
+def check_mem_access(
+    state: SymState,
+    addr: z3.BitVecRef,
+    size: int,
+    writable: bool,
+    obligations: List[Tuple[str, z3.BoolRef]],
+    tag: str,
+) -> None:
+    """Emit a formal memory-bounds proof obligation for every load/store."""
+    stack_base = state.stack_top - bv64(state.stack_limit)
+    allowed = [_in_region(addr, size, stack_base, bv64(state.stack_limit))]
+    for reg in state.regions:
+        if (not writable) or reg.writable:
+            allowed.append(_in_region(addr, size, reg.base, reg.length))
+    cond = z3.Or(*allowed)
+    pcond = z3.And(*state.path_conds) if state.path_conds else z3.BoolVal(True)
+    obligations.append((f"mem_{'write' if writable else 'read'}_{tag}", z3.Implies(pcond, cond)))
+
+
+def eval_cond(st: SymState, cond: int) -> z3.BoolRef:
+    base = cond >> 1
+    invert = bool(cond & 1)
+    if base == 0:
+        res = st.z
+    elif base == 1:
+        res = st.c
+    elif base == 2:
+        res = st.n
+    elif base == 3:
+        res = st.v
+    elif base == 4:
+        res = z3.And(st.c, z3.Not(st.z))
+    elif base == 5:
+        res = st.n == st.v
+    elif base == 6:
+        res = z3.And(st.n == st.v, z3.Not(st.z))
+    else:
+        return z3.BoolVal(True)
+    return z3.Not(res) if invert else res
+
+
+def _apply_shift(val: z3.BitVecRef, stype: int, amt: int, width: int) -> z3.BitVecRef:
+    if amt == 0:
+        return val
+    sh = z3.BitVecVal(amt, width)
+    if stype == 0:
+        return val << sh
+    if stype == 1:
+        return z3.LShR(val, sh)
+    if stype == 2:
+        return val >> sh
+    return z3.RotateRight(val, amt)
+
+
+def _add_with_carry(
+    a: z3.BitVecRef, b: z3.BitVecRef, carry_in: z3.BoolRef, width: int
+) -> Tuple[z3.BitVecRef, z3.BoolRef, z3.BoolRef, z3.BoolRef, z3.BoolRef]:
+    """Exact ARMv8 AddWithCarry(a, b, carry_in) returning (res, N, Z, C, V)."""
+    c_ext = z3.If(carry_in, z3.BitVecVal(1, width + 1), z3.BitVecVal(0, width + 1))
+    u_sum = z3.ZeroExt(1, a) + z3.ZeroExt(1, b) + c_ext
+    s_sum = z3.SignExt(1, a) + z3.SignExt(1, b) + c_ext
+    res = z3.Extract(width - 1, 0, u_sum)
+    n_flag = z3.Extract(width - 1, width - 1, res) == z3.BitVecVal(1, 1)
+    z_flag = res == z3.BitVecVal(0, width)
+    c_flag = z3.Extract(width, width, u_sum) == z3.BitVecVal(1, 1)
+    v_flag = s_sum != z3.SignExt(1, res)
+    return res, n_flag, z_flag, c_flag, v_flag
+
+
+def _clz_bv(val: z3.BitVecRef, width: int) -> z3.BitVecRef:
+    res = z3.BitVecVal(width, width)
+    for bit in range(width):
+        is_one = z3.Extract(bit, bit, val) == z3.BitVecVal(1, 1)
+        res = z3.If(is_one, z3.BitVecVal(width - 1 - bit, width), res)
+    return res
+
+
+def _rbit_bv(val: z3.BitVecRef, width: int) -> z3.BitVecRef:
+    return z3.Concat(*[z3.Extract(i, i, val) for i in range(width)])
+
+
+def _rev_bytes(val: z3.BitVecRef, width: int) -> z3.BitVecRef:
+    nbytes = width // 8
+    return z3.Concat(*[z3.Extract(i * 8 + 7, i * 8, val) for i in range(nbytes)])
+
+
+def _extend_reg(val64: z3.BitVecRef, option: int, width: int) -> z3.BitVecRef:
+    if option == 0:
+        ext = z3.ZeroExt(56, z3.Extract(7, 0, val64))
+    elif option == 1:
+        ext = z3.ZeroExt(48, z3.Extract(15, 0, val64))
+    elif option == 2:
+        ext = z3.ZeroExt(32, z3.Extract(31, 0, val64))
+    elif option == 3:
+        ext = val64
+    elif option == 4:
+        ext = z3.SignExt(56, z3.Extract(7, 0, val64))
+    elif option == 5:
+        ext = z3.SignExt(48, z3.Extract(15, 0, val64))
+    elif option == 6:
+        ext = z3.SignExt(32, z3.Extract(31, 0, val64))
+    else:
+        ext = val64
+    return ext if width == 64 else z3.Extract(31, 0, ext)
+
+
+CallHandler = Callable[[SymState, str, List[Tuple[str, z3.BoolRef]]], None]
+
+
+def step_insn(
+    st: SymState,
+    insn: Insn,
+    reloc: Optional[Reloc],
+    func: FuncImage,
+    call_handler: Optional[CallHandler],
+    obligations: List[Tuple[str, z3.BoolRef]],
+) -> List[Tuple[str, SymState]]:
+    """Execute one AArch64 instruction symbolically. Returns list of (tag, next_state)."""
+    width = 64 if insn.sf else 32
+    next_pc = st.pc + 4
+    op = insn.op
+
+    if op == "NOP":
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "BRK":
+        obligations.append((
+            f"no_trap_0x{st.pc:x}",
+            z3.Not(z3.And(*st.path_conds)) if st.path_conds else z3.BoolVal(False),
+        ))
+        return []
+
+    if op == "RET":
+        st.sync_mem_conds()
+        return [("ret", st)]
+
+    if op == "B":
+        if reloc is not None:
+            if call_handler is None:
+                raise RuntimeError(f"tail call {reloc.target} without call contract")
+            call_handler(st, reloc.target, obligations)
+            st.sync_mem_conds()
+            return [("ret", st)]
+        st.pc = insn.imm
+        return [("next", st)]
+
+    if op == "BL":
+        target = reloc.target if reloc is not None else func.all_text_syms.get(insn.imm)
+        if not target:
+            raise RuntimeError(f"unresolved BL target 0x{insn.imm:x} in {func.name}")
+        if call_handler is None:
+            raise RuntimeError(f"BL {target} in {func.name} has no registered call contract")
+        obligations.append((
+            f"sp_align_bl_{target}_0x{st.pc:x}",
+            z3.Implies(
+                z3.And(*st.path_conds) if st.path_conds else z3.BoolVal(True),
+                z3.Extract(3, 0, st.sp) == z3.BitVecVal(0, 4),
+            ),
+        ))
+        call_handler(st, target, obligations)
+        st.sync_mem_conds()
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "BLR":
+        if call_handler is None:
+            raise RuntimeError(f"BLR in {func.name} has no indirect call contract")
+        obligations.append((
+            f"sp_align_blr_0x{st.pc:x}",
+            z3.Implies(
+                z3.And(*st.path_conds) if st.path_conds else z3.BoolVal(True),
+                z3.Extract(3, 0, st.sp) == z3.BitVecVal(0, 4),
+            ),
+        ))
+        call_handler(st, f"__indirect_x{insn.rn}", obligations)
+        st.sync_mem_conds()
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("B_COND", "CBZ", "CBNZ", "TBZ", "TBNZ"):
+        if op == "B_COND":
+            cond_expr = eval_cond(st, insn.cond)
+        elif op == "CBZ":
+            cond_expr = st.read_reg(insn.rt, insn.sf) == z3.BitVecVal(0, width)
+        elif op == "CBNZ":
+            cond_expr = st.read_reg(insn.rt, insn.sf) != z3.BitVecVal(0, width)
+        elif op == "TBZ":
+            v = st.read_reg(insn.rt, 1)
+            cond_expr = z3.Extract(insn.extra, insn.extra, v) == z3.BitVecVal(0, 1)
+        else:
+            v = st.read_reg(insn.rt, 1)
+            cond_expr = z3.Extract(insn.extra, insn.extra, v) == z3.BitVecVal(1, 1)
+        taken = st.clone()
+        taken.pc = insn.imm
+        taken.path_conds.append(cond_expr)
+        taken.sync_mem_conds()
+        fall = st.clone()
+        fall.pc = next_pc
+        fall.path_conds.append(z3.Not(cond_expr))
+        fall.sync_mem_conds()
+        return [("branch", taken), ("branch", fall)]
+
+    if op in ("ADR", "ADRP"):
+        if reloc is not None:
+            sym = reloc.target
+            if sym not in st.sym_addrs:
+                st.sym_addrs[sym] = z3.BitVec(f"sym_{sym}", 64)
+            st.write_reg(insn.rd, st.sym_addrs[sym], 1)
+        else:
+            base = (st.pc & ~0xFFF) + (insn.imm << 12) if op == "ADRP" else st.pc + insn.imm
+            st.write_reg(insn.rd, bv64(base), 1)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("ADD_IMM", "SUB_IMM"):
+        if op == "ADD_IMM" and reloc is not None and "PAGEOFF" in reloc.kind:
+            sym = reloc.target
+            if sym not in st.sym_addrs:
+                st.sym_addrs[sym] = z3.BitVec(f"sym_{sym}", 64)
+            st.write_reg(insn.rd, st.sym_addrs[sym], 1, sp_ok=(not insn.set_flags))
+            st.pc = next_pc
+            return [("next", st)]
+        a = st.read_reg(insn.rn, insn.sf, sp_ok=True)
+        b = z3.BitVecVal(insn.imm, width)
+        if op == "SUB_IMM":
+            res, nf, zf, cf, vf = _add_with_carry(a, ~b, z3.BoolVal(True), width)
+        else:
+            res, nf, zf, cf, vf = _add_with_carry(a, b, z3.BoolVal(False), width)
+        st.write_reg(insn.rd, res, insn.sf, sp_ok=(not insn.set_flags))
+        if insn.set_flags:
+            st.n, st.z, st.c, st.v = nf, zf, cf, vf
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("MOVZ", "MOVN", "MOVK"):
+        val = (insn.imm << insn.shift_amt) & ((1 << width) - 1)
+        if op == "MOVZ":
+            res = z3.BitVecVal(val, width)
+        elif op == "MOVN":
+            res = z3.BitVecVal((~val) & ((1 << width) - 1), width)
+        else:
+            cur = st.read_reg(insn.rd, insn.sf)
+            mask = ~((0xFFFF << insn.shift_amt) & ((1 << width) - 1)) & ((1 << width) - 1)
+            res = (cur & z3.BitVecVal(mask, width)) | z3.BitVecVal(val, width)
+        st.write_reg(insn.rd, res, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("AND_IMM", "ORR_IMM", "EOR_IMM"):
+        a = st.read_reg(insn.rn, insn.sf)
+        b = z3.BitVecVal(insn.imm, width)
+        res = (a & b) if op == "AND_IMM" else ((a | b) if op == "ORR_IMM" else (a ^ b))
+        st.write_reg(insn.rd, res, insn.sf, sp_ok=(not insn.set_flags))
+        if insn.set_flags:
+            st.n = z3.Extract(width - 1, width - 1, res) == z3.BitVecVal(1, 1)
+            st.z = res == z3.BitVecVal(0, width)
+            st.c = z3.BoolVal(False)
+            st.v = z3.BoolVal(False)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("UBFM", "SBFM", "BFM"):
+        src = st.read_reg(insn.rn, insn.sf)
+        wmask, tmask = decode_bitmasks(insn.extra, insn.imm, insn.shift_amt, insn.sf)
+        bot = z3.RotateRight(src, insn.shift_amt) & z3.BitVecVal(wmask, width)
+        if op == "UBFM":
+            res = bot & z3.BitVecVal(tmask, width)
+        elif op == "SBFM":
+            top_bit = z3.Extract(insn.imm, insn.imm, src)
+            top = z3.If(
+                top_bit == z3.BitVecVal(1, 1),
+                z3.BitVecVal((1 << width) - 1, width),
+                z3.BitVecVal(0, width),
+            )
+            tm = z3.BitVecVal(tmask, width)
+            res = (bot & tm) | (top & ~tm)
+        else:
+            dst = st.read_reg(insn.rd, insn.sf)
+            wm = z3.BitVecVal(wmask, width)
+            tm = z3.BitVecVal(tmask, width)
+            res = ((dst & ~wm) | bot) & tm | (dst & ~tm)
+        st.write_reg(insn.rd, res, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op == "EXTR":
+        hi = st.read_reg(insn.rn, insn.sf)
+        lo = st.read_reg(insn.rm, insn.sf)
+        cat = z3.Concat(hi, lo)
+        res = z3.Extract(insn.shift_amt + width - 1, insn.shift_amt, cat)
+        st.write_reg(insn.rd, res, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("AND_REG", "BIC_REG", "ORR_REG", "ORN_REG", "EOR_REG", "EON_REG"):
+        a = st.read_reg(insn.rn, insn.sf)
+        b = _apply_shift(st.read_reg(insn.rm, insn.sf), insn.shift_type, insn.shift_amt, width)
+        if op in ("BIC_REG", "ORN_REG", "EON_REG"):
+            b = ~b
+        if op.startswith(("AND", "BIC")):
+            res = a & b
+        elif op.startswith(("ORR", "ORN")):
+            res = a | b
+        else:
+            res = a ^ b
+        st.write_reg(insn.rd, res, insn.sf)
+        if insn.set_flags:
+            st.n = z3.Extract(width - 1, width - 1, res) == z3.BitVecVal(1, 1)
+            st.z = res == z3.BitVecVal(0, width)
+            st.c = z3.BoolVal(False)
+            st.v = z3.BoolVal(False)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("ADD_REG", "SUB_REG", "ADD_EXT", "SUB_EXT"):
+        sp_rn = op.endswith("_EXT")
+        a = st.read_reg(insn.rn, insn.sf, sp_ok=sp_rn)
+        if op.endswith("_EXT"):
+            b = _extend_reg(st.read_reg(insn.rm, 1), insn.extra, width)
+            if insn.shift_amt:
+                b = b << z3.BitVecVal(insn.shift_amt, width)
+        else:
+            b = _apply_shift(st.read_reg(insn.rm, insn.sf), insn.shift_type, insn.shift_amt, width)
+        if op.startswith("SUB"):
+            res, nf, zf, cf, vf = _add_with_carry(a, ~b, z3.BoolVal(True), width)
+        else:
+            res, nf, zf, cf, vf = _add_with_carry(a, b, z3.BoolVal(False), width)
+        st.write_reg(insn.rd, res, insn.sf, sp_ok=(sp_rn and not insn.set_flags))
+        if insn.set_flags:
+            st.n, st.z, st.c, st.v = nf, zf, cf, vf
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("ADC", "SBC"):
+        a = st.read_reg(insn.rn, insn.sf)
+        b = st.read_reg(insn.rm, insn.sf)
+        if op == "SBC":
+            b = ~b
+        res, nf, zf, cf, vf = _add_with_carry(a, b, st.c, width)
+        st.write_reg(insn.rd, res, insn.sf)
+        if insn.set_flags:
+            st.n, st.z, st.c, st.v = nf, zf, cf, vf
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("CSEL", "CSINC", "CSINV", "CSNEG"):
+        cond_expr = eval_cond(st, insn.cond)
+        t_val = st.read_reg(insn.rn, insn.sf)
+        f_val = st.read_reg(insn.rm, insn.sf)
+        if op == "CSINC":
+            f_val = f_val + z3.BitVecVal(1, width)
+        elif op == "CSINV":
+            f_val = ~f_val
+        elif op == "CSNEG":
+            f_val = -f_val
+        st.write_reg(insn.rd, z3.If(cond_expr, t_val, f_val), insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("RBIT", "REV16", "REV32", "REV", "CLZ"):
+        src = st.read_reg(insn.rn, insn.sf)
+        if op == "CLZ":
+            res = _clz_bv(src, width)
+        elif op == "RBIT":
+            res = _rbit_bv(src, width)
+        elif op == "REV":
+            res = _rev_bytes(src, width)
+        elif op == "REV32":
+            lo = _rev_bytes(z3.Extract(31, 0, src), 32)
+            hi = _rev_bytes(z3.Extract(63, 32, src), 32)
+            res = z3.Concat(hi, lo)
+        else:
+            chunks = []
+            for off in range(0, width, 16):
+                b0 = z3.Extract(off + 7, off, src)
+                b1 = z3.Extract(off + 15, off + 8, src)
+                chunks.append(z3.Concat(b0, b1))
+            res = z3.Concat(*reversed(chunks))
+        st.write_reg(insn.rd, res, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("UDIV", "SDIV", "LSLV", "LSRV", "ASRV", "RORV"):
+        a = st.read_reg(insn.rn, insn.sf)
+        b = st.read_reg(insn.rm, insn.sf)
+        mask = z3.BitVecVal(width - 1, width)
+        sh = b & mask
+        if op == "LSLV":
+            res = a << sh
+        elif op == "LSRV":
+            res = z3.LShR(a, sh)
+        elif op == "ASRV":
+            res = a >> sh
+        elif op == "RORV":
+            res = z3.LShR(a, sh) | (a << (z3.BitVecVal(width, width) - sh))
+            res = z3.If(sh == z3.BitVecVal(0, width), a, res)
+        elif op == "UDIV":
+            res = z3.If(b == z3.BitVecVal(0, width), z3.BitVecVal(0, width), z3.UDiv(a, b))
+        else:
+            min_s = z3.BitVecVal(1 << (width - 1), width)
+            neg1 = z3.BitVecVal((1 << width) - 1, width)
+            res = z3.If(
+                b == z3.BitVecVal(0, width),
+                z3.BitVecVal(0, width),
+                z3.If(z3.And(a == min_s, b == neg1), min_s, a / b),
+            )
+        st.write_reg(insn.rd, res, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("MADD", "MSUB", "UMULH", "SMULH"):
+        a = st.read_reg(insn.rn, insn.sf)
+        b = st.read_reg(insn.rm, insn.sf)
+        if op == "MADD":
+            c = st.read_reg(insn.ra, insn.sf)
+            res = c + a * b
+        elif op == "MSUB":
+            c = st.read_reg(insn.ra, insn.sf)
+            res = c - a * b
+        elif op == "UMULH":
+            res = z3.Extract(127, 64, z3.ZeroExt(64, a) * z3.ZeroExt(64, b))
+        else:
+            res = z3.Extract(127, 64, z3.SignExt(64, a) * z3.SignExt(64, b))
+        st.write_reg(insn.rd, res, insn.sf)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("LDP", "STP"):
+        base = st.read_reg(insn.rn, 1, sp_ok=True)
+        addr = base + bv64(insn.imm) if insn.mode in ("off", "pre") else base
+        nb = insn.size
+        if op == "STP":
+            check_mem_access(st, addr, nb * 2, True, obligations, f"stp_0x{st.pc:x}")
+            v1 = st.read_reg(insn.rt, insn.sf)
+            v2 = st.read_reg(insn.rt2, insn.sf)
+            st.mem = st.mem.store(addr, v1, nb).store(addr + bv64(nb), v2, nb)
+        else:
+            check_mem_access(st, addr, nb * 2, False, obligations, f"ldp_0x{st.pc:x}")
+            v1 = st.mem.load(addr, nb)
+            v2 = st.mem.load(addr + bv64(nb), nb)
+            if insn.signed:
+                st.write_reg(insn.rt, z3.SignExt(32, v1), 1)
+                st.write_reg(insn.rt2, z3.SignExt(32, v2), 1)
+            else:
+                st.write_reg(insn.rt, v1, insn.sf)
+                st.write_reg(insn.rt2, v2, insn.sf)
+        if insn.mode in ("pre", "post"):
+            st.write_reg(insn.rn, base + bv64(insn.imm), 1, sp_ok=True)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("LDR", "STR"):
+        base = st.read_reg(insn.rn, 1, sp_ok=True)
+        if insn.mode == "reg":
+            off_v = _extend_reg(st.read_reg(insn.rm, 1), insn.extra, 64)
+            if insn.shift_amt:
+                off_v = off_v << bv64(insn.shift_amt)
+            addr = base + off_v
+        elif insn.mode == "post":
+            addr = base
+        else:
+            addr = base + bv64(insn.imm)
+        nb = insn.size
+        if op == "STR":
+            check_mem_access(st, addr, nb, True, obligations, f"str_0x{st.pc:x}")
+            val = st.read_reg(insn.rt, 1 if nb == 8 else 0)
+            st.mem = st.mem.store(addr, z3.Extract(nb * 8 - 1, 0, val), nb)
+        else:
+            check_mem_access(st, addr, nb, False, obligations, f"ldr_0x{st.pc:x}")
+            raw_v = st.mem.load(addr, nb)
+            if insn.signed:
+                res = z3.SignExt(width - nb * 8, raw_v) if nb * 8 < width else raw_v
+            else:
+                res = z3.ZeroExt(width - nb * 8, raw_v) if nb * 8 < width else raw_v
+            st.write_reg(insn.rt, res, insn.sf)
+        if insn.mode in ("pre", "post"):
+            st.write_reg(insn.rn, base + bv64(insn.imm), 1, sp_ok=True)
+        st.pc = next_pc
+        return [("next", st)]
+
+    raise RuntimeError(f"unhandled decoded op {op} in {func.name} at 0x{st.pc:x}")

@@ -1,0 +1,28 @@
+# Lane: `trie-db`
+
+**Owns:** `src/execution/{trie,db}/*`, `proofs/specs/execution/{trie,db}*`
+**Reference:** `~/.cache/mako/base-ref/crates/execution/trie` and public Ethereum Yellow Paper
+Appendix D (Modified Merkle Patricia Trie).
+**Goal:** Pure AArch64, arena-allocated, zero-recursion, 100% formally verified Modified
+Merkle Patricia Trie (MPT), inclusion/exclusion proof generator & verifier, journaled
+in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat KV store.
+
+## Decisions
+- Explicit bounded traversal stack (depth <= 65 nibbles for 32-byte Keccak keys) — zero
+  recursion, guaranteed termination verified by Z3 ranking variants.
+- Fixed node slab allocator sized from config at startup; hot trie updates perform zero
+  syscalls.
+
+## Backlog
+- [ ] Nibble unpacking (`mako_trie_key_to_nibbles`), common prefix length (`mako_trie_common_prefix`), and Hex-Prefix (HP) compact encoding/decoding (`src/execution/trie/nibbles.S`) + Z3 bijection proofs
+- [ ] MPT node types (Empty, Leaf, Extension, Branch-16+value) RLP node hashing (`>= 32` bytes hashed via Keccak-256, `< 32` bytes inlined) (`src/execution/trie/node.S`) + Z3 proofs
+- [ ] Ordered MPT root builder from sorted `(key, value)` pairs (`mako_trie_root_sorted`) — computes exact tx root, receipt root, withdrawal root, storage root, and state root + Ethereum trie test vectors
+- [ ] Dynamic mutable MPT (`insert`, `get`, `delete`, `root`) over fixed node arena (`src/execution/trie/mpt.S`) + Z3 structural & bounds proofs + seeded fuzzing against naive sorted-root oracle
+- [ ] MPT Merkle inclusion & exclusion proof verification (`mako_trie_verify_proof`) and proof generation (`src/execution/trie/proof.S`) — shared with `proof` lane
+- [ ] Static-arena journaled `StateDB` (`src/execution/db/statedb.S`): accounts (nonce, balance, storage_root, code_hash), contract bytecode store, storage slots, warm/cold access lists (EIP-2929), transient storage (EIP-1153)
+- [ ] `StateDB` nested `snapshot()` / `revert(snap_id)` / `commit()` journal ring buffer + Z3 snapshot-rollback exact restoration proofs!
+- [ ] `StateDB` state-root computation (updates dirty storage tries -> account RLP -> account state trie root) matching Ethereum & Base mainnet rules (EIP-161 empty-account pruning)
+- [ ] Append-only / mmap flat KV persistence (`src/execution/db/kv.S`) routing all disk I/O through `IoVtable` (DST-compatible, crash-safe checksummed WAL)
+
+## Log
+- 2026-12-02: Lane initialized in bootstrap.

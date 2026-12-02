@@ -1,0 +1,29 @@
+# Lane: `crypto`
+
+**Owns:** `src/common/crypto/*`, `proofs/specs/common/crypto*`
+**Reference:** `~/.cache/mako/base-ref/crates/common/{signer,blobs,precompiles}` and public
+Ethereum / EIP / FIPS specs.
+**Goal:** Pure AArch64, zero-dependency, constant-time, maximally performant, 100% formally
+verified cryptographic primitives for Ethereum & Base L2.
+
+## Decisions
+- Build clean, verified scalar AArch64 implementations first (using integer ops already
+  modeled in `proofs/verifier/`), then add verified ARMv8 SHA3/SHA2/NEON fast paths as
+  the `verifier` lane adds those instruction models.
+- Every secret-dependent operation (field arithmetic, scalar multiplication, comparisons)
+  must be constant-time (branchless `CSEL`/`ADC`/`SBC`).
+
+## Backlog
+- [ ] Keccak-f[1600] permutation (`src/common/crypto/keccak.S`) + Keccak-256 sponge (`init`, `update`, `final`, one-shot `mako_keccak256`) + official NIST/Ethereum vectors + Z3 round proofs
+- [ ] SHA-256 (`src/common/crypto/sha256.S`) + HMAC-SHA256 (`mako_hmac_sha256`, needed by JWT Engine API auth) + NIST FIPS 180-4 vectors + Z3 proofs
+- [ ] RIPEMD-160 (`src/common/crypto/ripemd160.S`, EVM precompile `0x03`) + vectors + Z3 proofs
+- [ ] BLAKE2b F compression (`src/common/crypto/blake2f.S`, EIP-152 EVM precompile `0x09`) + EIP-152 vectors + Z3 proofs
+- [ ] `secp256k1` prime field $F_p$ ($p = 2^{256} - 2^{32} - 977$) arithmetic (`add`, `sub`, `mul`, `sqr`, `inv`, `sqrt`) in constant-time 4-limb AArch64 + Z3 modular proofs
+- [ ] `secp256k1` scalar field $F_n$ + Jacobian/affine point ops + ECDSA `ecrecover` (precompile `0x01`, EIP-2 low-s check) & signing (for devnet/tx signer) + Wycheproof/Ethereum vectors
+- [ ] Arbitrary-precision modular exponentiation (`src/common/crypto/modexp.S`, EIP-198/2565/7883 precompile `0x05`) + Montgomery multiplication + Z3 proofs
+- [ ] BN254 (`alt_bn128`) field $F_p$, $F_{p^2}$, $F_{p^{12}}$, $G_1$ add/mul (`0x06`, `0x07`), optimal Ate pairing (`0x08`) + Ethereum vectors + Z3 proofs
+- [ ] EIP-4844 KZG point evaluation (`0x0a`) & BLS12-381 precompiles (EIP-2537, `0x0b..0x11`) + official Ethereum consensus-spec vectors
+- [ ] ARMv8.2 SHA3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) accelerated Keccak-256 once `verifier` models those opcodes, benchmarked against scalar
+
+## Log
+- 2026-12-02: Lane initialized in bootstrap.
