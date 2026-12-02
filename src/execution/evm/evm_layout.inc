@@ -1,0 +1,211 @@
+/* Canonical EVM frame, environment, host vtable, and gas constants (AArch64 LE). */
+#ifndef MAKO_EVM_LAYOUT_INC
+#define MAKO_EVM_LAYOUT_INC
+
+/* EVM architectural bounds. */
+#define EVM_STACK_MAX             1024
+#define EVM_STACK_BYTES           32768
+#define EVM_CALL_DEPTH_MAX        1024
+#define EVM_MAX_CODE_SIZE         24576
+#define EVM_MAX_INITCODE_SIZE     49152
+#define EVM_REFUND_QUOTIENT       5
+
+/* Execution status codes stored in EvmFrame.status. */
+#define EVM_STATUS_CONTINUE       0
+#define EVM_STATUS_STOP           1
+#define EVM_STATUS_RETURN         2
+#define EVM_STATUS_SELFDESTRUCT   3
+#define EVM_STATUS_REVERT         4
+#define EVM_STATUS_OUT_OF_GAS     5
+#define EVM_STATUS_STACK_OVF      6
+#define EVM_STATUS_STACK_UDF      7
+#define EVM_STATUS_INVALID_JUMP   8
+#define EVM_STATUS_INVALID_OP     9
+#define EVM_STATUS_STATIC_WRITE   10
+#define EVM_STATUS_CALL_DEPTH     11
+#define EVM_STATUS_MEM_OOB        12
+#define EVM_STATUS_INITCODE_SIZE  13
+#define EVM_STATUS_CODE_SIZE      14
+#define EVM_STATUS_PRECOMPILE     15
+
+/* Base / OP-Stack hardfork spec IDs (monotonically ordered). */
+#define EVM_SPEC_BEDROCK          0
+#define EVM_SPEC_REGOLITH         1
+#define EVM_SPEC_CANYON           2
+#define EVM_SPEC_ECOTONE          3
+#define EVM_SPEC_FJORD            4
+#define EVM_SPEC_GRANITE          5
+#define EVM_SPEC_HOLOCENE         6
+#define EVM_SPEC_ISTHMUS          7
+#define EVM_SPEC_JOVIAN           8
+#define EVM_SPEC_AZUL             9
+
+/* EvmFrame flags bitfield. */
+#define EVM_FLAG_STATIC           1
+#define EVM_FLAG_CREATE           2
+#define EVM_FLAG_DELEGATE         4
+
+/* EvmFrame layout: 304 bytes (16-byte aligned, all scalar fields 8-byte aligned). */
+#define EVM_FRAME_SIZE            304
+#define EVM_F_STACK_PTR           0
+#define EVM_F_STACK_LEN           8
+#define EVM_F_MEM_PTR             16
+#define EVM_F_MEM_LEN             24
+#define EVM_F_MEM_CAP             32
+#define EVM_F_MEM_GAS             40
+#define EVM_F_GAS_REM             48
+#define EVM_F_GAS_REFUND          56
+#define EVM_F_GAS_LIMIT           64
+#define EVM_F_CODE_PTR            72
+#define EVM_F_CODE_LEN            80
+#define EVM_F_JUMPDEST            88
+#define EVM_F_PC                  96
+#define EVM_F_CD_PTR              104
+#define EVM_F_CD_LEN              112
+#define EVM_F_RD_PTR              120
+#define EVM_F_RD_LEN              128
+#define EVM_F_OUT_OFF             136
+#define EVM_F_OUT_LEN             144
+#define EVM_F_HOST_VT             152
+#define EVM_F_HOST_CTX            160
+#define EVM_F_DEPTH               168
+#define EVM_F_FLAGS               176
+#define EVM_F_SPEC_ID             184
+#define EVM_F_STATUS              192
+#define EVM_F_ADDRESS             200
+#define EVM_F_CALLER              224
+#define EVM_F_CALLVALUE           248
+#define EVM_F_ENV_PTR             280
+#define EVM_F_RD_CAP              288
+#define EVM_F_RESERVED            296
+
+/* EvmHostVtable layout: 128 bytes (16 function pointers, ctx always in x0). */
+#define EVM_HVT_SIZE              128
+#define EVM_HVT_SLOAD             0
+#define EVM_HVT_SSTORE            8
+#define EVM_HVT_TLOAD             16
+#define EVM_HVT_TSTORE            24
+#define EVM_HVT_BALANCE           32
+#define EVM_HVT_EXTCODESIZE       40
+#define EVM_HVT_EXTCODEHASH       48
+#define EVM_HVT_EXTCODECOPY       56
+#define EVM_HVT_BLOCKHASH         64
+#define EVM_HVT_LOG               72
+#define EVM_HVT_SELFDESTRUCT      80
+#define EVM_HVT_CALL              88
+#define EVM_HVT_CREATE            96
+#define EVM_HVT_WARM_ACCOUNT      104
+#define EVM_HVT_KECCAK256         112
+#define EVM_HVT_ACCOUNT_LOAD      120
+
+/* EvmEnv layout: 224 bytes (block and transaction context). */
+#define EVM_ENV_SIZE              224
+#define EVM_ENV_ORIGIN            0
+#define EVM_ENV_COINBASE          24
+#define EVM_ENV_GASPRICE          48
+#define EVM_ENV_BASEFEE           80
+#define EVM_ENV_BLOBBASEFEE       112
+#define EVM_ENV_PREVRANDAO        144
+#define EVM_ENV_TIMESTAMP         176
+#define EVM_ENV_NUMBER            184
+#define EVM_ENV_GASLIMIT          192
+#define EVM_ENV_CHAINID           200
+#define EVM_ENV_BLOBS_PTR         208
+#define EVM_ENV_BLOBS_LEN         216
+
+/* EvmSstoreInfo layout: 72 bytes (returned by host SSTORE query/write). */
+#define EVM_SSTORE_INFO_SIZE      72
+#define EVM_SS_ORIGINAL           0
+#define EVM_SS_CURRENT            32
+#define EVM_SS_IS_COLD            64
+
+/* EvmCallParams layout: 128 bytes. */
+#define EVM_CALL_PARAMS_SIZE      128
+#define EVM_CP_KIND               0
+#define EVM_CP_GAS                8
+#define EVM_CP_TARGET             16
+#define EVM_CP_VALUE              40
+#define EVM_CP_IN_PTR             72
+#define EVM_CP_IN_LEN             80
+#define EVM_CP_OUT_PTR            88
+#define EVM_CP_OUT_CAP            96
+#define EVM_CP_DEPTH              104
+#define EVM_CP_IS_STATIC          112
+#define EVM_CP_SPEC_ID            120
+
+/* Call kinds for EvmCallParams.kind. */
+#define EVM_CALL_KIND_CALL        0
+#define EVM_CALL_KIND_CALLCODE    1
+#define EVM_CALL_KIND_DELEGATE    2
+#define EVM_CALL_KIND_STATIC      3
+
+/* EvmCreateParams layout: 96 bytes. */
+#define EVM_CREATE_PARAMS_SIZE    96
+#define EVM_CR_IS_CREATE2         0
+#define EVM_CR_GAS                8
+#define EVM_CR_VALUE              16
+#define EVM_CR_SALT               48
+#define EVM_CR_INIT_PTR           80
+#define EVM_CR_INIT_LEN           88
+
+/* EvmCallResult layout: 64 bytes. */
+#define EVM_CALL_RESULT_SIZE      64
+#define EVM_CRES_STATUS           0
+#define EVM_CRES_GAS_USED         8
+#define EVM_CRES_GAS_REFUND       16
+#define EVM_CRES_OUT_LEN          24
+#define EVM_CRES_CREATED_ADDR     32
+
+/* EvmAccountInfo layout: 80 bytes. */
+#define EVM_ACCT_INFO_SIZE        80
+#define EVM_AI_BALANCE            0
+#define EVM_AI_NONCE              32
+#define EVM_AI_CODE_PTR           40
+#define EVM_AI_CODE_LEN           48
+#define EVM_AI_IS_COLD            56
+#define EVM_AI_IS_EMPTY           64
+#define EVM_AI_FLAGS              72
+
+/* EvmSelfdestructInfo layout: 32 bytes. */
+#define EVM_SD_INFO_SIZE          32
+#define EVM_SD_IS_COLD            0
+#define EVM_SD_BENEF_EMPTY        8
+#define EVM_SD_HAS_BALANCE        16
+#define EVM_SD_CREATED_SAME_TX    24
+
+/* Canonical gas schedule constants (Cancun / Prague / Base). */
+#define EVM_GAS_ZERO              0
+#define EVM_GAS_BASE              2
+#define EVM_GAS_VERYLOW           3
+#define EVM_GAS_LOW               5
+#define EVM_GAS_MID               8
+#define EVM_GAS_HIGH              10
+#define EVM_GAS_JUMPDEST          1
+#define EVM_GAS_MEMORY            3
+#define EVM_GAS_COPY              3
+#define EVM_GAS_KECCAK_BASE       30
+#define EVM_GAS_KECCAK_WORD       6
+#define EVM_GAS_EXP_BASE          10
+#define EVM_GAS_EXP_BYTE          50
+#define EVM_GAS_LOG_BASE          375
+#define EVM_GAS_LOG_TOPIC         375
+#define EVM_GAS_LOG_DATA          8
+#define EVM_GAS_WARM_ACCESS       100
+#define EVM_GAS_COLD_ACCOUNT      2600
+#define EVM_GAS_COLD_SLOAD        2100
+#define EVM_GAS_SSTORE_SET        20000
+#define EVM_GAS_SSTORE_RESET      2900
+#define EVM_GAS_SSTORE_CLEAR_REF  4800
+#define EVM_GAS_SSTORE_STIPEND    2300
+#define EVM_GAS_CALL_VALUE        9000
+#define EVM_GAS_CALL_STIPEND      2300
+#define EVM_GAS_NEW_ACCOUNT       25000
+#define EVM_GAS_CREATE            32000
+#define EVM_GAS_INITCODE_WORD     2
+#define EVM_GAS_CODEDEPOSIT       200
+#define EVM_GAS_SELFDESTRUCT      5000
+#define EVM_GAS_BLOCKHASH         20
+#define EVM_GAS_TLOAD             100
+#define EVM_GAS_TSTORE            100
+
+#endif /* MAKO_EVM_LAYOUT_INC */
