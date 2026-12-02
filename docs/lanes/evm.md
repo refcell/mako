@@ -16,7 +16,7 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 ## Backlog
 - [x] Canonical EVM frame, stack (`push`/`pop`/`dup`/`swap` with underflow/overflow bounds), gas meter (`charge_gas`, `refund_gas`), and `EvmHostVtable` layout (`src/execution/evm/state.S`) + Z3 proofs
 - [x] EVM memory expansion & quadratic gas formula (`mako_evm_mem_expand`, `mload`, `mstore`, `mstore8`, `mcopy` EIP-5656) + overflow-safe Z3 proofs
-- [ ] Bytecode jumpdest analysis bitmap (`mako_evm_analyze_jumpdests` handling `PUSH1..PUSH32` skips cleanly) + Z3 proofs
+- [x] Bytecode jumpdest analysis bitmap (`mako_evm_analyze_jumpdests` handling `PUSH1..PUSH32` skips cleanly) + Z3 proofs
 - [ ] Arithmetic, comparison & bitwise opcodes (`ADD`, `MUL`, `SUB`, `DIV`, `SDIV`, `MOD`, `SMOD`, `ADDMOD`, `MULMOD`, `EXP`, `SIGNEXTEND`, `LT`, `GT`, `SLT`, `SGT`, `EQ`, `ISZERO`, `AND`, `OR`, `XOR`, `NOT`, `BYTE`, `SHL`, `SHR`, `SAR`, `CLZ` EIP-7939)
 - [ ] Stack, control flow & environment opcodes (`STOP`, `POP`, `PUSH0..PUSH32`, `DUP1..16`, `SWAP1..16`, `JUMP`, `JUMPI`, `PC`, `MSIZE`, `GAS`, `JUMPDEST`, `RETURN`, `REVERT`, `INVALID`, `ADDRESS`, `BALANCE`, `ORIGIN`, `CALLER`, `CALLVALUE`, `CALLDATA*`, `CODESIZE`, `CODECOPY`, `GASPRICE`, `EXTCODE*`, `RETURNDATA*`, `BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `PREVRANDAO`, `GASLIMIT`, `CHAINID`, `SELFBALANCE`, `BASEFEE`, `BLOBHASH`, `BLOBBASEFEE`)
 - [ ] Storage, transient storage & logging opcodes (`SLOAD`, `SSTORE` EIP-2200/2929/3529 warm/cold + refunds, `TLOAD`/`TSTORE` EIP-1153, `LOG0..LOG4`, `KECCAK256`)
@@ -29,3 +29,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Lane initialized in bootstrap.
 - 2026-12-02: Shipped canonical EVM layout (`evm_layout.inc`), verified frame/stack/gas primitives (`state.S`), tests (`state_test.S`), and 100% Z3 proofs (`evm_state_spec.py`, 11/11 functions UNSAT).
 - 2026-12-02: Shipped verified EVM memory expansion, quadratic gas cost, overlap-safe copy, and MLOAD/MSTORE/MSTORE8/MCOPY EIP-5656 (`memory.S`, `memory_test.S`, `evm_memory_spec.py`, 9/9 functions UNSAT).
+- 2026-12-02: Shipped verified JUMPDEST bitmap analyzer and query (`jumpdest.S`, `jumpdest_test.S`, `evm_jumpdest_spec.py`, 2/2 functions UNSAT with 2-loop inductive soundness & termination proof).
