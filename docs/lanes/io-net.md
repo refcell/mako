@@ -32,7 +32,14 @@ metrics, and CLI/logging.
 - [x] `src/utilities/health/`: `/healthz`, `/readyz`, and `/metrics` HTTP endpoint router & readiness state machine mirroring `base/base/crates/utilities/health` + Z3 proofs
 - [x] `src/utilities/io/kqueue.S`: Darwin `kqueue`/`kevent` non-blocking TCP reactor (`mako_kqueue_open`, `mako_kqueue_arm_read`, `mako_kqueue_poll`, `mako_net_tcp_listen_os`) + loopback socket test + Z3 proofs
 - [x] `src/utilities/json/arr.S`: RFC 8259 JSON string unescaper (`\"`, `\\`, `\n`, `\r`, `\t`, `\uXXXX`) & streaming JSON array iterator (`mako_json_arr_next`) + Z3 bounds/termination proofs
-- [ ] `src/utilities/fmt/u256_fmt.S`: canonical Ethereum `0x` U256 quantity & B256/Address hex encode/decode (`mako_u256_to_hex_qty`, `mako_hex_qty_to_u256`, `mako_b256_to_hex`, `mako_hex_to_b256`) + Z3 proofs
+- [x] `src/utilities/fmt/u256_fmt.S`: canonical Ethereum `0x` U256 quantity & B256/Address hex encode/decode (`mako_u256_to_hex_qty`, `mako_hex_qty_to_u256`, `mako_fmt_b256_0x`, `mako_fmt_parse_b256_0x`, `mako_fmt_addr_0x`, `mako_fmt_parse_addr_0x`) + Z3 proofs
+- [ ] `src/utilities/l1_head/`: L1 head block tracker, monotonicity/reorg/staleness detector mirroring `base/base/crates/utilities/l1-head` + Z3 proofs
+- [ ] `src/utilities/proxy/`: HTTP `X-Forwarded-For` trusted-proxy client IPv4 parser & CIDR matcher mirroring `base/base/crates/utilities/trusted-proxy` + Z3 proofs
+- [ ] `src/utilities/balance/`: account wei balance monitor, low-balance alert hysteresis & wei-to-gwei/eth formatter mirroring `base/base/crates/utilities/balance-monitor` + Z3 proofs
+- [ ] `src/utilities/runtime/`: cooperative cancellation tree & deterministic `IoVtable` deadline/timeout tracker mirroring `base/base/crates/utilities/runtime` + Z3 proofs
+- [ ] `src/utilities/upgrade/`: Base upgrade-readiness signal state machine, semver comparator & JSON summary mirroring `base/base/crates/utilities/upgrade-signal` + Z3 proofs
+- [ ] `src/utilities/txmgr/`: L1 tx-manager nonce tracker, EIP-1559/4844 fee-bump escalator & send-state machine mirroring `base/base/crates/utilities/tx-manager` + Z3 proofs
+- [ ] `src/utilities/snapshot/`: snapshot manifest parser/formatter & chunk integrity metadata mirroring `base/base/crates/utilities/snapshot-manifest` + Z3 proofs
 
 ## Log
 - 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).
@@ -51,3 +58,4 @@ metrics, and CLI/logging.
 - 2026-12-03: Landed `src/utilities/health/{health_defs.inc,health,health_test}.S` (7 verified routines mirroring `base/base/crates/utilities/health`: `HealthServer` `/healthz` + `/readyz`, `/metrics`, `EthHealthCheckLayer` empty `GET /` & `GET /?`, saturating probe counters, and `HealthzRpc` JSON-RPC 2.0 formatter) + 100% Z3 proofs (164 obs, 6.55s).
 - 2026-12-03: Landed `src/utilities/io/{kqueue,kqueue_test}.S` + `mako_os_getsockname` shim (8 verified routines: `mako_kqueue_open`, `mako_kqueue_set_nonblock`, `mako_kqueue_arm_fd`, `mako_kqueue_arm_read`, `mako_kqueue_decode_event`, `mako_kqueue_poll`, `mako_net_tcp_listen_os`) + 100% Z3 proofs (194 obs, 3.1s) & live Darwin `kqueue` + non-blocking TCP loopback test.
 - 2026-12-03: Landed `src/utilities/json/{arr,arr_test}.S` (8 verified routines: RFC 8259 string unescaper with `\uXXXX` + UTF-16 surrogate pair -> 1..4B UTF-8 decoding, lone-surrogate/control rejection, streaming zero-alloc JSON array iterator with trailing-comma guard) + 100% Z3 proofs (348 obs) & 512-iter fuzz; tightened `mako_kqueue_poll` loop proof with `havoc_sp=True`.
+- 2026-12-03: Landed `src/utilities/fmt/{u256_fmt,u256_fmt_test}.S` (8 verified routines: `mako_hex_nibble_ascii`, `mako_u256_hex_digits`, pure-leaf `mako_u256_to_hex_qty` & `mako_hex_qty_to_u256` with canonical leading-zero enforcement, `mako_fmt_b256_0x`/`mako_fmt_parse_b256_0x`, `mako_fmt_addr_0x`/`mako_fmt_parse_addr_0x`) + 100% Z3 proofs (120 obs, 4.4s) & 1024-iter fuzz. Completed Phase 2; extended Phase 3 backlog from `base/base/crates/utilities/*`.
