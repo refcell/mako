@@ -407,4 +407,23 @@
 #define SEEN_ENTRIES                 16
 #define SEEN_SIZE                    2576
 
+/* SpanTxsView (128 bytes, 8-byte aligned; zero-copy SpanBatchTransactions columns). */
+#define STXV_TOTAL_TXS               0
+#define STXV_LEGACY_TXS              8
+#define STXV_CC_BITS_PTR             16
+#define STXV_CC_BITS_LEN             24
+#define STXV_YPAR_BITS_PTR           32
+#define STXV_YPAR_BITS_LEN           40
+#define STXV_SIGS_PTR                48
+#define STXV_TOS_PTR                 56
+#define STXV_TOS_COUNT               64
+#define STXV_TXDATA_PTR              72
+#define STXV_TXDATA_LEN              80
+#define STXV_NONCES_PTR              88
+#define STXV_GASES_PTR               96
+#define STXV_PROT_BITS_PTR           104
+#define STXV_PROT_BITS_LEN           112
+#define STXV_WIRE_LEN                120
+#define STXV_SIZE                    128
+
 #endif /* MAKO_CONSENSUS_INC */
