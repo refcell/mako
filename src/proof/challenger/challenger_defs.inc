@@ -1,0 +1,46 @@
+/* OP Stack Fault Dispute Game (FDG) claim tree and challenger constants. */
+#ifndef MAKO_PROOF_CHALLENGER_DEFS_INC
+#define MAKO_PROOF_CHALLENGER_DEFS_INC
+
+/* Game status codes (matches OP Stack GameStatus). */
+#define FDG_IN_PROGRESS     0
+#define FDG_CHALLENGER_WINS 1
+#define FDG_DEFENDER_WINS   2
+
+/* Claim flags bitmask. */
+#define CLAIM_FLAG_COUNTERED 1
+#define CLAIM_FLAG_DISPROVED 2
+#define CLAIM_FLAG_ATTACK    4
+
+/* MakoClaim (64 bytes, cache-line aligned: index << 6):
+ *  [0..31]  claim_hash[32]
+ *  [32]     position (u64 generalized index >= 1)
+ *  [40]     parent_idx (u64; ~0 for root)
+ *  [48]     clock_accum (u64 chess-clock seconds)
+ *  [56]     flags (u64 bitmask) */
+#define CLAIM_SIZE        64
+#define CLAIM_HASH        0
+#define CLAIM_POSITION    32
+#define CLAIM_PARENT_IDX  40
+#define CLAIM_CLOCK       48
+#define CLAIM_FLAGS       56
+
+/* MakoDisputeGame (64 bytes):
+ *  [0]  claims_ptr (MakoClaim*)
+ *  [8]  claims_cap (u64)
+ *  [16] claims_len (u64)
+ *  [24] max_depth  (u64 in 1..62)
+ *  [32] max_clock  (u64 seconds)
+ *  [40] created_at (u64 timestamp)
+ *  [48] status     (u64: 0..2)
+ *  [56] reserved */
+#define FDG_SIZE          64
+#define FDG_CLAIMS        0
+#define FDG_CLAIMS_CAP    8
+#define FDG_CLAIMS_LEN    16
+#define FDG_MAX_DEPTH     24
+#define FDG_MAX_CLOCK     32
+#define FDG_CREATED_AT    40
+#define FDG_STATUS        48
+
+#endif /* MAKO_PROOF_CHALLENGER_DEFS_INC */
