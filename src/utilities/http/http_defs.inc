@@ -46,4 +46,23 @@
 #define HTTP_MAX_HOST_LEN     256
 #define HTTP_MAX_BEARER_LEN   512
 
+/* RFC 6455 WebSocket opcodes, limits, and MakoWsFrameHdr (48 bytes). */
+#define WS_OP_CONT            0
+#define WS_OP_TEXT            1
+#define WS_OP_BINARY          2
+#define WS_OP_CLOSE           8
+#define WS_OP_PING            9
+#define WS_OP_PONG            10
+#define WS_MAX_PAYLOAD        16777216  /* 16 MiB */
+#define WS_MAX_CTRL_PAYLOAD   125
+#define WS_MAX_HDR_BYTES      14
+
+#define WS_HDR_FIN            0   /* u64: 0 or 1 */
+#define WS_HDR_OPCODE         8   /* u64: 0,1,2,8,9,10 */
+#define WS_HDR_MASKED         16  /* u64: 0 or 1 */
+#define WS_HDR_MASK_KEY       24  /* u64: low 32 bits = wire mask key bytes */
+#define WS_HDR_PAYLOAD_LEN    32  /* u64: 0..=WS_MAX_PAYLOAD */
+#define WS_HDR_LEN            40  /* u64: wire header length 2..=14 */
+#define WS_HDR_SIZE           48
+
 #endif /* MAKO_HTTP_DEFS_INC */

@@ -45,7 +45,12 @@ metrics, and CLI/logging.
 - [x] `src/utilities/reth_cli/`: Base Reth node CLI preset resolver (`base-mainnet`, `base-sepolia`, `base-dev`), datadir path builder & L1/L2 RPC/engine flag validator mirroring `base/base/crates/utilities/reth-cli` + Z3 proofs
 - [x] `src/utilities/net/url.S`: zero-alloc RFC 3986 HTTP/HTTPS/WS/WSS URL parser (scheme, host, port, path, query, default-port resolution) for L1/L2 RPC & Engine API endpoints + Z3 bounds proofs
 - [x] `src/utilities/io/slab.S`: zero-alloc fixed-size slab/arena packet & HTTP buffer pool (O(1) freelist alloc/free, double-free & bounds guards) over static backing memory + Z3 proofs
-- [ ] `src/utilities/http/ws_frame.S`: RFC 6455 WebSocket frame header parser/serializer + 32-bit masking codec (standard `eth_subscribe` RPC transport; strictly no flashblocks) + Z3 proofs
+- [x] `src/utilities/http/ws_frame.S`: RFC 6455 WebSocket frame header parser/serializer + 32-bit masking codec (standard `eth_subscribe` RPC transport; strictly no flashblocks) + Z3 proofs
+- [ ] `src/utilities/rpc/client.S`: JSON-RPC 2.0 client response parser (`id` matching, `result` vs `error.{code,message}` zero-copy extraction, batch response demux) + Z3 proofs
+- [ ] `src/utilities/http/chunked.S`: RFC 9112 §7.1 HTTP/1.1 `Transfer-Encoding: chunked` streaming decoder & encoder (anti-smuggling CRLF/overflow guards for L1/L2 RPC clients) + Z3 proofs
+- [ ] `src/utilities/net/rate_limit.S`: deterministic `IoVtable`-clock token-bucket rate limiter & peer quota table for RPC/P2P anti-DoS + Z3 proofs
+- [ ] `src/utilities/http/ws_handshake.S`: RFC 6455 §4 WebSocket HTTP Upgrade handshake (`Sec-WebSocket-Key` validator, RFC 3174 SHA-1 + Base64 `Sec-WebSocket-Accept`, `101 Switching Protocols` builder) + Z3 proofs
+- [ ] `src/utilities/cli/env.S`: zero-alloc `KEY=VALUE` env/config file line parser (`MAKO_*` overrides, comments, strict identifier & value bounds) + Z3 proofs
 
 ## Log
 - 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).
@@ -77,3 +82,4 @@ metrics, and CLI/logging.
 - 2026-12-03: Landed `src/utilities/reth_cli/{reth_cli_defs.inc,reth_cli.S,reth_cli_test.S}` (9 verified routines mirroring `base/base/crates/utilities/reth-cli`: `base-mainnet`/`base-sepolia`/`base-dev` preset resolution by chain ID and name, `BaseEngineArgs` defaults & CPU/cache/concurrency validator, collision-free HTTP/WS/Auth/Metrics/P2P endpoint validator, printable-ASCII datadir path builder, and `VersionInfo` formatter) + 100% Z3 proofs (264 obs UNSAT, 27.10s).
 - 2026-12-03: Landed `src/utilities/net/{url,url_test}.S` (8 verified routines: zero-alloc RFC 3986 HTTP/HTTPS/WS/WSS URL parser with scheme/default-port resolution, userinfo/SSRF `'@'` & CRLF rejection, strict 1..65535 port parser, path/query splitter, and `is_tls` predicate) + 100% Z3 bounds/termination proofs (247 obs UNSAT, 10.24s).
 - 2026-12-03: Landed `src/utilities/io/{slab,slab_test}.S` (9 verified routines: O(1) 64-slot hardware `clz(m & -m)` bitmap slab/arena buffer pool with 8B..64KiB power-of-two slot sizes, address-wrap guard, interior-pointer alignment guard, OOB guard, double-free detection, and reset) + 100% Z3 proofs (107 obs UNSAT, 2.12s) & 512-iter shadow-mask fuzz.
+- 2026-12-03: Landed `src/utilities/http/{ws_frame,ws_frame_test}.S` (7 verified routines: RFC 6455 §5.2/§5.5/§7.4 WebSocket opcode/header-size validators, streaming header parser rejecting RSV/non-minimal/fragmented-control frames, canonical minimal header writer, in-place 32-bit masking involution `mako_ws_mask_xor`, frame-completeness checker, and close-code validator) + 100% Z3 proofs (217 obs UNSAT, 19.40s) & RFC 6455 §5.7 vectors. Completed Phase 4; extended Phase 5 backlog.
