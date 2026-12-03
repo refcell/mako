@@ -166,4 +166,39 @@
 #define SPAN_WIRE_HDR_LEN    104
 #define SPAN_SIZE            112
 
+/* L1BlockInfoData (192 bytes, 8-byte aligned; Bedrock/Ecotone/Isthmus/Jovian). */
+#define L1INFO_BLOCK_HASH            0
+#define L1INFO_OVERHEAD              32
+#define L1INFO_SCALAR                64
+#define L1INFO_NUMBER                96
+#define L1INFO_TIME                  104
+#define L1INFO_BASE_FEE              112
+#define L1INFO_SEQ_NUM               120
+#define L1INFO_BLOB_BASE_FEE_HI      128
+#define L1INFO_BLOB_BASE_FEE_LO      136
+#define L1INFO_OP_FEE_CONST          144
+#define L1INFO_BATCHER_ADDR          152
+#define L1INFO_BASE_FEE_SCALAR       172
+#define L1INFO_BLOB_BASE_FEE_SCALAR  176
+#define L1INFO_OP_FEE_SCALAR         180
+#define L1INFO_DA_FOOTPRINT_SCALAR   184
+#define L1INFO_VARIANT               186
+#define L1INFO_SIZE                  192
+
+#define MAKO_L1INFO_BEDROCK          0
+#define MAKO_L1INFO_ECOTONE          1
+#define MAKO_L1INFO_ISTHMUS          2
+#define MAKO_L1INFO_JOVIAN           3
+
+#define MAKO_L1INFO_BEDROCK_LEN      260
+#define MAKO_L1INFO_ECOTONE_LEN      164
+#define MAKO_L1INFO_ISTHMUS_LEN      176
+#define MAKO_L1INFO_JOVIAN_LEN       178
+
+/* Deposit transaction type & source domain IDs. */
+#define MAKO_DEPOSIT_TX_TYPE         0x7e
+#define MAKO_DEPOSIT_DOMAIN_USER     0
+#define MAKO_DEPOSIT_DOMAIN_L1INFO   1
+#define MAKO_DEPOSIT_DOMAIN_UPGRADE  2
+
 #endif /* MAKO_CONSENSUS_INC */
