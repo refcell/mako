@@ -30,7 +30,11 @@ verified cryptographic primitives for Ethereum & Base L2.
 - [x] Register-resident 6-limb CIOS Montgomery multiplier (`mako_mont6_mul`) + dispatch in BLS12-381 (`1.5-2.0x` G1/G2/pairing/KZG/map speedup) + Z3 proofs
 - [x] Shamir's simultaneous double-scalar multiplication (`[u1]G + [u2]Q`) for `P256VERIFY` and `secp256k1` `ecrecover` (`2.3-3.0x` P256VERIFY speedup) + Z3 proofs
 - [x] SHA-512, HMAC-SHA512, PBKDF2-HMAC-SHA512, and BIP-32/BIP-39 `secp256k1` HD derivation (for public devnet mnemonic keygen) + FIPS 180-4 / BIP-32 vectors + Z3 proofs
-- [ ] AES-128/256-CTR (RLPx) + AES-128-GCM / ChaCha20-Poly1305 (discv5 / Noise P2P transport) + NIST/RFC 8439 vectors + Z3 proofs
+- [x] AES-128/256-CTR (RLPx) + AES-128-GCM / ChaCha20-Poly1305 (discv5 / Noise P2P transport) + NIST/RFC 8439 vectors + Z3 proofs
+- [ ] ARMv8.2 SHA-512 (`SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`) hardware-accelerated compression (`sha512_hw.S`) + dispatch in `sha512.S` + benchmark + exact FIPS 180-4 Z3 proofs
+- [ ] HKDF-SHA256 & HKDF-SHA512 (RFC 5869) + `secp256k1` ECDH & RLPx ECIES KDF + RFC 5869 vectors + Z3 proofs
+- [ ] Curve25519 / X25519 (RFC 7748 constant-time $F_{2^{255}-19}$ Montgomery ladder) & Ed25519 (RFC 8032 signatures for libp2p/Noise peer identity) + RFC 7748/8032 vectors + Z3 proofs
+- [ ] 4-block parallel hardware AES-128/256-CTR & stitched AES-128-GCM fast paths + benchmark + Z3 proofs
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -56,3 +60,5 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-03: Shipped Shamir's simultaneous double-scalar multiplication (`mako_p256_shamir_mul` in `p256.S` + `mako_secp_shamir_mul` in `secp256k1.S`: single 256-bit scan with branchless 3-entry `[P1, P2, P1+P2]` lookup + zero-pair skip, wired into `P256VERIFY` and `ecrecover`, 91 new SMT obligations UNSAT + differential edge-case tests for `P1==P2`, `P1==-P2`, `u1=0`, aliasing; `p256_vectors` 3.79ms->1.26ms [3.0x], `evm_precompile_p256` 1.36ms->0.58ms [2.34x], `evm_precompile_ecrecover_modexp` 1.01ms->0.77ms).
 - 2026-12-03: Shipped SHA-512, HMAC-SHA512, and PBKDF2-HMAC-SHA512 (`src/common/crypto/sha512.S`: full streaming + one-shot SHA-512, precomputed pad-state HMAC-SHA512 & single-block `mako_sha512_hmac_compress64` fast path for PBKDF2, automatic stack zeroization; 21 verified fns, 583 SMT obligations UNSAT in 7.87s; FIPS 180-4 + RFC 4231 + BIP-39 2048-round PBKDF2 + streaming fuzz).
 - 2026-12-03: Shipped BIP-32 / BIP-39 `secp256k1` HD key derivation (`src/common/crypto/bip32.S`: compressed pubkey, master keygen, alias-safe hardened/normal CKDpriv, path derivation, BIP-39 mnemonic-to-seed, Ethereum `m/44'/60'/0'/0/<idx>` keygen with automatic stack secret zeroization; 7 verified fns, 361 SMT obligations UNSAT in 9.52s; official BIP-32 Test Vector 1 + Ethereum dev accounts #0/#1).
+- 2026-12-03: Shipped constant-time ChaCha20, Poly1305 (64-bit limb mod $2^{130}-5$ with branchless final reduction), and RFC 8439 ChaCha20-Poly1305 AEAD (`src/common/crypto/chacha20.S`: verify-then-decrypt with `mako_ct_eq16` + stack zeroization; 14 verified fns, 305 SMT obligations UNSAT; RFC 8439 §2.3.2/§2.5.2/§2.8.2 vectors + 32-trial in-place fuzz).
+- 2026-12-03: Shipped hardware ARMv8 AES-128/256-CTR (RLPx / SP 800-38A) and AES-128-GCM (SP 800-38D) (`src/common/crypto/aes.S`: table-free silicon `AESE`/`AESMC` key expansion & block encrypt, `RBIT` + 6-`PMULL`/`PMULL2` `GF(2^{128})` GHASH, verify-then-decrypt GCM with stack round-key zeroization; 15 verified fns, 321 SMT obligations UNSAT; NIST FIPS 197 + SP 800-38A + SP 800-38D TC1/TC4 vectors + 32-trial in-place CTR/GCM fuzz).
