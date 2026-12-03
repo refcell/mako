@@ -65,4 +65,11 @@
 #define RIPEMD160_BLOCK_SIZE  64
 #define RIPEMD160_CTX_SIZE    96
 
+/* RlpHeader: 32 bytes — decoded zero-copy RLP item header. */
+#define RLP_HDR_SIZE     32
+#define RLP_HDR_IS_LIST  0
+#define RLP_HDR_HDR_LEN  8
+#define RLP_HDR_PAY_LEN  16
+#define RLP_HDR_PAY_PTR  24
+
 #endif /* MAKO_LAYOUT_INC */
