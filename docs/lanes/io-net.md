@@ -17,7 +17,7 @@ metrics, and CLI/logging.
 - [x] Minimal OS syscall shims (`os_darwin.S`, `os_linux.S`) + `mako_hex_encode_u64` + `mako_cstr_len_bounded` + 100% Z3 proofs
 - [x] `src/utilities/fmt/`: decimal u64/i64 encode & strict parse (`mako_u64_to_dec`, `mako_dec_to_u64`), hex byte-slice encode/decode (`mako_hex_encode`, `mako_hex_decode`) + Z3 round-trip proofs
 - [x] `src/utilities/io/`: `IoVtable` dispatcher, bounded ring buffer (`mako_ring_push`, `mako_ring_pop`), Darwin `kqueue`/`kevent` & POSIX socket shims (`socket`, `bind`, `listen`, `accept`, `connect`, `setsockopt`, `fcntl`, `close`, `kqueue`, `kevent`) + Z3 ring-buffer proofs
-- [ ] `src/utilities/time/`: 200 ms Base L2 slot clock (`mako_slot_next`, `mako_seal_deadline` at +150 ms) with overflow-safe Z3 proofs
+- [x] `src/utilities/time/`: 200 ms Base L2 slot clock (`mako_slot_next`, `mako_seal_deadline` at +150 ms) with overflow-safe Z3 proofs
 - [ ] `src/utilities/net/`: non-blocking TCP listener/connection state machine and UDP datagram framing over `IoVtable`
 - [ ] `src/utilities/http/`: zero-copy HTTP/1.1 request/response parser & serializer (`Content-Length`, headers, `Authorization: Bearer`, status codes, size bounds) + Z3 bounds proofs + seeded fuzz
 - [ ] `src/utilities/json/`: zero-alloc streaming RFC 8259 JSON lexer/parser (objects, arrays, strings, hex quantities, integers, booleans, null) & JSON writer + Z3 termination/bounds proofs + fuzz
@@ -30,3 +30,4 @@ metrics, and CLI/logging.
 - 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).
 - 2026-12-02: Landed `src/utilities/fmt/{hex_slice,dec,fmt_test}.S` (`mako_hex_decode_nibble`, `mako_hex_encode`, `mako_hex_decode`, `mako_u64_divmod10`, `mako_u64_mul10_add`, `mako_u64_to_dec`, `mako_dec_to_u64`, `mako_i64_to_dec`, `mako_dec_to_i64`) + 100% Z3 proofs & 4096-iter round-trip fuzz.
 - 2026-12-02: Landed `src/arch/aarch64/os_{darwin,linux}.S` (+12 socket/kqueue shims) and `src/utilities/io/{vtable,ring,io_test}.S` (`IoVtable` dispatchers, power-of-two ring buffer `mako_ring_*`) + 100% Z3 proofs & 4096-step wraparound fuzz.
+- 2026-12-02: Landed `src/utilities/time/{slot,slot_test}.S` (`mako_time_ms_to_ns`, `mako_time_ns_to_ms`, `mako_slot_div_200m`, `mako_slot_to_ns`, `mako_slot_index`, `mako_slot_next`, `mako_seal_deadline`, `mako_slot_remaining_ns`, `mako_slot_phase`, `mako_slot_now_ns`) + 100% overflow-safe Z3 proofs & 4096-step fuzz.
