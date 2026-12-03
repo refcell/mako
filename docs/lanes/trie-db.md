@@ -28,7 +28,7 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - [x] Base Proof History versioned store (`src/execution/db/history.S`): `VersionedValue` + `MaybeDeleted` tombstones, historical reads (`max block_number <= target_block`), `ProofWindow` bounds, and `BlockChangeSet` range pruning matching `base/base` `crates/execution/trie/src/db/schema.md` + Z3 proofs + fuzz
 - [x] `StateDB` <-> `EvmHostVtable` bridge (`src/execution/db/evm_host.S`): wire journaled `StateDB` directly to EVM host callbacks (`sload`/`sstore`/`tload`/`tstore`/account/balance/code/transfer/selfdestruct) + end-to-end EVM-to-state-root tests + Z3 proofs
 - [x] Crash-safe WAL compaction (`src/execution/db/kv_compact.S`): compact live non-tombstoned `MakoKvStore` entries into clean WAL reclaiming overwrite/delete dead space + DST fuzz + Z3 proofs
-- [ ] EIP-1186 `eth_getProof` bundle generator & verifier (`src/execution/trie/eth_proof.S`): end-to-end account proof + multi-slot storage proofs verified against `state_root` + Z3 proofs
+- [x] EIP-1186 `eth_getProof` bundle generator & verifier (`src/execution/trie/eth_proof.S`): end-to-end account proof + multi-slot storage proofs verified against `state_root` + Z3 proofs
 - [ ] `StateDB` <-> `MakoKvStore` checkpoint persistence (`src/execution/db/persist.S`): persist & reload full `StateDB` across DST crash/restart preserving exact Ethereum `state_root` + Z3 proofs
 
 ## Log
@@ -45,3 +45,4 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - 2026-12-02: Shipped `src/execution/db/history.S` (8 functions, 230 Z3 obligations in 17.6s for Base Proof History `VersionedValue` BE bijection, `MaybeDeleted` tombstones, `ProofWindow` historical reads, and baseline-preserving range pruning + seeded fuzz).
 - 2026-12-03: Shipped `src/execution/db/evm_host.S` (18 functions, 526 Z3 obligations in 69s wiring journaled `StateDB` directly to all 16 `EvmHostVtable` callbacks with exact EIP-2929/EIP-1052/EIP-1153/EIP-6780 semantics + real EVM bytecode-to-`state_root` & snapshot-revert E2E tests).
 - 2026-12-03: Shipped `src/execution/db/kv_compact.S` (7 functions, 219 Z3 obligations in 18s for crash-safe read-only-src WAL compaction, exact dead-byte reclamation accounting, and bidirectional store equivalence verifier + torn-tail recovery & 120-op DST fuzz).
+- 2026-12-03: Shipped `src/execution/trie/eth_proof.S` (9 functions, 252 Z3 obligations in <7s for EIP-1186 `eth_getProof` account + multi-slot storage proof generation & verification, canonical 4-item account RLP & non-zero storage RLP decoding, EIP-161 non-existent account defaults, tamper rejection & 12-account StateDB-to-proof fuzz).

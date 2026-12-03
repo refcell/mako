@@ -139,4 +139,43 @@
 #define PCTX_NIB_LEN           88
 #define PCTX_SIZE              96
 
+/* EIP-1186 eth_getProof account proof bundle (192 bytes, 16-byte aligned):
+ *   +0:   u8  address[20] (+4B pad)   +24:  u64 exists (0=excluded, 1=present)
+ *   +32:  u64 nonce                   +40:  u64 proof_count
+ *   +48:  U256 balance (32B)          +80:  u8  storage_hash[32]
+ *   +112: u8  code_hash[32]           +144: Slice *proof_nodes
+ *   +152: u64 max_nodes               +160: u8 *arena
+ *   +168: u64 arena_cap               +176: u64 reserved[2]
+ */
+#define EP_ACC_ADDR            0
+#define EP_ACC_EXISTS          24
+#define EP_ACC_NONCE           32
+#define EP_ACC_PCOUNT          40
+#define EP_ACC_BALANCE         48
+#define EP_ACC_SHASH           80
+#define EP_ACC_CHASH           112
+#define EP_ACC_PNODES          144
+#define EP_ACC_MAX_NODES       152
+#define EP_ACC_ARENA           160
+#define EP_ACC_ARENA_CAP       168
+#define EP_ACC_SIZE            192
+
+/* EIP-1186 eth_getProof storage slot proof (128 bytes = 1 << 7, 16-byte aligned):
+ *   +0:   U256 key (32B)              +32:  U256 value (32B)
+ *   +64:  u64 exists (0=excluded, 1)  +72:  u64 proof_count
+ *   +80:  Slice *proof_nodes          +88:  u64 max_nodes
+ *   +96:  u8 *arena                   +104: u64 arena_cap
+ *   +112: u64 reserved[2]
+ */
+#define EP_STOR_KEY            0
+#define EP_STOR_VAL            32
+#define EP_STOR_EXISTS         64
+#define EP_STOR_PCOUNT         72
+#define EP_STOR_PNODES         80
+#define EP_STOR_MAX_NODES      88
+#define EP_STOR_ARENA          96
+#define EP_STOR_ARENA_CAP      104
+#define EP_STOR_SHIFT          7
+#define EP_STOR_SIZE           128
+
 #endif /* MAKO_TRIE_INC */
