@@ -126,4 +126,35 @@
 #define BSYC_RESERVED           120
 #define BSYC_SIZE               128
 
+/* ThrottlePusherState (80 bytes, 8-byte aligned) — matches batcher/service/throttle.rs */
+#define BTP_DEFAULT_REFRESH_MS  10000
+#define BTP_RES_APPLIED         1
+#define BTP_RES_REFUSED         2
+#define BTP_RES_FATAL_UNSUP     3
+#define BTP_RES_TRANSIENT       4
+
+#define BTP_MAX_TX_SIZE         0
+#define BTP_MAX_BLK_SIZE        8
+#define BTP_REFRESH_INT         16
+#define BTP_NEXT_PUSH           24
+#define BTP_DIRTY               32
+#define BTP_FATAL               40
+#define BTP_APPLIED             48
+#define BTP_REFUSED             56
+#define BTP_TRANSIENT           64
+#define BTP_SEQ_ID              72
+#define BTP_SIZE                80
+
+/* RollupNodeState (40 bytes, 8-byte aligned) — matches batcher/service/rollup_node.rs */
+#define BRN_MODE_LEADER         0
+#define BRN_MODE_VALIDATOR      1
+#define BRN_TARGET_VALIDATOR    0xFFFFFFFFFFFFFFFF
+
+#define BRN_MODE                0
+#define BRN_ACTIVE_IDX          8
+#define BRN_POLLS_OK            16
+#define BRN_POLLS_ERR           24
+#define BRN_SEQ_ID              32
+#define BRN_SIZE                40
+
 #endif
