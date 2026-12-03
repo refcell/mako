@@ -21,7 +21,7 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - [x] MPT Merkle inclusion & exclusion proof verification (`mako_trie_verify_proof`) and proof generation (`src/execution/trie/proof.S`) — shared with `proof` lane
 - [x] Static-arena journaled `StateDB` (`src/execution/db/statedb.S`): accounts (nonce, balance, storage_root, code_hash), contract bytecode store, storage slots, warm/cold access lists (EIP-2929), transient storage (EIP-1153)
 - [x] `StateDB` nested `snapshot()` / `revert(snap_id)` / `commit()` journal ring buffer + Z3 snapshot-rollback exact restoration proofs!
-- [ ] `StateDB` state-root computation (updates dirty storage tries -> account RLP -> account state trie root) matching Ethereum & Base mainnet rules (EIP-161 empty-account pruning)
+- [x] `StateDB` state-root computation (updates dirty storage tries -> account RLP -> account state trie root) matching Ethereum & Base mainnet rules (EIP-161 empty-account pruning)
 - [ ] Append-only / mmap flat KV persistence (`src/execution/db/kv.S`) routing all disk I/O through `IoVtable` (DST-compatible, crash-safe checksummed WAL)
 
 ## Log
@@ -33,3 +33,4 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - 2026-12-02: Shipped `src/execution/trie/proof.S` (17 functions, 674 Z3 obligations for EIP-1186 Merkle inclusion/exclusion proof verification + generation over inline/hashed nodes, tamper rejection vectors + 2048-proof fuzz).
 - 2026-12-02: Shipped `src/execution/db/statedb.S` + `db.inc` (23 functions, 474 Z3 obligations in 25s for static-arena accounts, EIP-170 bytecode store, storage, EIP-2929 warm/cold lists, EIP-1153 transient storage + 256-op fuzz).
 - 2026-12-02: Shipped `src/execution/db/journal.S` (18 functions, 383 Z3 obligations in 15s incl. exact bit-for-bit restoration proofs for all 10 undo kinds, nested snapshot/revert/commit tests + 512-mutation rollback fuzz).
+- 2026-12-02: Shipped `src/execution/db/stateroot.S` (6 functions, 167 Z3 obligations in 3.4s for storage trie roots -> canonical account RLP -> EIP-161/6780 pruning -> Ethereum state root, verified against Python Yellow Paper oracle vectors + selfdestruct revert).

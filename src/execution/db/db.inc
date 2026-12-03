@@ -110,4 +110,16 @@
 #define DB_FLAGS               152
 #define DB_STATE_SIZE          160
 
+/* State-root computation scratch descriptor (48 bytes):
+ *   +0:  MakoMpt *acct_mpt      +8:  MakoMptNode *acct_nodes   +16: u64 acct_max_nodes
+ *   +24: MakoMpt *stor_mpt      +32: MakoMptNode *stor_nodes   +40: u64 stor_max_nodes
+ */
+#define DB_SR_ACCT_MPT         0
+#define DB_SR_ACCT_NODES       8
+#define DB_SR_ACCT_MAX         16
+#define DB_SR_STOR_MPT         24
+#define DB_SR_STOR_NODES       32
+#define DB_SR_STOR_MAX         40
+#define DB_SR_SIZE             48
+
 #endif /* MAKO_DB_INC */
