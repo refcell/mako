@@ -49,6 +49,22 @@ verify-selftest: build
     fi
     PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/selftest_cpu.py
 
+# Cross-assemble and verify Linux AArch64 ELF64 objects (or --parity-only)
+verify-elf *args: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+    [ -x "$PY" ] || PY="$(command -v python3)"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/cross_elf.py "$@"
+
+# Full-repo call-graph contract soundness & stack-bound audit
+verify-audit: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+    [ -x "$PY" ] || PY="$(command -v python3)"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/gen_contract.py --audit
+
 # Deterministic simulation testing
 sim seed='1': build
     build/bin/mako-sim "{{ seed }}"

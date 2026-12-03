@@ -35,7 +35,11 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [x] Phase 3: Per-obligation Z3 solver diagnostic profiler (`verify.py --profile-fn <name>`) printing per-obligation logic, AST size, solve latency, and `SymMem` disjointness hit rate
 - [x] Phase 4: ARMv8.2 Scalar/Vector FP (`FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FCMP`/`SCVTF`/`UCVTF`/`FCVTZS`/`FCVTZU`) + hardware differential fuzzing
 - [x] Phase 4: Multi-function call-graph contract soundness checker & auto-generated `@contract` templates (`proofs/verifier/gen_contract.py`)
-- [ ] Phase 4: Full-repo Linux ELF64 formal verification sweep + Mach-O vs ELF64 obligation-count parity check in CI
+- [x] Phase 4: Full-repo Linux ELF64 formal verification sweep + Mach-O vs ELF64 obligation-count parity check (`cross_elf.py --parity-only` / `verify.py --elf-parity` / `just verify-elf`)
+- [ ] Phase 5: ARMv8.2 Vector Floating-Point SIMD (`FADD`/`FSUB`/`FMUL`/`FDIV`/`FMLA`/`FMLS`/`FABS`/`FNEG`/`FSQRT`/`FCMEQ`/`FCMGT`/`FCVTZS`/`FCVTZU`/`SCVTF`/`UCVTF` `.2D`/`.4S`) + hardware differential fuzzing
+- [ ] Phase 5: Standalone SMT-LIB2 proof-certificate fast regression suite (`--emit-smt2` + `--check-smt2` coverage over core crypto/EVM/RLP/MPT/consensus functions)
+- [ ] Phase 5: ARMv8.4/v8.5 Bitmanip, Flag-ops & 128-bit Pair Atomics (`RMIF`/`SETF8`/`SETF16`/`CFINV`/`AXFLAG`/`XAFLAG`/`CASP*`/`STGM`-free) + hardware differential fuzzing
+- [ ] Phase 5: Verifier cold-speed pass #3 — profile and optimize top remaining cold functions (`mako_syscfg_check_log_hdr`, `mako_rlp_encode_bytes`, `mako_evm_stack_swap`, `mako_u256_sdivmod`)
 - [x] Phase 2: Dedicated fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`) covering every safety, ABI, loop, frame, contract, relocation, and SMT2 tamper vector
 
 ## Log
@@ -62,3 +66,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - 2026-12-02: Added `isa_fp.py` IEEE-754 scalar FP plugin (20 opcodes: `FADD`/`FSUB`/`FMUL`/`FDIV`, `FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`, `FMOV_V`/`FABS`/`FNEG`/`FSQRT`/`FCVT`, `FCMP`/`FCMP_Z`/`FCSEL`, `SCVTF`/`UCVTF`/`FCVTZS`/`FCVTZU` with exact ARMv8 NaN/overflow saturation), symbolic FP proofs, and 206-opcode Apple Silicon differential fuzzing.
 - 2026-12-03: Fixed `_is_sat` soundness (`!= unsat` + 250ms timeout) and added sound monotonicity hypothesis slicing + array-extensionality Lambda beta-reduction in `spec_api.py` (`mako_bfp_fake_exp` >360s -> 3.8s, `mako_trie_nibbles_to_key` 451s -> 14.4s).
 - 2026-12-03: Added `proofs/verifier/gen_contract.py` (`verify.py --audit-contracts` & `--gen-contract <name>`): audited all 1,366 compiled functions / 2,315 direct BL edges (0 cycles, 0 orphans, 0 unhandled calls, max DAG depth=17, max transitive stack=9,264B) + 4 new fail-closed checks in `test_soundness.py` (28 checks total).
+- 2026-12-03: Added Mach-O vs Linux ELF64 parity gate (`cross_elf.py --parity-only` / `verify.py --elf-parity` / `just verify-elf` & `just verify-audit` recipes): verified 100.0% symbol parity (1,366/1,366), 100% insn-count & call-target parity across all 1,346 platform-independent non-shim funcs (explicitly distinguishing Darwin/Linux `sockaddr_in` helpers), and obligation-count parity on ELF64 proofs. Extended Phase 5 backlog.

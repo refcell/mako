@@ -483,6 +483,9 @@ def main() -> int:
         "--cross-elf", action="store_true", help="Cross-assemble and verify Linux ELF64 objects"
     )
     ap.add_argument(
+        "--elf-parity", action="store_true", help="Check Mach-O vs Linux ELF64 parity gate"
+    )
+    ap.add_argument(
         "--audit-contracts", action="store_true", help="Audit full call-graph contract soundness"
     )
     ap.add_argument(
@@ -508,6 +511,10 @@ def main() -> int:
         from cross_elf import run_cross_elf
 
         return run_cross_elf(args.filter, args.jobs, args.no_cache, args.verbose)
+    if args.elf_parity:
+        from cross_elf import run_elf_parity
+
+        return run_elf_parity(args.jobs)
     if args.audit_contracts:
         from gen_contract import run_audit_cli
 

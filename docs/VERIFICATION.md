@@ -75,8 +75,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    on the verifier source, Z3 version, `.o` binary, and spec files (`--no-cache` / `-j N`).
    Passing `--profile` prints the top 15 slowest functions, `--profile-fn <name>` runs a detailed
    per-obligation Z3 & `SymMem` diagnostic profile, and `--cross-elf` cross-assembles all `src/`
-   and `bin/` sources to Linux AArch64 ELF64 objects (`-Wa,-L`) and verifies them under the same
-   100% coverage gate.
+   and `bin/` sources to Linux AArch64 ELF64 objects (`-Wa,-L`), verifies them under the same
+   100% coverage gate, and checks Mach-O vs ELF64 symbol, instruction-count, call-target, and
+   obligation-count parity (`--elf-parity` / `just verify-elf --parity-only`).
    `--audit-contracts` (`proofs/verifier/gen_contract.py`) audits full-repo call-graph contract
    soundness (0 orphans, 0 recursive cycles, 100% BL coverage, transitive stack bounds), and
    `--gen-contract <name>` emits ready-to-use `@contract` templates from decoded machine words.

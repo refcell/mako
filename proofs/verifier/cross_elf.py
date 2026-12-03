@@ -29,6 +29,7 @@ from spec_api import (  # noqa: E402
     get_registry,
     verify_function,
 )
+from spec_api import direct_call_targets  # noqa: E402
 
 
 def _assemble_one(src: Path, out_obj: Path, inc_dir: Path) -> Path:
@@ -88,6 +89,84 @@ def collect_elf_functions(jobs: int = 0) -> Tuple[Dict[str, FuncImage], int]:
                 raise RuntimeError(f"duplicate Linux ELF symbol {key}")
             funcs[key] = img
     return funcs, len(tasks)
+
+
+# Functions with explicit `#ifdef __APPLE__` ABI struct-layout differences (sin_len on Darwin).
+_PLATFORM_ABI_FUNCS = frozenset(("mako_net_sockaddr_ipv4", "mako_net_sockaddr_parse"))
+
+def check_macho_elf_parity(
+    macho_funcs: Dict[str, FuncImage],
+    elf_funcs: Dict[str, FuncImage],
+    specs: Dict[str, object],
+    elf_results: Dict[str, Tuple[int, float, bool]],
+    macho_cache: Dict[str, dict],
+    selected: List[str],
+) -> Tuple[int, int]:
+    """Verify Mach-O vs Linux ELF64 symbol, insn-count, call-target, and obligation parity."""
+    only_macho = sorted(set(macho_funcs.keys()) - set(elf_funcs.keys()))
+    only_elf = sorted(set(elf_funcs.keys()) - set(macho_funcs.keys()))
+    if only_macho or only_elf:
+        raise AssertionError(
+            f"Mach-O/ELF64 symbol mismatch: only_macho={only_macho[:5]}, only_elf={only_elf[:5]}"
+        )
+    checked_struct = 0
+    checked_obs = 0
+    for name in selected:
+        sp = specs[name]
+        if getattr(sp, "os_boundary_shim", False) or name in _PLATFORM_ABI_FUNCS:
+            continue
+        mf, ef = macho_funcs[name], elf_funcs[name]
+        if len(mf.insns) != len(ef.insns):
+            raise AssertionError(
+                f"[{name}] Mach-O/ELF64 insn count mismatch: {len(mf.insns)} vs {len(ef.insns)}"
+            )
+        mt, et = direct_call_targets(mf), direct_call_targets(ef)
+        if mt != et:
+            raise AssertionError(f"[{name}] Mach-O/ELF64 call targets mismatch: {mt} vs {et}")
+        checked_struct += 1
+        mc = macho_cache.get(name)
+        if name in elf_results and isinstance(mc, dict) and isinstance(mc.get("obligations"), int):
+            m_obs = mc["obligations"]
+            e_obs = elf_results[name][0]
+            if m_obs != e_obs:
+                raise AssertionError(
+                    f"[{name}] Mach-O/ELF64 obligation count mismatch: {m_obs} vs {e_obs}"
+                )
+            checked_obs += 1
+    return checked_struct, checked_obs
+
+
+def run_elf_parity(jobs_arg: int = 0) -> int:
+    """Fast Mach-O vs Linux ELF64 symbol, insn-count, call-target, and cached-obligation parity."""
+    import verify as vmod
+
+    t0 = time.monotonic()
+    specs_root = REPO_ROOT / "proofs" / "specs"
+    vmod._load_specs(specs_root)
+    macho_funcs = vmod._collect_functions()
+    elf_funcs, n_objs = collect_elf_functions(jobs_arg)
+    specs = get_registry()
+    macho_cache = vmod._load_cache(vmod.CACHE_PATH)
+    elf_cache = vmod._load_cache(ELF_CACHE_PATH)
+    elf_res = {
+        k: (v["obligations"], 0.0, True)
+        for k, v in elf_cache.items()
+        if isinstance(v, dict) and isinstance(v.get("obligations"), int)
+    }
+    try:
+        n_struct, n_obs = check_macho_elf_parity(
+            macho_funcs, elf_funcs, specs, elf_res, macho_cache, sorted(elf_funcs.keys())
+        )
+    except AssertionError as exc:
+        print(f"verify-elf-parity: FAIL — {exc}", file=sys.stderr)
+        return 1
+    dt = time.monotonic() - t0
+    print(
+        f"verify-elf-parity: PASS — {len(elf_funcs)}/{len(macho_funcs)} symbols (100.0% parity, "
+        f"{n_objs} ELF64 objs), {n_struct} structural checks, {n_obs} obligation-count checks, "
+        f"{dt:.2f}s"
+    )
+    return 0
 
 
 def run_cross_elf(
@@ -184,6 +263,15 @@ def run_cross_elf(
         return 1
 
     vmod._save_cache(ELF_CACHE_PATH, live_cache)
+    macho_funcs = vmod._collect_functions()
+    macho_cache = vmod._load_cache(vmod.CACHE_PATH)
+    try:
+        n_struct, n_obs_p = check_macho_elf_parity(
+            macho_funcs, funcs, specs, results, macho_cache, selected
+        )
+    except AssertionError as exc:
+        print(f"verify-elf: PARITY FAIL — {exc}", file=sys.stderr)
+        return 1
     total_obs = sum(results[n][0] for n in selected)
     cached_cnt = sum(1 for n in selected if results[n][2])
     if verbose:
@@ -197,7 +285,7 @@ def run_cross_elf(
     print(
         f"verify-elf: PASS — {len(selected)}/{len(funcs)} Linux ELF64 functions ({cov:.1f}% "
         f"coverage, {n_objs} objs), {total_obs} SMT obligations UNSAT{cnote}, "
-        f"{spec_files} spec modules, {dt_total:.2f}s"
+        f"parity={n_struct} struct/{n_obs_p} obs, {spec_files} spec modules, {dt_total:.2f}s"
     )
     return 0
 
@@ -210,7 +298,10 @@ def main() -> int:
     ap.add_argument("--jobs", "-j", type=int, default=0, help="Worker processes (0 = auto)")
     ap.add_argument("--no-cache", action="store_true", help="Bypass ELF incremental cache")
     ap.add_argument("--verbose", "-v", action="store_true", help="Per-function output")
+    ap.add_argument("--parity-only", action="store_true", help="Fast Mach-O vs ELF64 parity gate")
     args = ap.parse_args()
+    if args.parity_only:
+        return run_elf_parity(args.jobs)
     return run_cross_elf(args.filter, args.jobs, args.no_cache, args.verbose)
 
 
