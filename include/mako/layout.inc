@@ -376,4 +376,54 @@
 #define BODY_TX_COUNT             56  /* u64: validated transaction item count */
 #define BODY_FLAG_HAS_WITHDRAWALS 1
 
+/* MakoChainContracts: 128 bytes — L1/L2 contract address book per Base chain. */
+#define CBOOK_SIZE                     128
+#define CBOOK_FLAGS                    0   /* u64: bit i = slot i populated (i=0..5) */
+#define CBOOK_BATCH_INBOX              8   /* u8[20]: L1 batch inbox */
+#define CBOOK_DEPOSIT_CONTRACT         28  /* u8[20]: L1 OptimismPortal */
+#define CBOOK_SYSTEM_CONFIG            48  /* u8[20]: L1 SystemConfig proxy */
+#define CBOOK_PROTOCOL_VERSIONS        68  /* u8[20]: L1 ProtocolVersions */
+#define CBOOK_UNSAFE_SIGNER            88  /* u8[20]: P2P unsafe block signer */
+#define CBOOK_BERYL_ADMIN              108 /* u8[20]: Beryl/Cobalt activation admin */
+
+/* Address kind indices for mako_contracts_get_addr (0..5). */
+#define MAKO_ADDR_BATCH_INBOX          0
+#define MAKO_ADDR_DEPOSIT_CONTRACT     1
+#define MAKO_ADDR_SYSTEM_CONFIG        2
+#define MAKO_ADDR_PROTOCOL_VERSIONS    3
+#define MAKO_ADDR_UNSAFE_SIGNER        4
+#define MAKO_ADDR_BERYL_ADMIN          5
+#define MAKO_ADDR_KIND_COUNT           6
+
+/* Rollup consensus limit constants (base/base RollupConfig). */
+#define MAKO_ROLLUP_DRIFT_FJORD        1800
+#define MAKO_ROLLUP_DRIFT_DENIM        21600
+#define MAKO_ROLLUP_TIMEOUT_GRANITE    50
+#define MAKO_ROLLUP_MAX_RLP_BEDROCK    10000000
+#define MAKO_ROLLUP_MAX_RLP_FJORD      100000000
+#define MAKO_ROLLUP_BANK_BEDROCK       100000000
+#define MAKO_ROLLUP_BANK_FJORD         1000000000
+
+/* BaseFeature protocol feature registry count (IDs 0..60 across Bedrock..Denim). */
+#define MAKO_FEAT_MONOTONIC_TS         0
+#define MAKO_FEAT_DEPOSIT_GAS          1
+#define MAKO_FEAT_WITHDRAWALS          6
+#define MAKO_FEAT_SPAN_BATCHES         10
+#define MAKO_FEAT_BLOB_L1_FEES         11
+#define MAKO_FEAT_FASTLZ_L1_FEES       19
+#define MAKO_FEAT_SHORT_CHAN_TIMEOUT   27
+#define MAKO_FEAT_DYN_BASE_FEE         29
+#define MAKO_FEAT_OPERATOR_FEE         33
+#define MAKO_FEAT_EIP7702              35
+#define MAKO_FEAT_EMPTY_REQUESTS_HASH  38
+#define MAKO_FEAT_SCALED_OP_FEE        43
+#define MAKO_FEAT_DA_FOOTPRINT         44
+#define MAKO_FEAT_REPRICED_P256        50
+#define MAKO_FEAT_TOKEN_PRECOMPILES    53
+#define MAKO_FEAT_NONCE_MGR_PRECOMPILE 56
+#define MAKO_FEAT_SUBSECOND_BLOCKS     57
+#define MAKO_FEAT_EXT_SEQ_DRIFT        58
+#define MAKO_FEAT_SINGULAR_BATCH_ONLY  60
+#define MAKO_FEAT_COUNT                61
+
 #endif /* MAKO_LAYOUT_INC */
