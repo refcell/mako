@@ -22,6 +22,7 @@ from obj_loader import load_object  # noqa: E402
 from spec_api import (  # noqa: E402
     LoopInvariant,
     ProofSpec,
+    _try_qflia_unsat,
     assert_only_modified,
     check_contract_cycles,
     check_smt2_file,
@@ -853,6 +854,22 @@ def run_soundness_suite(td: Path | None = None) -> int:
             ),
         ),
     )
+    n += 1
+
+    # 53. QF_NIA nonlinear BMUL + Concat/Extract abstraction must fail closed on off-by-one.
+    nm_x, nm_y = z3.BitVecs("nm_x nm_y", 64)
+    nm_bad = z3.Implies(
+        z3.And(z3.ULE(nm_x, 4096), z3.ULE(nm_y, 4096)),
+        z3.ULE(nm_x * nm_y + 1, nm_x * nm_y),
+    )
+    if _try_qflia_unsat(nm_bad, timeout_ms=500, allow_nia=True):
+        raise AssertionError("soundness failure: QF_NIA proved false nonlinear BMUL inequality")
+    nm_ok = z3.Implies(
+        z3.And(z3.ULE(nm_x, 4096), z3.ULE(nm_y, 4096), z3.ULT(nm_x, 4096)),
+        z3.ULE((nm_x + 1) * nm_y, z3.BitVecVal(4096, 64) * nm_y),
+    )
+    if not _try_qflia_unsat(nm_ok, timeout_ms=500, allow_nia=True):
+        raise AssertionError("QF_NIA failed to prove valid bounded nonlinear BMUL inequality")
     n += 1
 
     return n

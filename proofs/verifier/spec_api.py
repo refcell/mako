@@ -674,8 +674,8 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
     return _rec(expr)
 
 
-def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
-    """Sound mod-2^w QF_LIA abstraction for unsigned pointer/interval obligations."""
+def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = False) -> bool:
+    """Sound mod-2^w QF_LIA/QF_NIA abstraction for pointer/interval/mul obligations."""
     if _has_quantifier(prop):
         return False
     if z3.is_true(prop):
@@ -685,6 +685,7 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
     uf_decls: Dict[int, z3.FuncDeclRef] = {}
     bounds: List[z3.BoolRef] = []
     cache: Dict[int, z3.ExprRef] = {}
+    has_nia = [False]
 
     def _fresh_int(key: Tuple[object, ...], width: int) -> z3.ArithRef:
         iv = vars_map.get(key)
@@ -752,14 +753,36 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
                 res = fd(*rc)
                 if z3.is_bv_sort(n.sort()):
                     bounds.append(z3.And(res >= 0, res < (1 << n.sort().size())))
+        elif allow_nia and k == z3.Z3_OP_CONCAT and n.sort().size() <= 64:
+            rc = [_rec(c) for c in ch]
+            if any(x is None for x in rc):
+                return None
+            acc = rc[0]
+            for c, r in zip(ch[1:], rc[1:]):
+                acc = acc * (1 << c.sort().size()) + r
+            res = acc
         elif k == z3.Z3_OP_EXTRACT and len(ch) == 1:
             hi, lo = n.params()
             sw = ch[0].sort().size()
-            if hi == lo == sw - 1:
+            if hi == sw - 1 and lo == 0:
+                a = _rec(ch[0])
+                if a is None:
+                    return None
+                res = a
+            elif hi == lo == sw - 1:
                 a = _rec(ch[0])
                 if a is None:
                     return None
                 res = z3.If(a >= (1 << (sw - 1)), z3.IntVal(1), z3.IntVal(0))
+            elif allow_nia and lo == 0 and sw <= 64:
+                a = _rec(ch[0])
+                if a is None:
+                    return None
+                m = 1 << (hi + 1)
+                r = _fresh_int(("extr", a.get_id(), hi), hi + 1)
+                q = z3.Int(f"__mako_liaeq_{len(vars_map)}_{len(bounds)}")
+                bounds.append(z3.And(q >= 0, q < (1 << (sw - hi - 1)), a == m * q + r))
+                res = r
             else:
                 res = _fresh_int(("op", nid), n.sort().size())
         elif k in (z3.Z3_OP_AND, z3.Z3_OP_OR, z3.Z3_OP_NOT, z3.Z3_OP_IMPLIES):
@@ -836,6 +859,17 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
                 q = z3.Int(f"__mako_liamq_{len(vars_map)}_{len(bounds)}")
                 bounds.append(z3.And(q >= 0, q < kv, a * kv == mod * q + m))
                 res = m
+        elif allow_nia and k == z3.Z3_OP_BMUL and len(ch) == 2 and n.sort().size() <= 64:
+            w = n.sort().size()
+            mod = 1 << w
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            has_nia[0] = True
+            m = _fresh_int(("muln", a.get_id(), b.get_id(), w), w)
+            q = z3.Int(f"__mako_niamq_{len(vars_map)}_{len(bounds)}")
+            bounds.append(z3.And(q >= 0, a * b == mod * q + m))
+            res = m
         elif (
             k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I, z3.Z3_OP_BUREM, z3.Z3_OP_BUREM_I)
             and len(ch) == 2
@@ -869,7 +903,10 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
     out = _rec(prop)
     if out is None:
         return False
-    s = z3.SolverFor("QF_UFLIA" if uf_decls else "QF_LIA")
+    base_l = ("QF_UFNIA" if uf_decls else "QF_NIA") if has_nia[0] else (
+        "QF_UFLIA" if uf_decls else "QF_LIA"
+    )
+    s = z3.SolverFor(base_l)
     s.set("timeout", timeout_ms)
     s.add(*bounds, z3.Not(out))
     return s.check() == z3.unsat
@@ -965,6 +1002,10 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
             s.add(z3.Not(abs_p))
             if s.check() == z3.unsat:
                 return True
+    # 6. Sound exact mod-2^w QF_NIA abstraction for nonlinear symbolic multiplication bounds.
+    if logic in ("QF_BV", "QF_AUFBV") and _has_nonlinear(prop):
+        if _try_qflia_unsat(prop, timeout_ms=3000, allow_nia=True):
+            return True
     return False
 
 

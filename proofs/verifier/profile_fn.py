@@ -71,10 +71,10 @@ def profile_function(fn_name: str, top_n: int = 20) -> int:
             fid_hits += 1
         return ok
 
-    def _w_rd(a1, l1, a2, l2, bvc):
+    def _w_rd(a1, l1, a2, l2, bvc, ic=None):
         nonlocal rd_calls, rd_ms
         t0 = time.monotonic()
-        res = orig_rd(a1, l1, a2, l2, bvc)
+        res = orig_rd(a1, l1, a2, l2, bvc, ic)
         rd_ms += (time.monotonic() - t0) * 1000.0
         rd_calls += 1
         return res

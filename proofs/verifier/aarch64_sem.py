@@ -87,6 +87,7 @@ _DisjIndex = Tuple[
 ]
 _DisjEntry = Tuple[z3.Solver, Dict[Tuple[int, int, int, int], bool], _DisjIndex]
 _DISJOINT_SOLVER_CACHE: Dict[Tuple[int, ...], _DisjEntry] = {}
+_DISJOINT_BSEL_SOLVER_CACHE: Dict[Tuple[int, ...], z3.Solver] = {}
 _BASE_SEL_BV: Dict[Tuple[int, int], Tuple[z3.ExprRef, z3.ExprRef, z3.BitVecRef]] = {}
 _BASE_SEL_SEQ = 0
 
@@ -245,6 +246,7 @@ def _abstract_base_selects(expr: z3.ExprRef) -> Optional[z3.ExprRef]:
                     if len(_BASE_SEL_BV) >= 8192:
                         _BASE_SEL_BV.clear()
                         _DISJOINT_SOLVER_CACHE.clear()
+                        _DISJOINT_BSEL_SOLVER_CACHE.clear()
                     _BASE_SEL_SEQ += 1
                     bv = z3.BitVec(f"__mako_bsel_{_BASE_SEL_SEQ}", n.sort().size())
                     _BASE_SEL_BV[skey] = (arr, idx_s, bv)
@@ -282,9 +284,9 @@ def _abstract_base_selects(expr: z3.ExprRef) -> Optional[z3.ExprRef]:
     return _rec(expr)
 
 
-def _conds_to_bv(conds: List[z3.BoolRef]) -> Tuple[z3.BoolRef, ...]:
+def _conds_to_idx(conds: Tuple[z3.BoolRef, ...]) -> Tuple[z3.BoolRef, ...]:
     out: List[z3.BoolRef] = []
-    for c in _flatten_and(tuple(conds)):
+    for c in _flatten_and(conds):
         if not _has_array(c):
             out.append(c)
         else:
@@ -294,9 +296,11 @@ def _conds_to_bv(conds: List[z3.BoolRef]) -> Tuple[z3.BoolRef, ...]:
     return tuple(out)
 
 
-def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
+def _build_disjoint_index(
+    bv_conds: Tuple[z3.BoolRef, ...], idx_conds: Tuple[z3.BoolRef, ...]
+) -> _DisjIndex:
     """Extract sound certified non-wrapping disjoint interval pairs (const & symbolic lengths)."""
-    flat = _flatten_and(bv_conds)
+    flat = _flatten_and(idx_conds)
     const_eqs: Dict[int, int] = {}
     affine_eqs: Dict[int, Tuple[int, int]] = {}
     base_exprs: Dict[int, z3.BitVecRef] = {}
@@ -408,7 +412,7 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
     ptr_ids = {b for (b, _) in pairs.keys()}
     s_idx = z3.SolverFor("QF_BV")
     s_idx.set("timeout", 250)
-    for c in flat:
+    for c in _flatten_and(bv_conds):
         if not z3.is_or(c) and not _mentions_any_id(c, ptr_ids):
             s_idx.add(c)
     return const_eqs, affine_eqs, pairs, base_exprs, s_idx, {}
@@ -525,22 +529,25 @@ def _ranges_disjoint(
     a2: z3.BitVecRef,
     l2: int,
     bv_conds: Tuple[z3.BoolRef, ...],
+    idx_conds: Optional[Tuple[z3.BoolRef, ...]] = None,
 ) -> bool:
     """Sound mod-2^64 interval disjointness test via fast constant check or QF_BV."""
     diff = z3.simplify(a1 - a2)
     if z3.is_bv_value(diff):
         d = diff.as_long()
         return l2 <= d <= ((1 << 64) - l1)
-    if not bv_conds:
+    ic = idx_conds if idx_conds is not None else bv_conds
+    if not bv_conds and not ic:
         return False
-    bvc_key = tuple(c.get_id() for c in bv_conds)
+    bvc_key = tuple(c.get_id() for c in bv_conds) + (-1,) + tuple(c.get_id() for c in ic)
     entry = _DISJOINT_SOLVER_CACHE.get(bvc_key)
     if entry is None:
         if len(_DISJOINT_SOLVER_CACHE) >= 32:
             _DISJOINT_SOLVER_CACHE.clear()
+            _DISJOINT_BSEL_SOLVER_CACHE.clear()
         s = z3.SolverFor("QF_BV")
         s.add(*bv_conds)
-        entry = (s, {}, _build_disjoint_index(bv_conds))
+        entry = (s, {}, _build_disjoint_index(bv_conds, ic))
         _DISJOINT_SOLVER_CACHE[bvc_key] = entry
     s, res_memo, disj_idx = entry
     q_key = (a1.get_id(), l1, a2.get_id(), l2)
@@ -557,22 +564,30 @@ def _ranges_disjoint(
     if _fast_interval_disjoint(qa1_bv, l1, qa2_bv, l2, disj_idx):
         res_memo[q_key] = True
         return True
-    q_diff = (
-        z3.simplify(qa1_bv - qa2_bv)
-        if (qa1_bv.get_id() != a1.get_id() or qa2_bv.get_id() != a2.get_id())
-        else diff
-    )
+    used_bsel = qa1_bv.get_id() != a1.get_id() or qa2_bv.get_id() != a2.get_id()
+    q_diff = z3.simplify(qa1_bv - qa2_bv) if used_bsel else diff
     overlap = z3.Or(z3.ULT(q_diff, bv64(l2)), z3.ULT(-q_diff, bv64(l1)))
     s_idx = disj_idx[4]
     s_idx.push()
     s_idx.add(overlap)
     disj = s_idx.check() == z3.unsat
     s_idx.pop()
-    if not disj:
+    if not disj and not used_bsel:
         s.push()
         s.add(overlap)
         disj = s.check() == z3.unsat
         s.pop()
+    elif not disj and used_bsel:
+        sb = _DISJOINT_BSEL_SOLVER_CACHE.get(bvc_key)
+        if sb is None:
+            sb = z3.SolverFor("QF_BV")
+            sb.set("timeout", 100)
+            sb.add(*ic)
+            _DISJOINT_BSEL_SOLVER_CACHE[bvc_key] = sb
+        sb.push()
+        sb.add(overlap)
+        disj = sb.check() == z3.unsat
+        sb.pop()
     res_memo[q_key] = disj
     return disj
 
@@ -585,9 +600,11 @@ class SymMem:
     writes: Tuple[Tuple[z3.BitVecRef, z3.BitVecRef, int], ...] = ()
     bv_conds: Tuple[z3.BoolRef, ...] = ()
     rodata: Tuple[Tuple[z3.BitVecRef, bytes], ...] = ()
+    idx_conds: Tuple[z3.BoolRef, ...] = ()
 
     def with_conds(self, conds: List[z3.BoolRef]) -> "SymMem":
-        return SymMem(self.base, self.writes, _conds_to_bv(conds), self.rodata)
+        bvc = tuple(c for c in conds if not _has_array(c))
+        return SymMem(self.base, self.writes, bvc, self.rodata, _conds_to_idx(tuple(conds)))
 
     def store(self, addr: z3.BitVecRef, val: z3.BitVecRef, nbytes: int) -> "SymMem":
         return SymMem(
@@ -595,6 +612,7 @@ class SymMem:
             self.writes + ((z3.simplify(addr), val, nbytes),),
             self.bv_conds,
             self.rodata,
+            self.idx_conds,
         )
 
     def load(
@@ -605,8 +623,10 @@ class SymMem:
     ) -> z3.BitVecRef:
         addr_s = z3.simplify(addr)
         bvc = self.bv_conds
+        ic = self.idx_conds or bvc
         if extra_conds:
-            bvc = bvc + _conds_to_bv(extra_conds)
+            bvc = bvc + tuple(c for c in extra_conds if not _has_array(c))
+            ic = ic + _conds_to_idx(tuple(extra_conds))
         maybe_ro: List[Tuple[z3.BitVecRef, bytes]] = []
         for ro_base, ro_bytes in self.rodata:
             diff = z3.simplify(addr_s - ro_base)
@@ -616,7 +636,7 @@ class SymMem:
                     val = int.from_bytes(ro_bytes[d : d + nbytes], "little")
                     return z3.BitVecVal(val, nbytes * 8)
                 continue
-            if _ranges_disjoint(addr_s, nbytes, ro_base, len(ro_bytes), bvc):
+            if _ranges_disjoint(addr_s, nbytes, ro_base, len(ro_bytes), bvc, ic):
                 continue
             qa = _abstract_base_selects(addr_s) if _has_array(addr_s) else addr_s
             if qa is not None:
@@ -639,13 +659,13 @@ class SymMem:
                     break
                 if w_len <= d <= ((1 << 64) - nbytes):
                     continue
-            elif _ranges_disjoint(addr_s, nbytes, w_addr, w_len, bvc):
+            elif _ranges_disjoint(addr_s, nbytes, w_addr, w_len, bvc, ic):
                 continue
             # Potential overlap: materialize sound Z3 array up through write idx.
             arr = self.base
             for j in range(idx + 1):
                 wa, wv, wl = self.writes[j]
-                if not _ranges_disjoint(addr_s, nbytes, wa, wl, bvc):
+                if not _ranges_disjoint(addr_s, nbytes, wa, wl, bvc, ic):
                     arr = _raw_store_le(arr, wa, wv, wl)
             res = _raw_load_le(arr, addr_s, nbytes)
             break
