@@ -294,20 +294,41 @@ def _is_sat(conds: List[z3.BoolRef]) -> bool:
 
 
 def _prove_obligation(
-    name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str
+    name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int = 0
 ) -> None:
     s = z3.SolverFor("QF_AUFBV")
     s.add(z3.Not(prop))
     if emit_dir is not None:
         emit_dir.mkdir(parents=True, exist_ok=True)
-        smt_path = emit_dir / f"{fn_name}__{name}.smt2"
-        smt_path.write_text(s.to_smt2() + "\n(check-sat)\n")
+        safe_fn = fn_name.replace("::", "__").replace("/", "_")
+        smt_path = emit_dir / f"{safe_fn}__{idx:04d}_{name}.smt2"
+        body = s.to_smt2().strip()
+        if not body.endswith("(check-sat)"):
+            body = f"{body}\n(check-sat)"
+        smt_path.write_text(f"(set-logic QF_AUFBV)\n{body}\n")
     res = s.check()
     if res != z3.unsat:
         model_info = ""
         if res == z3.sat:
             model_info = f" counterexample={s.model()}"
         raise AssertionError(f"[{fn_name}] proof obligation '{name}' FAILED ({res}){model_info}")
+
+
+def check_smt2_file(path: Path) -> Tuple[str, str]:
+    """Independently re-verify one SMT-LIB2 certificate with Z3 proof-object construction."""
+    txt = path.read_text()
+    ctx = z3.Context("proof", True)
+    s = z3.SolverFor("QF_AUFBV", ctx=ctx)
+    s.from_string(txt)
+    if len(s.assertions()) == 0:
+        raise AssertionError(f"[{path.name}] SMT2 certificate has zero assertions")
+    res = s.check()
+    if res != z3.unsat:
+        raise AssertionError(f"[{path.name}] SMT2 certificate FAILED ({res})")
+    prf = s.proof()
+    if prf is None or not prf.children() or not z3.is_false(prf.children()[-1]):
+        raise AssertionError(f"[{path.name}] Z3 proof certificate did not derive false")
+    return path.name, prf.decl().name()
 
 
 def _verify_os_shim(func: FuncImage, spec: ProofSpec) -> int:
@@ -524,8 +545,8 @@ def verify_function(
                 z3.Implies(pcond, spec.postcond(entry, ret_st)),
             ))
 
-    for oname, prop in obligations:
-        _prove_obligation(oname, prop, emit_dir, func.name)
+    for oidx, (oname, prop) in enumerate(obligations):
+        _prove_obligation(oname, prop, emit_dir, spec.name, idx=oidx)
 
     return len(obligations)
 

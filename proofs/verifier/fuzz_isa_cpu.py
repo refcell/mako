@@ -1,0 +1,428 @@
+"""Instruction-level random Apple Silicon differential fuzzer covering every decoded opcode."""
+
+from __future__ import annotations
+
+import ctypes
+import random
+import subprocess
+from pathlib import Path
+from typing import Callable, Dict, List, Set, Tuple
+import z3
+
+from aarch64_decode import decode_aarch64
+from aarch64_sem import BV64, MemRegion, SymMem, SymState, bv128, bv64, load_le, step_insn
+from obj_loader import FuncImage, load_object
+from spec_api import mount_rodata
+
+# Every executable AArch64 opcode modeled in aarch64_sem.step_insn (excl. BRK/SVC/BLR).
+REQUIRED_FUZZ_OPS: Set[str] = {
+    "ADC", "ADD_EXT", "ADD_IMM", "ADD_REG", "ADR", "ADRP", "AND_IMM", "AND_REG",
+    "ASRV", "B", "BCAX", "BFM", "BIC_REG", "BL", "B_COND", "CBNZ", "CBZ",
+    "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLZ", "CSEL", "CSINC",
+    "CSINV", "CSNEG", "EON_REG", "EOR3", "EOR_IMM", "EOR_REG", "EXTR",
+    "FMOV_G2V", "FMOV_V2G", "LDP", "LDR", "LDR_LIT", "LSLV", "LSRV", "MADD",
+    "MOVK", "MOVN", "MOVZ", "MSUB", "NOP", "ORN_REG", "ORR_IMM", "ORR_REG",
+    "PRFM_LIT", "RAX1", "RBIT", "RET", "REV", "REV16", "REV32", "RORV",
+    "SBC", "SBFM", "SDIV", "SHA256H", "SHA256H2", "SHA256SU0", "SHA256SU1",
+    "SMULH", "STP", "STR", "SUB_EXT", "SUB_IMM", "SUB_REG", "TBNZ", "TBZ",
+    "UBFM", "UDIV", "UMULH", "VADD", "VAND", "VBIC", "VBIF", "VBIT", "VBSL",
+    "VDUP_G", "VEOR", "VEXT", "VINS_G", "VLDP", "VLDR", "VLDR_LIT", "VMOVI",
+    "VNOT", "VORN", "VORR", "VREV16", "VREV32", "VREV64", "VSTP", "VSTR",
+    "VSUB", "VTBL", "VTBX", "VUMOV", "XAR",
+}
+
+_STATE_SIZE = 256
+_SCRATCH_OFF = 72
+_VREG_OFF = 128
+
+_CONDS = ["eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le"]
+_SHIFTS = ["lsl", "lsr", "asr"]
+_LOG_SHIFTS = ["lsl", "lsr", "asr", "ror"]
+_EXTENDS = ["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"]
+_BITMASKS_64 = [0xFF, 0xFFFF, 0x0F0F0F0F0F0F0F0F, 0x5555555555555555, 0xFFFF0000FFFF0000]
+_BITMASKS_32 = [0xFF, 0xFFFF, 0x0F0F0F0F, 0x55555555, 0xF0F0F0F0]
+
+
+def _wrap_harness(name: str, body_lines: List[str], extra_tail: List[str] | None = None) -> str:
+    """Wrap body in a 256B state harness (x0..x7, flags@64, scratch@72..127, q0..q7@128..255)."""
+    lines = [
+        f"FN_BEGIN {name}",
+        "    stp     x29, x30, [sp, #-32]!",
+        "    stp     x19, x20, [sp, #16]",
+        "    mov     x19, x0",
+        "    add     x8, x19, #72",
+        "    ldp     q0, q1, [x19, #128]",
+        "    ldp     q2, q3, [x19, #160]",
+        "    ldp     q4, q5, [x19, #192]",
+        "    ldp     q6, q7, [x19, #224]",
+        "    ldp     x0, x1, [x19, #0]",
+        "    ldp     x2, x3, [x19, #16]",
+        "    ldp     x4, x5, [x19, #32]",
+        "    ldp     x6, x7, [x19, #48]",
+        "    cmp     x0, x1",
+    ]
+    lines.extend("    " + ln if not ln.startswith((".", "#")) else ln for ln in body_lines)
+    lines.extend([
+        "    cset    x9, mi",
+        "    cset    x10, eq",
+        "    cset    x11, hs",
+        "    cset    x12, vs",
+        "    orr     x13, x12, x11, lsl #1",
+        "    orr     x13, x13, x10, lsl #2",
+        "    orr     x13, x13, x9, lsl #3",
+        "    str     x13, [x19, #64]",
+        "    stp     x0, x1, [x19, #0]",
+        "    stp     x2, x3, [x19, #16]",
+        "    stp     x4, x5, [x19, #32]",
+        "    stp     x6, x7, [x19, #48]",
+        "    stp     q0, q1, [x19, #128]",
+        "    stp     q2, q3, [x19, #160]",
+        "    stp     q4, q5, [x19, #192]",
+        "    stp     q6, q7, [x19, #224]",
+        "    ldp     x19, x20, [sp, #16]",
+        "    ldp     x29, x30, [sp], #32",
+        "    ret",
+    ])
+    if extra_tail:
+        lines.extend(extra_tail)
+    lines.append(f"FN_END {name}")
+    return "\n".join(lines)
+
+
+def _gen_int_alu_body(rng: random.Random, idx: int) -> List[str]:
+    r = lambda: rng.randint(0, 7)
+    c1, c2, c3, c4 = (rng.choice(_CONDS) for _ in range(4))
+    bm64 = rng.choice(_BITMASKS_64)
+    bm32 = rng.choice(_BITMASKS_32)
+    sh = rng.choice(_SHIFTS)
+    lsh = rng.choice(_LOG_SHIFTS)
+    ext1 = rng.choice(_EXTENDS)
+    ext2 = rng.choice(_EXTENDS)
+    amt = rng.randint(1, 31)
+    bf_r = rng.randint(1, 20)
+    bf_w = rng.randint(1, 15)
+    return [
+        "nop",
+        f"add     x{r()}, x{r()}, #{rng.randint(0, 4095)}",
+        f"adds    w{r()}, w{r()}, #{rng.randint(0, 4095)}",
+        f"sub     x{r()}, x{r()}, #{rng.randint(0, 4095)}",
+        f"subs    x{r()}, x{r()}, #{rng.randint(0, 4095)}",
+        f"add     x{r()}, x{r()}, x{r()}, {sh} #{amt}",
+        f"subs    w{r()}, w{r()}, w{r()}, {sh} #{rng.randint(0, 31)}",
+        f"add     x{r()}, x{r()}, w{r()}, {ext1} #{rng.randint(0, 4)}" if not ext1.endswith("x")
+        else f"add     x{r()}, x{r()}, x{r()}, {ext1} #{rng.randint(0, 4)}",
+        f"subs    x{r()}, x{r()}, w{r()}, {ext2} #{rng.randint(0, 4)}" if not ext2.endswith("x")
+        else f"subs    x{r()}, x{r()}, x{r()}, {ext2} #{rng.randint(0, 4)}",
+        f"adcs    x{r()}, x{r()}, x{r()}",
+        f"sbcs    w{r()}, w{r()}, w{r()}",
+        f"ccmp    x{r()}, x{r()}, #{rng.randint(0, 15)}, {c1}",
+        f"ccmp    w{r()}, #{rng.randint(0, 31)}, #{rng.randint(0, 15)}, {c2}",
+        f"ccmn    x{r()}, x{r()}, #{rng.randint(0, 15)}, {c3}",
+        f"ccmn    w{r()}, #{rng.randint(0, 31)}, #{rng.randint(0, 15)}, {c4}",
+        f"movz    x{r()}, #0x{rng.getrandbits(16):x}, lsl #{rng.choice([0, 16, 32, 48])}",
+        f"movn    w{r()}, #0x{rng.getrandbits(16):x}, lsl #{rng.choice([0, 16])}",
+        f"movk    x{r()}, #0x{rng.getrandbits(16):x}, lsl #{rng.choice([0, 16, 32, 48])}",
+        f"and     x{r()}, x{r()}, #0x{bm64:x}",
+        f"orr     w{r()}, w{r()}, #0x{bm32:x}",
+        f"eor     x{r()}, x{r()}, #0x{bm64:x}",
+        f"ands    x{r()}, x{r()}, x{r()}, {lsh} #{amt}",
+        f"bics    w{r()}, w{r()}, w{r()}, {lsh} #{rng.randint(0, 31)}",
+        f"orr     x{r()}, x{r()}, x{r()}, {lsh} #{amt}",
+        f"orn     x{r()}, x{r()}, x{r()}, {lsh} #{amt}",
+        f"eor     x{r()}, x{r()}, x{r()}, {lsh} #{amt}",
+        f"eon     w{r()}, w{r()}, w{r()}, {lsh} #{rng.randint(0, 31)}",
+        f"ubfx    x{r()}, x{r()}, #{bf_r}, #{bf_w}",
+        f"sbfx    x{r()}, x{r()}, #{bf_r}, #{bf_w}",
+        f"bfi     x{r()}, x{r()}, #{bf_r}, #{bf_w}",
+        f"extr    x{r()}, x{r()}, x{r()}, #{rng.randint(0, 63)}",
+        f"lslv    x{r()}, x{r()}, x{r()}",
+        f"lsrv    x{r()}, x{r()}, x{r()}",
+        f"asrv    w{r()}, w{r()}, w{r()}",
+        f"rorv    x{r()}, x{r()}, x{r()}",
+        f"csel    x{r()}, x{r()}, x{r()}, {c1}",
+        f"csinc   x{r()}, x{r()}, x{r()}, {c2}",
+        f"csinv   w{r()}, w{r()}, w{r()}, {c3}",
+        f"csneg   x{r()}, x{r()}, x{r()}, {c4}",
+        f"rbit    x{r()}, x{r()}",
+        f"rev16   x{r()}, x{r()}",
+        f"rev32   x{r()}, x{r()}",
+        f"rev     w{r()}, w{r()}",
+        f"clz     x{r()}, x{r()}",
+        f"madd    x{r()}, x{r()}, x{r()}, x{r()}",
+        f"msub    w{r()}, w{r()}, w{r()}, w{r()}",
+        f"umulh   x{r()}, x{r()}, x{r()}",
+        f"smulh   x{r()}, x{r()}, x{r()}",
+        f"udiv    x{r()}, x{r()}, x{r()}",
+        f"sdiv    x{r()}, x{r()}, x{r()}",
+        f"sdiv    w{r()}, w{r()}, w{r()}",
+    ]
+
+
+def _gen_branch_mem_body(rng: random.Random, idx: int) -> Tuple[List[str], List[str]]:
+    c1 = rng.choice(_CONDS)
+    bit_t = rng.randint(0, 63)
+    lit64 = rng.getrandbits(64)
+    lit32 = rng.getrandbits(32)
+    qlo, qhi = rng.getrandbits(64), rng.getrandbits(64)
+    body = [
+        f"prfm    pldl1keep, .Lflit64_{idx}",
+        f"ldr     x9, .Lflit64_{idx}",
+        f"ldrsw   x10, .Lflit32_{idx}",
+        f"adr     x11, .Lflit64_{idx}",
+        "ldr     x12, [x11]",
+        "eor     x0, x0, x9",
+        "add     x1, x1, x10",
+        "eor     x2, x2, x12",
+        "ADR_PAGE(x11, .Lfuzz_ro)",
+        "ADD_PAGEOFF(x11, .Lfuzz_ro)",
+        "ldr     x12, [x11, #8]",
+        "eor     x3, x3, x12",
+        # Memory modes inside [x8, x8 + 56): uoff, unscaled, pre, post, reg, signed, ldp/stp
+        "stp     x0, x1, [x8, #0]",
+        "ldp     x4, x5, [x8, #0]",
+        "str     x2, [x8, #16]",
+        "ldr     x6, [x8, #16]",
+        "stur    w3, [x8, #24]",
+        "ldursw  x7, [x8, #24]",
+        "mov     x11, x8",
+        "strb    w0, [x11, #32]!",
+        "ldrsb   x12, [x11], #-32",
+        "eor     x4, x4, x12",
+        "mov     x13, #3",
+        "ldr     w14, [x8, x13, lsl #2]",
+        "eor     x5, x5, x14",
+        # Branches: B_COND, CBZ, CBNZ, TBZ, TBNZ, B, BL
+        f"cmp     x0, x1",
+        f"b.{c1}  .Lfbc_{idx}",
+        "add     x0, x0, #13",
+        f"b       .Lfbc_end_{idx}",
+        f".Lfbc_{idx}:",
+        "sub     x0, x0, #7",
+        f".Lfbc_end_{idx}:",
+        f"cbz     x2, .Lfcbz_{idx}",
+        "eor     x2, x2, x3",
+        f".Lfcbz_{idx}:",
+        f"cbnz    w3, .Lfcbnz_{idx}",
+        "add     x3, x3, #19",
+        f".Lfcbnz_{idx}:",
+        f"tbz     x4, #{bit_t}, .Lftbz_{idx}",
+        "add     x4, x4, #3",
+        f".Lftbz_{idx}:",
+        f"tbnz    x5, #{rng.randint(0, 63)}, .Lftbnz_{idx}",
+        "sub     x5, x5, #5",
+        f".Lftbnz_{idx}:",
+        "bl      SYM(fuzz_helper_mix)",
+        f"ldr     q7, .Lfqlit_{idx}",
+        "eor     v0.16b, v0.16b, v7.16b",
+    ]
+    tail = [
+        ".p2align 4",
+        f".Lfqlit_{idx}:",
+        f"    .quad 0x{qlo:016x}, 0x{qhi:016x}",
+        f".Lflit64_{idx}:",
+        f"    .quad 0x{lit64:016x}",
+        f".Lflit32_{idx}:",
+        f"    .word 0x{lit32:08x}",
+    ]
+    return body, tail
+
+
+def _gen_neon_crypto_body(rng: random.Random) -> List[str]:
+    v = lambda: rng.randint(0, 7)
+    r = lambda: rng.randint(0, 7)
+    ext_imm = rng.randint(0, 15)
+    xar_imm = rng.randint(0, 63)
+    movi_b = rng.getrandbits(8)
+    return [
+        # SIMD load/store pair & single into scratch [x8..x8+55]
+        "stp     q0, q1, [x8, #0]",
+        "ldp     q2, q3, [x8, #0]",
+        "str     q4, [x8, #32]",
+        "ldr     q5, [x8, #32]",
+        "str     d6, [x8, #48]",
+        "ldr     d7, [x8, #48]",
+        # Bitwise NEON
+        f"and     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"bic     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"orr     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"orn     v{v()}.8b, v{v()}.8b, v{v()}.8b",
+        f"eor     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"bsl     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"bit     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"bif     v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"not     v{v()}.16b, v{v()}.16b",
+        f"rev64   v{v()}.16b, v{v()}.16b",
+        f"rev32   v{v()}.16b, v{v()}.16b",
+        f"rev16   v{v()}.16b, v{v()}.16b",
+        f"ext     v{v()}.16b, v{v()}.16b, v{v()}.16b, #{ext_imm}",
+        f"tbl     v{v()}.16b, {{v0.16b, v1.16b}}, v{v()}.16b",
+        f"tbx     v{v()}.16b, {{v2.16b, v3.16b, v4.16b}}, v{v()}.16b",
+        f"add     v{v()}.4s, v{v()}.4s, v{v()}.4s",
+        f"sub     v{v()}.2d, v{v()}.2d, v{v()}.2d",
+        # GPR <-> SIMD
+        f"fmov    d{v()}, x{r()}",
+        f"fmov    x{r()}, d{v()}",
+        f"fmov    v{v()}.d[1], x{r()}",
+        f"fmov    x{r()}, v{v()}.d[1]",
+        f"ins     v{v()}.s[{rng.randint(0, 3)}], w{r()}",
+        f"umov    w{r()}, v{v()}.h[{rng.randint(0, 7)}]",
+        f"dup     v{v()}.2d, x{r()}",
+        f"movi    v{v()}.16b, #0x{movi_b:x}",
+        # ARMv8.2 SHA3 + SHA256
+        f"eor3    v{v()}.16b, v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"bcax    v{v()}.16b, v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"rax1    v{v()}.2d, v{v()}.2d, v{v()}.2d",
+        f"xar     v{v()}.2d, v{v()}.2d, v{v()}.2d, #{xar_imm}",
+        "sha256h   q0, q1, v2.4s",
+        "sha256h2  q1, q3, v2.4s",
+        "sha256su0 v4.4s, v5.4s",
+        "sha256su1 v4.4s, v6.4s, v7.4s",
+    ]
+
+
+def _eval_concrete_with_calls(
+    func: FuncImage,
+    all_funcs: Dict[str, FuncImage],
+    state_bytes: bytes,
+    seen_ops: Set[str],
+) -> bytes:
+    """Execute func concretely under our Z3 operational semantics, recording every decoded op."""
+    base = 0x10000
+    sp0 = bv64(0x70000000)
+    regs = {r: bv64(0) for r in range(31)}
+    regs[0] = bv64(base)
+    vregs = {r: bv128(0) for r in range(32)}
+    mem = SymMem(z3.K(BV64, z3.BitVecVal(0, 8)))
+    for i, b in enumerate(state_bytes):
+        mem = mem.store(bv64(base + i), z3.BitVecVal(b, 8), 1)
+    st = SymState(
+        regs=regs, sp=sp0,
+        n=z3.BoolVal(False), z=z3.BoolVal(False),
+        c=z3.BoolVal(False), v=z3.BoolVal(False),
+        mem=mem, pc=func.start_addr, path_conds=[],
+        regions=[MemRegion("state", bv64(base), bv64(len(state_bytes)), writable=True)],
+        stack_top=sp0, stack_limit=256, vregs=vregs,
+    )
+    ro_regions = mount_rodata(st, func, concrete_base=0x01000000)
+    st.regions.extend(ro_regions)
+    st.sync_mem_conds()
+
+    def _run_callee(cst: SymState, target: str, obs: list) -> None:
+        callee = all_funcs[target]
+        saved_pc = cst.pc
+        cst.pc = callee.start_addr
+        for _ in range(200):
+            w, rel = callee.insns[cst.pc]
+            ins = decode_aarch64(w, cst.pc)
+            seen_ops.add(ins.op)
+            nxts = step_insn(cst, ins, rel, callee, None, obs)
+            if nxts and nxts[0][0] == "ret":
+                cst.pc = saved_pc
+                return
+            cst = nxts[0][1]
+        raise AssertionError(f"callee {target} exceeded concrete step bound")
+
+    obligations: list = []
+    for _ in range(2000):
+        word, reloc = func.insns[st.pc]
+        insn = decode_aarch64(word, st.pc)
+        seen_ops.add(insn.op)
+        nexts = step_insn(st, insn, reloc, func, _run_callee, obligations)
+        if nexts and nexts[0][0] == "ret":
+            ret_st = nexts[0][1]
+            out = bytearray()
+            for off in range(0, _STATE_SIZE, 8):
+                val = z3.simplify(load_le(ret_st.mem, bv64(base + off), 8)).as_long()
+                out.extend(val.to_bytes(8, "little"))
+            return bytes(out)
+        chosen = None
+        for _, cand in nexts:
+            if not cand.path_conds:
+                chosen = cand
+                break
+            s = z3.SolverFor("QF_BV")
+            s.add(*cand.path_conds)
+            if s.check() == z3.sat:
+                chosen = cand
+                break
+        if chosen is None:
+            raise AssertionError(f"fuzz concrete execution dead-ended in {func.name}")
+        st = chosen
+    raise AssertionError(f"fuzz concrete execution exceeded step bound in {func.name}")
+
+
+def run_isa_opcode_fuzzer(
+    td: Path, include_dir: Path, rng: random.Random, rounds: int = 3
+) -> Tuple[int, int]:
+    """Generate random instruction blocks covering 100% of opcodes and fuzz against real CPU."""
+    asm_parts = [
+        '#include "mako/abi.inc"',
+        "FN_BEGIN fuzz_helper_mix",
+        "    eor     x0, x0, x1, ror #7",
+        "    add     x0, x0, #0x42",
+        "    ret",
+        "FN_END fuzz_helper_mix",
+    ]
+    fn_names: List[str] = []
+    for i in range(rounds):
+        n_alu = f"fuzz_alu_{i}"
+        asm_parts.append(_wrap_harness(n_alu, _gen_int_alu_body(rng, i)))
+        fn_names.append(n_alu)
+
+        n_bm = f"fuzz_bmem_{i}"
+        bm_body, bm_tail = _gen_branch_mem_body(rng, i)
+        asm_parts.append(_wrap_harness(n_bm, bm_body, bm_tail))
+        fn_names.append(n_bm)
+
+        n_nc = f"fuzz_neon_{i}"
+        asm_parts.append(_wrap_harness(n_nc, _gen_neon_crypto_body(rng)))
+        fn_names.append(n_nc)
+
+    asm_parts.extend([
+        "SECTION_RODATA",
+        ".p2align 3",
+        ".Lfuzz_ro:",
+        "    .quad 0x13579bdf2468ace0",
+        "    .quad 0xfedcba9876543210",
+    ])
+
+    src = td / "isa_fuzz.S"
+    obj = td / "isa_fuzz.o"
+    dylib = td / "libisa_fuzz.dylib"
+    src.write_text("\n\n".join(asm_parts) + "\n")
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto",
+        f"-I{include_dir}", "-c", str(src), "-o", str(obj),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])
+    lib = ctypes.CDLL(str(dylib))
+    funcs = load_object(obj)
+
+    edge_vals = [
+        0, 1, (1 << 64) - 1, 1 << 63, (1 << 63) - 1,
+        0x80000000, 0x7FFFFFFF, 0xFFFFFFFF,
+    ]
+    seen_ops: Set[str] = set()
+    checks = 0
+    for fn_name in fn_names:
+        c_fn: Callable = getattr(lib, fn_name)
+        c_fn.argtypes = [ctypes.c_char_p]
+        for trial in range(4):
+            buf = bytearray(_STATE_SIZE)
+            for j in range(8):
+                val = edge_vals[(trial + j) % len(edge_vals)] if trial == 0 else rng.getrandbits(64)
+                buf[j * 8 : (j + 1) * 8] = val.to_bytes(8, "little")
+            for k in range(_SCRATCH_OFF, _STATE_SIZE):
+                buf[k] = rng.getrandbits(8)
+            hw_buf = ctypes.create_string_buffer(bytes(buf), _STATE_SIZE)
+            c_fn(hw_buf)
+            sem_out = _eval_concrete_with_calls(funcs[fn_name], funcs, bytes(buf), seen_ops)
+            assert hw_buf.raw == sem_out, (
+                f"ISA fuzz mismatch in {fn_name} trial={trial}:\n"
+                f"  hw ={hw_buf.raw.hex()}\n  sem={sem_out.hex()}"
+            )
+            checks += 1
+
+    missing_ops = sorted(REQUIRED_FUZZ_OPS - seen_ops)
+    assert not missing_ops, f"ISA fuzzer missed opcodes: {missing_ops}"
+    return checks, len(seen_ops)

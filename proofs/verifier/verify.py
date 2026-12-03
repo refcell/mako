@@ -24,6 +24,7 @@ sys.dont_write_bytecode = True
 VERIFIER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = VERIFIER_DIR.parent.parent
 CACHE_PATH = REPO_ROOT / ".cache" / "verify" / "cache.json"
+SMT2_DIR = REPO_ROOT / ".cache" / "verify" / "smt2"
 CACHE_VERSION = "mako-verify-cache-v1"
 if str(VERIFIER_DIR) not in sys.path:
     sys.path.insert(0, str(VERIFIER_DIR))
@@ -33,6 +34,7 @@ from obj_loader import FuncImage, load_object  # noqa: E402
 from obj_loader import Reloc, RodataSection  # noqa: E402
 from spec_api import (  # noqa: E402
     check_contract_cycles,
+    check_smt2_file,
     direct_call_targets,
     get_contract_registry,
     get_registry,
@@ -256,6 +258,137 @@ def _run_pipe_worker(specs_root_str: str) -> int:
     return 0
 
 
+def _worker_check_smt2(path_str: str) -> Tuple[str, str]:
+    return check_smt2_file(Path(path_str))
+
+
+def _run_smt2_pipe_worker() -> int:
+    for line in sys.stdin:
+        p = line.strip()
+        if not p:
+            continue
+        try:
+            fname, rule = check_smt2_file(Path(p))
+            resp: Dict[str, Any] = {"ok": True, "name": fname, "rule": rule}
+        except Exception as exc:  # noqa: BLE001
+            resp = {"ok": False, "error": str(exc)}
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+def _check_smt2_dir(smt2_dir: Path, flt: str, jobs_arg: int, verbose: bool) -> int:
+    t0 = time.monotonic()
+    if not smt2_dir.exists():
+        print(f"verify: FAIL — SMT2 directory not found: {smt2_dir}", file=sys.stderr)
+        return 1
+    all_files = sorted(smt2_dir.glob("*.smt2"))
+    safe_flt = flt.replace("::", "__") if flt else ""
+    files = [p for p in all_files if (not safe_flt or safe_flt in p.name)]
+    if not files:
+        print(f"verify: FAIL — no .smt2 certificates found in {smt2_dir}", file=sys.stderr)
+        return 1
+    manifest_path = smt2_dir / "manifest.json"
+    if not safe_flt and manifest_path.exists():
+        try:
+            exp = int(json.loads(manifest_path.read_text()).get("expected_files", -1))
+        except (OSError, ValueError):
+            exp = -1
+        if exp >= 0 and len(files) != exp:
+            print(
+                f"verify: FAIL — SMT2 certificate count mismatch ({len(files)} != {exp})",
+                file=sys.stderr,
+            )
+            return 1
+    # LPT by file size descending so largest SMT2 benchmarks start first.
+    ordered = sorted(files, key=lambda p: p.stat().st_size, reverse=True)
+    cpu_cnt = os.cpu_count() or 1
+    req_jobs = cpu_cnt if jobs_arg <= 0 else max(1, jobs_arg)
+    n_workers = min(req_jobs, len(ordered))
+    checked = 0
+    try:
+        if n_workers <= 1:
+            for p in ordered:
+                fname, rule = check_smt2_file(p)
+                checked += 1
+                if verbose:
+                    print(f"  CERTIFIED {fname} (proof={rule})")
+        else:
+            try:
+                ctx = mp.get_context("spawn")
+                with ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx) as pool:
+                    futs = [pool.submit(_worker_check_smt2, str(p)) for p in ordered]
+                    for fut in as_completed(futs):
+                        fname, rule = fut.result()
+                        checked += 1
+                        if verbose:
+                            print(f"  CERTIFIED {fname} (proof={rule})")
+            except (PermissionError, OSError):
+                work_q: queue.Queue[Path] = queue.Queue()
+                for p in ordered:
+                    work_q.put(p)
+                lock = threading.Lock()
+                first_err: List[str] = []
+                env = dict(os.environ)
+                env["PYTHONDONTWRITEBYTECODE"] = "1"
+                cmd = [sys.executable, str(Path(__file__).resolve()), "--smt2-worker"]
+
+                def _drv() -> None:
+                    nonlocal checked
+                    proc = subprocess.Popen(
+                        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env,
+                    )
+                    assert proc.stdin is not None and proc.stdout is not None
+                    try:
+                        while True:
+                            with lock:
+                                if first_err:
+                                    break
+                            try:
+                                p = work_q.get_nowait()
+                            except queue.Empty:
+                                break
+                            proc.stdin.write(str(p) + "\n")
+                            proc.stdin.flush()
+                            line = proc.stdout.readline()
+                            if not line:
+                                with lock:
+                                    first_err.append(f"smt2 worker exited on {p.name}")
+                                break
+                            resp = json.loads(line)
+                            if not resp.get("ok"):
+                                with lock:
+                                    first_err.append(resp.get("error", f"failed on {p.name}"))
+                                break
+                            with lock:
+                                checked += 1
+                                if verbose:
+                                    print(f"  CERTIFIED {resp['name']} (proof={resp['rule']})")
+                    finally:
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                        proc.wait()
+
+                threads = [threading.Thread(target=_drv, daemon=True) for _ in range(n_workers)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+                if first_err:
+                    raise AssertionError(first_err[0])
+    except (AssertionError, RuntimeError, ValueError, z3.Z3Exception) as exc:
+        print(f"verify: CHECK-SMT2 FAIL — {exc}", file=sys.stderr)
+        return 1
+    dt = time.monotonic() - t0
+    print(
+        f"verify: CHECK-SMT2 PASS — {checked}/{len(ordered)} SMT-LIB2 proof certificates "
+        f"verified UNSAT with Z3 proof objects, {dt:.2f}s"
+    )
+    return 0
+
+
 def _run_pipe_pool(
     ordered: List[str],
     funcs: Dict[str, FuncImage],
@@ -327,6 +460,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="mako AArch64 formal verifier")
     ap.add_argument("--filter", default="", help="Only run specs containing substring")
     ap.add_argument("--emit-smt2", action="store_true", help="Emit .smt2 proof files")
+    ap.add_argument(
+        "--check-smt2", action="store_true", help="Re-verify emitted .smt2 proof certificates"
+    )
+    ap.add_argument(
+        "--smt2-dir", default="", help="Directory for --emit-smt2 / --check-smt2 files"
+    )
     ap.add_argument("--verbose", "-v", action="store_true", help="Per-function details")
     ap.add_argument(
         "--jobs", "-j", type=int, default=0, help="Worker processes (0 = CPU count)"
@@ -334,9 +473,15 @@ def main() -> int:
     ap.add_argument("--no-cache", action="store_true", help="Bypass incremental proof cache")
     ap.add_argument("--clear-cache", action="store_true", help="Delete proof cache first")
     ap.add_argument("--worker", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--smt2-worker", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.worker:
         return _run_pipe_worker(args.worker)
+    if args.smt2_worker:
+        return _run_smt2_pipe_worker()
+    smt2_dir = Path(args.smt2_dir) if args.smt2_dir else SMT2_DIR
+    if args.check_smt2 and not args.emit_smt2:
+        return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)
 
     if args.clear_cache and CACHE_PATH.exists():
         CACHE_PATH.unlink()
@@ -373,7 +518,10 @@ def main() -> int:
         print(f"verify: FAIL — {exc}", file=sys.stderr)
         return 1
 
-    emit_dir = (REPO_ROOT / ".cache" / "verify") if args.emit_smt2 else None
+    emit_dir = smt2_dir if args.emit_smt2 else None
+    if emit_dir is not None and not args.filter and emit_dir.exists():
+        for old_smt in emit_dir.glob("*.smt2"):
+            old_smt.unlink()
     use_cache = (not args.no_cache) and (emit_dir is None)
     cache_entries = _load_cache(CACHE_PATH)
     file_memo: Dict[Path, str] = {}
@@ -481,6 +629,16 @@ def main() -> int:
         f"{total_obligations} SMT obligations UNSAT{cache_note}, {spec_files} spec modules, "
         f"0 unproven shortcuts, {dt_total:.2f}s"
     )
+    if emit_dir is not None and not args.filter:
+        expected_smt2 = sum(
+            results[n][0] for n in selected if not specs[n].os_boundary_shim
+        )
+        emit_dir.mkdir(parents=True, exist_ok=True)
+        (emit_dir / "manifest.json").write_text(
+            json.dumps({"expected_files": expected_smt2}, indent=2) + "\n"
+        )
+    if args.check_smt2:
+        return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)
     return 0
 
 

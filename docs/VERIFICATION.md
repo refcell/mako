@@ -46,7 +46,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
 5. **100% Coverage Gate (`proofs/verifier/verify.py`):**
    Fails if ANY compiled global text symbol lacks a spec, or if any spec has no matching
    compiled symbol. Passing `--emit-smt2` exports standalone standard SMT-LIB2 obligations
-   into `.cache/verify/`.
+   into `.cache/verify/smt2/` with a `manifest.json`, and `--check-smt2` independently re-verifies
+   every `.smt2` certificate in isolated `z3.Context("proof", True)` workers asserting explicit
+   Z3 proof objects deriving `false`.
    Verification runs in parallel across CPU cores (`ProcessPoolExecutor` with an automatic
    stdio pipe-worker fallback for restricted sandboxes) using Longest-Processing-Time (LPT)
    scheduling and a sound SHA-256 incremental proof cache (`.cache/verify/cache.json`) keyed
@@ -60,8 +62,8 @@ The TCB consists of:
 - The minimal OS syscall shims (`src/arch/aarch64/os_darwin.S`, `os_linux.S`), which are
   verified to contain at most 8 instructions of pure constant setup + OS branch/syscall.
 
-To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py`)
-links the compiled assembly into a native shared library and differentially tests our formal
-AArch64 operational semantics directly against real Apple Silicon hardware execution on
-randomized inputs. The `verifier` lane continuously expands this CPU differential suite to
-cover every newly added instruction family (NEON, SHA3, AES, atomics, etc.).
+To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
+`fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
+our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
+across randomized + boundary inputs covering 100% of executable decoded opcodes (100 opcodes,
+GPRs, NZCV flags, memory modes, rodata, NEON/SIMD, and ARMv8.2 SHA3/SHA256).

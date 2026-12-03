@@ -298,12 +298,12 @@ def decode_aarch64(w: int, pc: int) -> Insn:
     if (w & 0x5FE0FC00) in (
         0x5AC00000, 0x5AC00400, 0x5AC00800, 0x5AC00C00, 0x5AC01000,
     ):
+        sf = (w >> 31) & 1
         code = (w >> 10) & 0x3F
-        names = {0: "RBIT", 1: "REV16", 2: "REV32", 3: "REV", 4: "CLZ"}
-        return Insn(
-            op=names[code], sf=(w >> 31) & 1, rd=w & 0x1F,
-            rn=(w >> 5) & 0x1F, raw=w,
-        )
+        if code == 3 and sf == 0:
+            raise ValueError(f"unallocated 32-bit REV code=3 word=0x{w:08x}")
+        names = {0: "RBIT", 1: "REV16", 2: ("REV32" if sf else "REV"), 3: "REV", 4: "CLZ"}
+        return Insn(op=names[code], sf=sf, rd=w & 0x1F, rn=(w >> 5) & 0x1F, raw=w)
 
     # Data-processing 2-source: UDIV / SDIV / LSLV / LSRV / ASRV / RORV
     if (w & 0x5FE00000) == 0x1AC00000:

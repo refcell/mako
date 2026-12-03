@@ -29,9 +29,11 @@ from aarch64_sem import (  # noqa: E402
     store_le,
 )
 from obj_loader import load_object  # noqa: E402
+from fuzz_isa_cpu import run_isa_opcode_fuzzer  # noqa: E402
 from spec_api import (  # noqa: E402
     ProofSpec,
     check_contract_cycles,
+    check_smt2_file,
     contract_return,
     mount_rodata,
     verify_function,
@@ -647,6 +649,48 @@ def _test_contract_registry(td: Path) -> int:
     return checks
 
 
+def _test_smt2_certificates(td: Path, u256_funcs: dict) -> int:
+    """Verify SMT-LIB2 emission + standalone Z3 proof-object checking (positive & fail-closed)."""
+    smt_dir = td / "smt2_certs"
+    n_obs = verify_function(
+        u256_funcs["mako_bswap64"],
+        ProofSpec(
+            name="mako_bswap64",
+            postcond=lambda e, r: r.regs[0] == z3.Concat(
+                *[z3.Extract(i * 8 + 7, i * 8, e.regs[0]) for i in range(8)]
+            ),
+        ),
+        emit_dir=smt_dir,
+    )
+    certs = sorted(smt_dir.glob("*.smt2"))
+    assert len(certs) == n_obs >= 2, f"expected {n_obs} smt2 certs, got {len(certs)}"
+    for cert in certs:
+        _, rule = check_smt2_file(cert)
+        assert rule, "empty Z3 proof rule"
+    # Fail-closed: tampered SAT certificate must be rejected!
+    bad_sat = smt_dir / "bad_sat.smt2"
+    bad_sat.write_text(
+        "(set-logic QF_AUFBV)\n(declare-fun x () (_ BitVec 64))\n"
+        "(assert (= x x))\n(check-sat)\n"
+    )
+    sat_rejected = False
+    try:
+        check_smt2_file(bad_sat)
+    except AssertionError:
+        sat_rejected = True
+    assert sat_rejected, "SAT .smt2 certificate was NOT rejected!"
+    # Fail-closed: empty certificate with zero assertions must be rejected!
+    bad_empty = smt_dir / "bad_empty.smt2"
+    bad_empty.write_text("(set-logic QF_AUFBV)\n(check-sat)\n")
+    empty_rejected = False
+    try:
+        check_smt2_file(bad_empty)
+    except AssertionError:
+        empty_rejected = True
+    assert empty_rejected, "empty .smt2 certificate was NOT rejected!"
+    return len(certs) + 2
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -741,9 +785,14 @@ def main() -> int:
             + _test_neon_simd(Path(td), rng)
             + _test_armv82_crypto(Path(td), rng)
             + _test_contract_registry(Path(td))
+            + _test_smt2_certificates(Path(td), u256_funcs)
         )
-    total = 64 + extra
-    print(f"verify-selftest: PASS ({total} randomized hardware-vs-semantics differential checks)")
+        fuzz_checks, fuzz_ops = run_isa_opcode_fuzzer(Path(td), REPO_ROOT / "include", rng)
+    total = 64 + extra + fuzz_checks
+    print(
+        f"verify-selftest: PASS ({total} hardware-vs-semantics checks, "
+        f"{fuzz_ops} opcodes fuzzed on hardware)"
+    )
     return 0
 
 
