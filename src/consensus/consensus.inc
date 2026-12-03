@@ -293,4 +293,34 @@
 #define PATTR_EPOCH_NUM              56
 #define PATTR_SIZE                   64
 
+/* Consensus Engine driver state machine (576 bytes, 8-byte aligned). */
+#define ENG_UNSAFE_HEAD              0
+#define ENG_LOCAL_SAFE_HEAD          128
+#define ENG_SAFE_HEAD                256
+#define ENG_FINALIZED_HEAD           384
+#define ENG_PAYLOAD_ID               512
+#define ENG_PHASE                    520
+#define ENG_EL_SYNC_DONE             528
+#define ENG_NEED_RESET               536
+#define ENG_BUILD_IS_SAFE            544
+#define ENG_L1_FINALIZED_NUM         552
+#define ENG_SIZE                     576
+
+#define MAKO_ENG_IDLE                0
+#define MAKO_ENG_BUILDING            1
+#define MAKO_ENG_INSERTING           2
+#define MAKO_ENG_COMMITTING          3
+#define MAKO_ENG_RESETTING           4
+
+#define MAKO_ENG_STATUS_VALID        0
+#define MAKO_ENG_STATUS_INVALID      1
+#define MAKO_ENG_STATUS_SYNCING      2
+#define MAKO_ENG_STATUS_ACCEPTED     3
+
+/* ForkchoiceState (96 bytes, 8-byte aligned). */
+#define FCU_HEAD_HASH                0
+#define FCU_SAFE_HASH                32
+#define FCU_FINALIZED_HASH           64
+#define FCU_SIZE                     96
+
 #endif /* MAKO_CONSENSUS_INC */
