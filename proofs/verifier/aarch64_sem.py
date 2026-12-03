@@ -66,7 +66,13 @@ def _rodata_z3_array(data: bytes) -> z3.ArrayRef:
     return arr
 
 _Span = Tuple[int, int, int]  # (base_expr_id, signed_lo, signed_hi), non-wrapping
-_DisjIndex = Tuple[Dict[int, int], Dict[Tuple[int, int], List[Tuple[int, int, int, int]]]]
+_DisjIndex = Tuple[
+    Dict[int, int],
+    Dict[Tuple[int, int], List[Tuple[int, int, int, int]]],
+    Dict[int, z3.BitVecRef],
+    z3.Solver,
+    Dict[Tuple[int, int, int, int], bool],
+]
 _DisjEntry = Tuple[z3.Solver, Dict[Tuple[int, int, int, int], bool], _DisjIndex]
 _DISJOINT_SOLVER_CACHE: Dict[Tuple[int, ...], _DisjEntry] = {}
 
@@ -120,10 +126,36 @@ def _as_ule_pair(cond: z3.ExprRef) -> Optional[Tuple[z3.ExprRef, z3.ExprRef]]:
     return None
 
 
+def _flatten_and(conds: Tuple[z3.BoolRef, ...]) -> List[z3.BoolRef]:
+    flat: List[z3.BoolRef] = []
+    stack = list(reversed(conds))
+    while stack:
+        c = stack.pop()
+        if z3.is_and(c):
+            stack.extend(reversed(c.children()))
+        else:
+            flat.append(c)
+    return flat
+
+
+def _collect_add_terms(expr: z3.ExprRef) -> List[z3.ExprRef]:
+    terms: List[z3.ExprRef] = []
+    stack = [expr]
+    while stack:
+        cur = stack.pop()
+        if z3.is_app(cur) and cur.decl().kind() == z3.Z3_OP_BADD and cur.num_args() == 2:
+            stack.append(cur.arg(1))
+            stack.append(cur.arg(0))
+        else:
+            terms.append(cur)
+    return terms
+
+
 def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
     """Extract sound certified non-wrapping disjoint interval pairs directly from bv_conds."""
+    flat = _flatten_and(bv_conds)
     const_eqs: Dict[int, int] = {}
-    for c in bv_conds:
+    for c in flat:
         if z3.is_eq(c):
             a, b = c.arg(0), c.arg(1)
             if z3.is_bv_value(b) and not z3.is_bv_value(a):
@@ -133,7 +165,16 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
     nonwrap: set[_Span] = set()
     low_bound: Dict[int, int] = {}
     high_bound: Dict[int, int] = {}
-    for c in bv_conds:
+    base_exprs: Dict[int, z3.BitVecRef] = {}
+    def _record_base(expr: z3.ExprRef) -> Optional[Tuple[int, int]]:
+        res = _split_base_off(expr, const_eqs)
+        if res is not None and res[0] not in base_exprs:
+            for t in _collect_add_terms(expr):
+                if t.get_id() == res[0]:
+                    base_exprs[res[0]] = t
+                    break
+        return res
+    for c in flat:
         ule = _as_ule_pair(c)
         if ule is None:
             continue
@@ -142,12 +183,14 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
         if cl is not None and cr is None:
             bid = rhs.get_id()
             low_bound[bid] = max(low_bound.get(bid, 0), cl)
+            base_exprs.setdefault(bid, rhs)
         elif cr is not None and cl is None:
             bid = lhs.get_id()
             high_bound[bid] = min(high_bound.get(bid, (1 << 64) - 1), cr)
+            base_exprs.setdefault(bid, lhs)
         else:
-            s1 = _split_base_off(lhs, const_eqs)
-            s2 = _split_base_off(rhs, const_eqs)
+            s1 = _record_base(lhs)
+            s2 = _record_base(rhs)
             if s1 is not None and s2 is not None and s1[0] == s2[0] and s1[1] <= s2[1]:
                 nonwrap.add((s1[0], s1[1], s2[1]))
     def _is_nonwrap(bid: int, lo: int, hi: int) -> bool:
@@ -167,14 +210,14 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
         if _is_nonwrap(b1, lo1, hi1) and _is_nonwrap(b2, lo2, hi2):
             pairs.setdefault((b1, b2), []).append((lo1, hi1, lo2, hi2))
             pairs.setdefault((b2, b1), []).append((lo2, hi2, lo1, hi1))
-    for c in bv_conds:
+    for c in flat:
         if not z3.is_or(c) or c.num_args() != 2:
             continue
         u1, u2 = _as_ule_pair(c.arg(0)), _as_ule_pair(c.arg(1))
         if u1 is None or u2 is None:
             continue
-        a_hi, b_lo = _split_base_off(u1[0], const_eqs), _split_base_off(u1[1], const_eqs)
-        b_hi, a_lo = _split_base_off(u2[0], const_eqs), _split_base_off(u2[1], const_eqs)
+        a_hi, b_lo = _record_base(u1[0]), _record_base(u1[1])
+        b_hi, a_lo = _record_base(u2[0]), _record_base(u2[1])
         if None in (a_hi, b_lo, b_hi, a_lo):
             continue
         assert a_hi and b_lo and b_hi and a_lo
@@ -187,25 +230,76 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
             for sp_id, lb in low_bound.items():
                 if sp_id != b_lo_id and lb >= 0x10000000:
                     _add_pair(b_lo_id, 0, ro_len, sp_id, -0x08000000, 0)
-    return const_eqs, pairs
+    # Pure index-bound solver (no pointer Or-clauses) for fast base-canceled checks.
+    s_idx = z3.SolverFor("QF_BV")
+    s_idx.set("timeout", 25)
+    for c in flat:
+        if not z3.is_or(c):
+            s_idx.add(c)
+    return const_eqs, pairs, base_exprs, s_idx, {}
+
+
+def _find_base_and_off(
+    expr: z3.BitVecRef, const_eqs: Dict[int, int], base_exprs: Dict[int, z3.BitVecRef]
+) -> Optional[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]:
+    """Return (base_id, const_offset_or_None, sym_offset_or_None) if expr is base + offset."""
+    lin = _split_base_off(expr, const_eqs)
+    if lin is not None and lin[0] in base_exprs:
+        return lin[0], lin[1], None
+    for term in _collect_add_terms(expr):
+        tid = term.get_id()
+        if tid in base_exprs:
+            off = z3.simplify(expr - base_exprs[tid])
+            if z3.is_bv_value(off):
+                return tid, _as_s64(off.as_long()), None
+            return tid, None, off
+    return None
+
+
+def _in_span_offset(
+    off_c: Optional[int],
+    off_sym: Optional[z3.BitVecRef],
+    length: int,
+    lo: int,
+    hi: int,
+    s_idx: z3.Solver,
+    span_memo: Dict[Tuple[int, int, int, int], bool],
+) -> bool:
+    if off_c is not None:
+        return lo <= off_c and off_c + length <= hi
+    if off_sym is None or hi - lo < length:
+        return False
+    key = (off_sym.get_id(), length, lo, hi)
+    cached = span_memo.get(key)
+    if cached is not None:
+        return cached
+    shifted = z3.simplify(off_sym - bv64(lo)) if lo != 0 else off_sym
+    s_idx.push()
+    s_idx.add(z3.UGT(shifted, bv64((hi - lo) - length)))
+    ok = s_idx.check() == z3.unsat
+    s_idx.pop()
+    span_memo[key] = ok
+    return ok
 
 
 def _fast_interval_disjoint(
     a1: z3.BitVecRef, l1: int, a2: z3.BitVecRef, l2: int, idx: _DisjIndex
 ) -> bool:
-    const_eqs, pairs = idx
+    const_eqs, pairs, base_exprs, s_idx, span_memo = idx
     if not pairs:
         return False
-    s1 = _split_base_off(a1, const_eqs)
-    s2 = _split_base_off(a2, const_eqs)
-    if s1 is None or s2 is None:
+    r1 = _find_base_and_off(a1, const_eqs, base_exprs)
+    r2 = _find_base_and_off(a2, const_eqs, base_exprs)
+    if r1 is None or r2 is None:
         return False
-    cands = pairs.get((s1[0], s2[0]))
+    cands = pairs.get((r1[0], r2[0]))
     if not cands:
         return False
-    o1, o2 = s1[1], s2[1]
     for lo1, hi1, lo2, hi2 in cands:
-        if lo1 <= o1 and o1 + l1 <= hi1 and lo2 <= o2 and o2 + l2 <= hi2:
+        if (
+            _in_span_offset(r1[1], r1[2], l1, lo1, hi1, s_idx, span_memo)
+            and _in_span_offset(r2[1], r2[2], l2, lo2, hi2, s_idx, span_memo)
+        ):
             return True
     return False
 
@@ -241,11 +335,17 @@ def _ranges_disjoint(
     if _fast_interval_disjoint(a1, l1, a2, l2, disj_idx):
         res_memo[q_key] = True
         return True
-    overlap = z3.Or(z3.ULT(a1 - a2, bv64(l2)), z3.ULT(a2 - a1, bv64(l1)))
-    s.push()
-    s.add(overlap)
-    disj = s.check() == z3.unsat
-    s.pop()
+    overlap = z3.Or(z3.ULT(diff, bv64(l2)), z3.ULT(-diff, bv64(l1)))
+    s_idx = disj_idx[3]
+    s_idx.push()
+    s_idx.add(overlap)
+    disj = s_idx.check() == z3.unsat
+    s_idx.pop()
+    if not disj:
+        s.push()
+        s.add(overlap)
+        disj = s.check() == z3.unsat
+        s.pop()
     res_memo[q_key] = disj
     return disj
 
@@ -780,15 +880,18 @@ def step_insn(
 
     if op in ("ADR", "ADRP"):
         if reloc is not None:
-            full, ro_info = _resolve_reloc_addr(st, reloc, func)
-            if op == "ADRP":
-                if ro_info is not None:
-                    ro_base, off = ro_info
-                    val = z3.simplify(ro_base + bv64(off & ~0xFFF))
-                else:
-                    val = full & bv64(~0xFFF)
+            if op == "ADRP" and "GOT" in reloc.kind:
+                val = z3.BitVec(f"gotpage_{reloc.target}", 64)
             else:
-                val = full
+                full, ro_info = _resolve_reloc_addr(st, reloc, func)
+                if op == "ADRP":
+                    if ro_info is not None:
+                        ro_base, off = ro_info
+                        val = z3.simplify(ro_base + bv64(off & ~0xFFF))
+                    else:
+                        val = full & bv64(~0xFFF)
+                else:
+                    val = full
             st.write_reg(insn.rd, val, 1)
         else:
             text_ro = _find_text_rodata(st)
@@ -849,6 +952,31 @@ def step_insn(
         return [("next", st)]
 
     if op in ("MOVZ", "MOVN", "MOVK"):
+        if (
+            reloc is not None
+            and op in ("MOVZ", "MOVK")
+            and reloc.kind.startswith("R_AARCH64_MOVW_UABS_G")
+        ):
+            full, _ = _resolve_reloc_addr(st, reloc, func)
+            sh = insn.shift_amt
+            chunk = z3.Extract(sh + 15, sh, full)
+            if op == "MOVZ":
+                lo_z = [z3.BitVecVal(0, sh)] if sh > 0 else []
+                hi_z = [z3.BitVecVal(0, 64 - sh - 16)] if sh + 16 < 64 else []
+                parts = hi_z + [chunk] + lo_z
+                res = parts[0] if len(parts) == 1 else z3.Concat(*parts)
+            else:
+                cur = st.read_reg(insn.rd, 1)
+                parts = []
+                if sh + 16 < 64:
+                    parts.append(z3.Extract(63, sh + 16, cur))
+                parts.append(chunk)
+                if sh > 0:
+                    parts.append(z3.Extract(sh - 1, 0, cur))
+                res = z3.simplify(parts[0] if len(parts) == 1 else z3.Concat(*parts))
+            st.write_reg(insn.rd, res, 1)
+            st.pc = next_pc
+            return [("next", st)]
         val = (insn.imm << insn.shift_amt) & ((1 << width) - 1)
         if op == "MOVZ":
             res = z3.BitVecVal(val, width)
@@ -1087,6 +1215,18 @@ def step_insn(
 
     if op in ("LDR", "STR"):
         base = st.read_reg(insn.rn, 1, sp_ok=True)
+        if (
+            reloc is not None
+            and insn.mode == "uoff"
+            and "GOT" in reloc.kind
+            and ("LO12" in reloc.kind or "PAGEOFF" in reloc.kind)
+        ):
+            if op != "LDR" or insn.size != 8:
+                raise AssertionError(f"invalid GOT {op} size={insn.size} at 0x{st.pc:x}")
+            full, _ = _resolve_reloc_addr(st, reloc, func)
+            st.write_reg(insn.rt, full, 1)
+            st.pc = next_pc
+            return [("next", st)]
         if (
             reloc is not None
             and insn.mode == "uoff"

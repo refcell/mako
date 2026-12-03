@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 
@@ -208,6 +208,7 @@ def _func_to_json(func: FuncImage) -> Dict[str, Any]:
         "all_text_syms": [[a, s] for a, s in func.all_text_syms.items()],
         "rodata_sections": ro_secs_j,
         "rodata_syms": [[k, v[0], v[1]] for k, v in func.rodata_syms.items()],
+        "obj_format": func.obj_format,
     }
 
 
@@ -231,6 +232,7 @@ def _func_from_json(data: Dict[str, Any]) -> FuncImage:
         all_text_syms={int(a): s for a, s in data["all_text_syms"]},
         rodata_sections=ro_secs,
         rodata_syms=ro_syms,
+        obj_format=data.get("obj_format", "macho"),
     )
 
 
@@ -395,6 +397,7 @@ def _run_pipe_pool(
     emit_str: Optional[str],
     specs_root: Path,
     n_workers: int,
+    on_done: Optional[Callable[[str, int, float], None]] = None,
 ) -> Dict[str, Tuple[int, float, bool]]:
     work_q: queue.Queue[str] = queue.Queue()
     for name in ordered:
@@ -438,7 +441,10 @@ def _run_pipe_pool(
                         first_err.append(resp.get("error", f"worker failed on {name}"))
                     break
                 with lock:
-                    out[resp["name"]] = (int(resp["n_obs"]), float(resp["dt_ms"]), False)
+                    n_obs_i, dt_f = int(resp["n_obs"]), float(resp["dt_ms"])
+                    out[resp["name"]] = (n_obs_i, dt_f, False)
+                    if on_done is not None:
+                        on_done(resp["name"], n_obs_i, dt_f)
         finally:
             try:
                 proc.stdin.close()
@@ -467,6 +473,7 @@ def main() -> int:
         "--smt2-dir", default="", help="Directory for --emit-smt2 / --check-smt2 files"
     )
     ap.add_argument("--verbose", "-v", action="store_true", help="Per-function details")
+    ap.add_argument("--profile", action="store_true", help="Print top 15 slowest functions")
     ap.add_argument(
         "--jobs", "-j", type=int, default=0, help="Worker processes (0 = CPU count)"
     )
@@ -550,20 +557,40 @@ def main() -> int:
         else:
             heavy_to_run.append(name)
 
+    live_cache = dict(cache_entries)
+    ckpt_count = 0
+
+    def _record_done(fn_name: str, n_obs_v: int, dt_v: float) -> None:
+        nonlocal ckpt_count
+        live_cache[fn_name] = {
+            "digest": digests[fn_name],
+            "obligations": n_obs_v,
+            "last_ms": round(dt_v, 2),
+        }
+        ckpt_count += 1
+        if ckpt_count % 16 == 0:
+            _save_cache(CACHE_PATH, live_cache)
+
     try:
         for name in shims_to_run:
             fn_t0 = time.monotonic()
             n_obs = verify_function(funcs[name], specs[name], emit_dir=emit_dir)
-            results[name] = (n_obs, (time.monotonic() - fn_t0) * 1000.0, False)
+            dt_ms = (time.monotonic() - fn_t0) * 1000.0
+            results[name] = (n_obs, dt_ms, False)
+            _record_done(name, n_obs, dt_ms)
 
         cpu_cnt = os.cpu_count() or 1
-        req_jobs = cpu_cnt if args.jobs <= 0 else max(1, args.jobs)
+        env_jobs = int(os.environ.get("MAKO_VERIFY_JOBS", "0") or "0")
+        auto_jobs = env_jobs if env_jobs > 0 else min(cpu_cnt, 10)
+        req_jobs = auto_jobs if args.jobs <= 0 else max(1, args.jobs)
         n_workers = min(req_jobs, len(heavy_to_run)) if heavy_to_run else 0
         if n_workers <= 1:
             for name in heavy_to_run:
                 fn_t0 = time.monotonic()
                 n_obs = verify_function(funcs[name], specs[name], emit_dir=emit_dir)
-                results[name] = (n_obs, (time.monotonic() - fn_t0) * 1000.0, False)
+                dt_ms = (time.monotonic() - fn_t0) * 1000.0
+                results[name] = (n_obs, dt_ms, False)
+                _record_done(name, n_obs, dt_ms)
         else:
             # LPT scheduling: submit slowest/largest functions first to minimize tail latency.
             def _est_cost(fn_name: str) -> Tuple[float, int, str]:
@@ -585,9 +612,10 @@ def main() -> int:
                     for fut in as_completed(futs):
                         name, n_obs, dt_ms = fut.result()
                         results[name] = (n_obs, dt_ms, False)
+                        _record_done(name, n_obs, dt_ms)
             except (PermissionError, OSError):
                 results.update(
-                    _run_pipe_pool(ordered, funcs, emit_str, specs_root, n_workers)
+                    _run_pipe_pool(ordered, funcs, emit_str, specs_root, n_workers, _record_done)
                 )
     except (AssertionError, RuntimeError, ValueError) as exc:
         print(f"verify: FAIL — {exc}", file=sys.stderr)
@@ -629,6 +657,17 @@ def main() -> int:
         f"{total_obligations} SMT obligations UNSAT{cache_note}, {spec_files} spec modules, "
         f"0 unproven shortcuts, {dt_total:.2f}s"
     )
+    if args.profile:
+        ranked = sorted(
+            (
+                (float(new_cache.get(n, {}).get("last_ms", 0.0)), results[n][0], n)
+                for n in selected
+            ),
+            reverse=True,
+        )
+        print("verify: top 15 slowest functions:")
+        for ms, n_obs, fn_name in ranked[:15]:
+            print(f"  {ms / 1000.0:7.2f}s  ({n_obs:3d} obs)  {fn_name}")
     if emit_dir is not None and not args.filter:
         expected_smt2 = sum(
             results[n][0] for n in selected if not specs[n].os_boundary_shim

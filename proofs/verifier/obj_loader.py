@@ -34,6 +34,7 @@ class FuncImage:
     all_text_syms: Dict[int, str]
     rodata_sections: Tuple[RodataSection, ...] = ()
     rodata_syms: Dict[str, Tuple[str, int]] = dataclasses.field(default_factory=dict)
+    obj_format: str = "macho"
 
 
 _NM_RE = re.compile(r"^([0-9a-fA-F]+)\s+([Tt])\s+(\S+)$")
@@ -51,27 +52,64 @@ _RODATA_EXACT = frozenset({
     ".text",
     ".rodata",
 })
+SUPPORTED_RELOCS = frozenset({
+    # Mach-O ARM64 relocations
+    "ARM64_RELOC_BRANCH26",
+    "ARM64_RELOC_PAGE21",
+    "ARM64_RELOC_PAGEOFF12",
+    "ARM64_RELOC_GOT_LOAD_PAGE21",
+    "ARM64_RELOC_GOT_LOAD_PAGEOFF12",
+    "ARM64_RELOC_ADDEND",
+    # Linux ELF AArch64 relocations (ARM IHI0056B)
+    "R_AARCH64_CALL26",
+    "R_AARCH64_JUMP26",
+    "R_AARCH64_CONDBR19",
+    "R_AARCH64_TSTBR14",
+    "R_AARCH64_ADR_PREL_LO21",
+    "R_AARCH64_ADR_PREL_PG_HI21",
+    "R_AARCH64_ADR_PREL_PG_HI21_NC",
+    "R_AARCH64_ADD_ABS_LO12_NC",
+    "R_AARCH64_LDST8_ABS_LO12_NC",
+    "R_AARCH64_LDST16_ABS_LO12_NC",
+    "R_AARCH64_LDST32_ABS_LO12_NC",
+    "R_AARCH64_LDST64_ABS_LO12_NC",
+    "R_AARCH64_LDST128_ABS_LO12_NC",
+    "R_AARCH64_LD_PREL_LO19",
+    "R_AARCH64_ADR_GOT_PAGE",
+    "R_AARCH64_LD64_GOT_LO12_NC",
+    "R_AARCH64_MOVW_UABS_G0",
+    "R_AARCH64_MOVW_UABS_G0_NC",
+    "R_AARCH64_MOVW_UABS_G1",
+    "R_AARCH64_MOVW_UABS_G1_NC",
+    "R_AARCH64_MOVW_UABS_G2",
+    "R_AARCH64_MOVW_UABS_G2_NC",
+    "R_AARCH64_MOVW_UABS_G3",
+})
 
 
 def _is_rodata_section(sec_name: str) -> bool:
     return sec_name in _RODATA_EXACT or sec_name.startswith(".rodata.")
 
 
-def _split_target_addend(raw: str) -> Tuple[str, int]:
+def _split_target_addend(raw: str, is_elf: bool = False) -> Tuple[str, int]:
     m = _ADDEND_SPLIT_RE.match(raw)
     if not m:
-        return canonical_sym(raw), 0
-    sym = canonical_sym(m.group(1))
+        return canonical_sym(raw, is_elf=is_elf), 0
+    sym = canonical_sym(m.group(1), is_elf=is_elf)
     val = int(m.group(3), 0)
     return sym, (val if m.group(2) == "+" else -val)
 
 
-def canonical_sym(sym: str) -> str:
+def canonical_sym(sym: str, is_elf: bool = False) -> str:
     """Strip Mach-O leading underscore while keeping ELF names unchanged."""
+    if is_elf:
+        return sym
     return sym[1:] if sym.startswith("_") else sym
 
 
-def _parse_nm(obj_path: Path) -> Tuple[List[Tuple[int, str]], Dict[int, str], Dict[int, str]]:
+def _parse_nm(
+    obj_path: Path, is_elf: bool = False
+) -> Tuple[List[Tuple[int, str]], Dict[int, str], Dict[int, str]]:
     out = subprocess.check_output(["nm", "-nU", str(obj_path)], text=True)
     globals_list: List[Tuple[int, str]] = []
     local_syms: Dict[int, str] = {}
@@ -84,18 +122,20 @@ def _parse_nm(obj_path: Path) -> Tuple[List[Tuple[int, str]], Dict[int, str], Di
         kind = m.group(2)
         raw_name = m.group(3)
         if kind == "T":
-            cname = canonical_sym(raw_name)
+            cname = canonical_sym(raw_name, is_elf=is_elf)
             globals_list.append((addr, cname))
             all_text[addr] = cname
-        elif not raw_name.startswith("ltmp"):
+        elif not raw_name.startswith(("ltmp", "$")):
             local_syms[addr] = raw_name
             all_text.setdefault(addr, raw_name)
     globals_list.sort(key=lambda x: x[0])
     return globals_list, local_syms, all_text
 
 
-def _parse_objdump(obj_path: Path) -> Dict[int, Tuple[int, Optional[Reloc]]]:
+def _parse_objdump(obj_path: Path) -> Tuple[Dict[int, Tuple[int, Optional[Reloc]]], str]:
     out = subprocess.check_output(["objdump", "-d", "-r", str(obj_path)], text=True)
+    is_elf = "file format elf" in out.lower()
+    obj_format = "elf" if is_elf else "macho"
     insns: Dict[int, Tuple[int, Optional[Reloc]]] = {}
     pending_addends: Dict[int, int] = {}
     in_text = False
@@ -110,12 +150,14 @@ def _parse_objdump(obj_path: Path) -> Dict[int, Tuple[int, Optional[Reloc]]]:
             addr = int(mr.group(1), 16)
             rkind = mr.group(2)
             rtgt = mr.group(3)
+            if rkind not in SUPPORTED_RELOCS:
+                raise ValueError(f"unsupported relocation {rkind} at 0x{addr:x} in {obj_path}")
             if rkind == "ARM64_RELOC_ADDEND":
                 pending_addends[addr] = int(rtgt, 0)
                 continue
             if addr in insns:
                 word, _ = insns[addr]
-                sym, inline_addend = _split_target_addend(rtgt)
+                sym, inline_addend = _split_target_addend(rtgt, is_elf=is_elf)
                 addend = pending_addends.pop(addr, 0) + inline_addend
                 insns[addr] = (word, Reloc(rkind, sym, addend))
             continue
@@ -124,11 +166,11 @@ def _parse_objdump(obj_path: Path) -> Dict[int, Tuple[int, Optional[Reloc]]]:
             addr = int(mi.group(1), 16)
             word = int(mi.group(2), 16)
             insns[addr] = (word, None)
-    return insns
+    return insns, obj_format
 
 
 def _parse_rodata(
-    obj_path: Path,
+    obj_path: Path, is_elf: bool = False
 ) -> Tuple[Tuple[RodataSection, ...], Dict[str, Tuple[str, int]]]:
     out = subprocess.check_output(["objdump", "-t", "-s", str(obj_path)], text=True)
     sections_raw: Dict[str, Tuple[int, bytearray]] = {}
@@ -202,7 +244,7 @@ def _parse_rodata(
         sec_match = next((p for p in parts[1:-1] if p in sec_set), None)
         if sec_match is None:
             continue
-        sym_name = canonical_sym(parts[-1])
+        sym_name = canonical_sym(parts[-1], is_elf=is_elf)
         if sym_name and not sym_name.startswith("$"):
             ro_syms[sym_name] = (sec_match, addr)
     return ro_sections, ro_syms
@@ -210,9 +252,10 @@ def _parse_rodata(
 
 def load_object(obj_path: Path) -> Dict[str, FuncImage]:
     """Extract all global text functions and their exact 32-bit machine words."""
-    globals_list, local_syms, all_text = _parse_nm(obj_path)
-    all_insns = _parse_objdump(obj_path)
-    ro_sections, ro_syms = _parse_rodata(obj_path)
+    all_insns, obj_format = _parse_objdump(obj_path)
+    is_elf = obj_format == "elf"
+    globals_list, local_syms, all_text = _parse_nm(obj_path, is_elf=is_elf)
+    ro_sections, ro_syms = _parse_rodata(obj_path, is_elf=is_elf)
     if not all_insns or not globals_list:
         return {}
     max_addr = max(all_insns.keys()) + 4
@@ -231,5 +274,6 @@ def load_object(obj_path: Path) -> Dict[str, FuncImage]:
             all_text_syms=all_text,
             rodata_sections=ro_sections,
             rodata_syms=ro_syms,
+            obj_format=obj_format,
         )
     return funcs

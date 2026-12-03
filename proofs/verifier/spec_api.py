@@ -21,6 +21,7 @@ from aarch64_sem import (
     SymState,
     bv64,
     load_le,
+    _has_array,
     step_insn,
     store_le,
 )
@@ -505,7 +506,11 @@ def _has_quantifier(expr: z3.ExprRef) -> bool:
 
 
 def _logic_for(exprs: List[z3.BoolRef]) -> str:
-    return "AUFBV" if any(_has_quantifier(e) for e in exprs) else "QF_AUFBV"
+    if any(_has_quantifier(e) for e in exprs):
+        return "AUFBV"
+    if any(_has_array(e) for e in exprs):
+        return "QF_AUFBV"
+    return "QF_BV"
 
 
 def _is_sat(conds: List[z3.BoolRef]) -> bool:
@@ -569,7 +574,12 @@ def _prove_obligation(
 def check_smt2_file(path: Path) -> Tuple[str, str]:
     """Independently re-verify one SMT-LIB2 certificate with Z3 proof-object construction."""
     txt = path.read_text()
-    logic = "AUFBV" if "(set-logic AUFBV)" in txt else "QF_AUFBV"
+    if "(set-logic AUFBV)" in txt:
+        logic = "AUFBV"
+    elif "(set-logic QF_BV)" in txt:
+        logic = "QF_BV"
+    else:
+        logic = "QF_AUFBV"
     ctx = z3.Context("proof", True)
     s = z3.SolverFor(logic, ctx=ctx)
     if logic == "AUFBV":
@@ -591,12 +601,15 @@ def _verify_os_shim(func: FuncImage, spec: ProofSpec) -> int:
     if len(func.insns) > 8:
         raise AssertionError(f"[{func.name}] OS shim exceeds max 8 instructions")
     seen_targets: List[str] = []
+    saw_svc = False
     for addr in sorted(func.insns.keys()):
         word, reloc = func.insns[addr]
         insn = decode_aarch64(word, addr)
         if insn.op == "B" and reloc is not None:
             seen_targets.append(reloc.target)
-        elif insn.op in ("MOVZ", "MOVN", "MOVK", "SVC", "RET"):
+        elif insn.op == "SVC":
+            saw_svc = True
+        elif insn.op in ("MOVZ", "MOVN", "MOVK", "RET") or (insn.op == "BRK" and saw_svc):
             continue
         else:
             raise AssertionError(

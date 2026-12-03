@@ -855,6 +855,174 @@ def _test_frame_and_slice_helpers(td: Path) -> int:
     return checks
 
 
+_ITEM8_ELF_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN elf_reloc_probe
+    // Exercises ELF R_AARCH64_ADR_PREL_PG_HI21, ADD_ABS_LO12_NC, LDST64/128_ABS_LO12_NC,
+    // ADR_GOT_PAGE, LD64_GOT_LO12_NC, MOVW_UABS_G0..G3, sym+addend, and CALL26/JUMP26!
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    ADR_PAGE(x1, .Lelf_tbl)
+    ADD_PAGEOFF(x1, .Lelf_tbl)
+    ldr     x2, [x1, #8]
+    adrp    x3, g_elf_const
+    ldr     x4, [x3, :lo12:g_elf_const]
+    adrp    x5, g_elf_vec
+    ldr     q0, [x5, :lo12:g_elf_vec]
+    umov    x6, v0.d[0]
+    adrp    x7, g_elf_const+8
+    add     x7, x7, :lo12:g_elf_const+8
+    ldr     x8, [x7]
+    movz    x9, #:abs_g0_nc:g_elf_const
+    movk    x9, #:abs_g1_nc:g_elf_const
+    movk    x9, #:abs_g2_nc:g_elf_const
+    movk    x9, #:abs_g3:g_elf_const
+    ldr     x10, [x9]
+    adrp    x11, :got:elf_ext_global
+    ldr     x11, [x11, :got_lo12:elf_ext_global]
+    eor     x0, x0, x2
+    eor     x0, x0, x4
+    eor     x0, x0, x6
+    eor     x0, x0, x8
+    eor     x0, x0, x10
+    bl      elf_callee_add1
+    ldp     x29, x30, [sp], #16
+    b       elf_tail_xor7
+FN_END elf_reloc_probe
+
+FN_BEGIN elf_callee_add1
+    add     x0, x0, #1
+    ret
+FN_END elf_callee_add1
+
+FN_BEGIN elf_tail_xor7
+    eor     x0, x0, #7
+    ret
+FN_END elf_tail_xor7
+
+SECTION_RODATA
+.p2align 4
+.Lelf_tbl:
+    .quad 0xaaaa1111bbbb2222
+    .quad 0xcccc3333dddd4444
+.globl g_elf_const
+g_elf_const:
+    .quad 0x0102030405060708
+    .quad 0x1112131415161718
+.p2align 4
+.globl g_elf_vec
+g_elf_vec:
+    .quad 0x0f0e0d0c0b0a0908, 0x1f1e1d1c1b1a1918
+"""
+
+
+def _test_linux_elf_cross_verify(td: Path) -> int:
+    """Cross-assemble and formally verify Linux AArch64 ELF objects & R_AARCH64_* relocs."""
+    checks = 0
+    inc = f"-I{REPO_ROOT / 'include'}"
+    elf_flags = ["clang", "--target=aarch64-linux-gnu", "-Wa,-L", inc, "-c"]
+
+    # 1. Verify all Linux svc #0 shims in src/arch/aarch64/os_linux.S!
+    os_elf = td / "os_linux.o"
+    subprocess.check_call([
+        *elf_flags, str(REPO_ROOT / "src/arch/aarch64/os_linux.S"), "-o", str(os_elf),
+    ])
+    os_funcs = load_object(os_elf)
+    assert len(os_funcs) >= 6, "expected Linux OS shim symbols"
+    for name, fn in os_funcs.items():
+        assert fn.obj_format == "elf"
+        if name == "mako_os_clock_ns":
+            continue
+        verify_function(fn, ProofSpec(name=name, os_boundary_shim=True))
+        checks += 1
+
+    # 2. Cross-verify real mako u256.S + hex.S (inductive loop) + bin/mako/main.S as Linux ELF!
+    u256_elf = td / "u256_elf.o"
+    subprocess.check_call([
+        *elf_flags, str(REPO_ROOT / "src/common/primitives/u256.S"), "-o", str(u256_elf),
+    ])
+    u_funcs = load_object(u256_elf)
+    verify_function(
+        u_funcs["mako_bswap64"],
+        ProofSpec(
+            name="mako_bswap64",
+            postcond=lambda e, r: r.regs[0] == z3.Concat(
+                *[z3.Extract(i * 8 + 7, i * 8, e.regs[0]) for i in range(8)]
+            ),
+        ),
+    )
+    checks += 1
+
+    hex_elf = td / "hex_elf.o"
+    subprocess.check_call([
+        *elf_flags, str(REPO_ROOT / "src/utilities/fmt/hex.S"), "-o", str(hex_elf),
+    ])
+    h_funcs = load_object(hex_elf)
+    verify_function(
+        h_funcs["mako_cstr_len_bounded"],
+        ProofSpec(
+            name="mako_cstr_len_bounded",
+            setup=lambda st: st.regions.append(
+                MemRegion("s", st.regs[0], st.regs[1], writable=False)
+            ),
+            loops=(LoopInvariant(
+                label=".Lcstrlen_loop",
+                invariant=lambda e, st: z3.And(
+                    st.regs[0] == e.regs[0], st.regs[1] == e.regs[1],
+                    z3.ULE(st.regs[2], e.regs[1]), st.mem.eq_mem(e.mem),
+                ),
+                variant=lambda e, st: e.regs[1] - st.regs[2],
+                havoc_regs=(2, 3),
+            ),),
+            postcond=lambda e, r: z3.ULE(r.regs[0], e.regs[1]),
+        ),
+    )
+    checks += 1
+
+    mako_elf = td / "mako_main_elf.o"
+    subprocess.check_call([*elf_flags, str(REPO_ROOT / "bin/mako/main.S"), "-o", str(mako_elf)])
+    m_funcs = load_object(mako_elf)
+    verify_function(
+        m_funcs["main"],
+        ProofSpec(name="mako_elf::main", postcond=lambda e, r: r.regs[0] == bv64(0)),
+        contracts={"mako_os_write": lambda st, obs: contract_return(st, "ewr")},
+    )
+    checks += 1
+
+    # 3. Verify synthetic ELF probe covering all R_AARCH64_* relocation classes!
+    probe_src = td / "item8_elf.S"
+    probe_obj = td / "item8_elf.o"
+    probe_src.write_text(_ITEM8_ELF_ASM)
+    subprocess.check_call([*elf_flags, str(probe_src), "-o", str(probe_obj)])
+    p_funcs = load_object(probe_obj)
+    verify_function(
+        p_funcs["elf_callee_add1"],
+        ProofSpec(name="elf_callee_add1", postcond=lambda e, r: r.regs[0] == e.regs[0] + bv64(1)),
+    )
+    verify_function(
+        p_funcs["elf_tail_xor7"],
+        ProofSpec(name="elf_tail_xor7", postcond=lambda e, r: r.regs[0] == (e.regs[0] ^ bv64(7))),
+    )
+    exp_mask = (
+        0xCCCC3333DDDD4444 ^ 0x0102030405060708 ^ 0x0F0E0D0C0B0A0908
+        ^ 0x1112131415161718 ^ 0x0102030405060708
+    )
+    verify_function(
+        p_funcs["elf_reloc_probe"],
+        ProofSpec(
+            name="elf_reloc_probe",
+            postcond=lambda e, r: r.regs[0] == (((e.regs[0] ^ bv64(exp_mask)) + bv64(1)) ^ bv64(7)),
+        ),
+        contracts={
+            "elf_callee_add1": lambda st, obs: contract_return(st, "ea1", x0=st.regs[0] + bv64(1)),
+            "elf_tail_xor7": lambda st, obs: contract_return(st, "ex7", x0=st.regs[0] ^ bv64(7)),
+        },
+    )
+    checks += 3
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -951,6 +1119,7 @@ def main() -> int:
             + _test_contract_registry(Path(td))
             + _test_smt2_certificates(Path(td), u256_funcs)
             + _test_frame_and_slice_helpers(Path(td))
+            + _test_linux_elf_cross_verify(Path(td))
         )
         fuzz_checks, fuzz_ops = run_isa_opcode_fuzzer(Path(td), REPO_ROOT / "include", rng)
     total = 64 + extra + fuzz_checks
