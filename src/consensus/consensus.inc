@@ -633,4 +633,86 @@
 #define CNODE_PIPE                   17920
 #define CNODE_SIZE                   38576
 
+/* OP Stack ENR `opstack` entry (16 bytes, 8-byte aligned; chain_id + version uvarints). */
+#define ENROP_CHAIN_ID               0
+#define ENROP_VERSION                8
+#define ENROP_SIZE                   16
+
+#define MAKO_ENR_VALID               0
+#define MAKO_ENR_ERR_DECODE          1
+#define MAKO_ENR_ERR_VERSION         2
+#define MAKO_ENR_ERR_CHAIN_ID        3
+
+/* Bounded P2P Connection Gater (IPv4/IPv6 addresses, CIDR subnets, peer block/protect sets). */
+#define MAKO_IP_V4                   4
+#define MAKO_IP_V6                   6
+
+/* MakoIpAddr (24 bytes, 8-byte aligned; big-endian network bytes at IP_BYTES). */
+#define IP_FAMILY                    0
+#define IP_BYTES                     8
+#define IP_SIZE                      24
+
+/* MakoCidr (32 bytes, 8-byte aligned; canonical masked network bytes + prefix 0..32/128). */
+#define CIDR_FAMILY                  0
+#define CIDR_BYTES                   8
+#define CIDR_PREFIX                  24
+#define CIDR_SIZE                    32
+
+/* MakoPeerGater (2848 bytes, 16-byte aligned; 32-entry cap per set, zero heap). */
+#define MAKO_GATER_CAP               32
+#define GATER_BLK_PEER_CNT           0
+#define GATER_PROT_PEER_CNT          8
+#define GATER_BLK_ADDR_CNT           16
+#define GATER_BLK_SUBNET_CNT         24
+#define GATER_BLK_PEERS              32
+#define GATER_PROT_PEERS             544
+#define GATER_BLK_ADDRS              1056
+#define GATER_BLK_SUBNETS            1824
+#define GATER_SIZE                   2848
+
+#define MAKO_GATE_ALLOW              0
+#define MAKO_GATE_PEER_BLOCKED       1
+#define MAKO_GATE_ADDR_BLOCKED       2
+#define MAKO_GATE_SUBNET_BLOCKED     3
+#define MAKO_GATE_BAD_IP             4
+
+/* OP Stack P2P ExecutionPayloadEnvelope V1..V4 SSZ wire codec & BlockValidity verdicts. */
+#define MAKO_P2P_V1                  1
+#define MAKO_P2P_V2                  2
+#define MAKO_P2P_V3                  3
+#define MAKO_P2P_V4                  4
+
+#define MAKO_SSZ_EP_V1_FIXED         508
+#define MAKO_SSZ_EP_V2_FIXED         512
+#define MAKO_SSZ_EP_V3_FIXED         528
+#define MAKO_SSZ_EP_V4_FIXED         560
+#define MAKO_P2P_MAX_EXTRA_LEN       32
+
+/* P2pPayloadEnvelope (752 bytes, 16-byte aligned; embeds EngineExecPayload at +120). */
+#define P2PPL_VERSION                0
+#define P2PPL_HAS_BEACON             8
+#define P2PPL_SIG                    16
+#define P2PPL_PAYLOAD_HASH           88
+#define P2PPL_PAYLOAD                120
+#define P2PPL_SIZE                   752
+
+#define MAKO_BLKVAL_OK               0
+#define MAKO_BLKVAL_ERR_VERSION      1
+#define MAKO_BLKVAL_ERR_TIMESTAMP    2
+#define MAKO_BLKVAL_ERR_SIG          3
+#define MAKO_BLKVAL_ERR_BASE_FEE     4
+#define MAKO_BLKVAL_ERR_GAS          5
+#define MAKO_BLKVAL_ERR_EXTRA        6
+#define MAKO_BLKVAL_ERR_BLOB_GAS     7
+#define MAKO_BLKVAL_ERR_EXCESS_BLOB  8
+#define MAKO_BLKVAL_ERR_BEACON_ROOT  9
+#define MAKO_BLKVAL_ERR_BLOCK_HASH   10
+#define MAKO_BLKVAL_ERR_TOO_MANY     11
+#define MAKO_BLKVAL_ERR_SEEN         12
+
+#define MAKO_P2P_ACCEPT              0
+#define MAKO_P2P_IGNORE              1
+#define MAKO_P2P_REJECT              2
+
+
 #endif /* MAKO_CONSENSUS_INC */
