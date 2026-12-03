@@ -26,4 +26,14 @@
 #define HINT_L2_STORAGE_PROOF   12
 #define HINT_L2_PAYLOAD_WITNESS 13
 
+/* EIP-4844 Blob preimage hint & field-element oracle constants. */
+#define BLOB_COMMITMENT_LEN     48
+#define BLOB_VHASH_VERSION      1
+#define BLOB_HINT_META_LEN      40
+#define BLOB_HINT_WIRE_LEN      88
+#define BLOB_FIELD_KEY_LEN      80
+#define BLOB_FIELD_ELEMENTS     4096
+#define BLOB_FE_BYTES           32
+
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
