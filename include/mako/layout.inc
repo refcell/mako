@@ -524,4 +524,18 @@
 #define MAKO_BTX_PHASE_REVERTED        0x00
 #define MAKO_BTX_PHASE_COMMITTED       0x01
 
+/* EIP-7685 / EIP-6110 / EIP-7002 / EIP-7251 execution layer requests constants. */
+#define MAKO_REQ_TYPE_DEPOSIT          0x00
+#define MAKO_REQ_TYPE_WITHDRAWAL       0x01
+#define MAKO_REQ_TYPE_CONSOLIDATION    0x02
+#define MAKO_REQ_DEPOSIT_ITEM_SIZE     192  /* 48+32+8+96+8 */
+#define MAKO_REQ_WITHDRAWAL_ITEM_SIZE  76   /* 20+48+8 */
+#define MAKO_REQ_CONSOL_ITEM_SIZE      116  /* 20+48+48 */
+#define MAKO_REQ_MAX_DEPOSITS          8192
+#define MAKO_REQ_MAX_WITHDRAWALS       16
+#define MAKO_REQ_MAX_CONSOLIDATIONS    2
+#define MAKO_REQ_SYSADDR_CALLER        0    /* 0xffff...fffe */
+#define MAKO_REQ_SYSADDR_WITHDRAWAL    1    /* EIP-7002 predeploy */
+#define MAKO_REQ_SYSADDR_CONSOLIDATION 2    /* EIP-7251 predeploy */
+
 #endif /* MAKO_LAYOUT_INC */

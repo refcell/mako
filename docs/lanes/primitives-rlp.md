@@ -39,7 +39,12 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] L1 Ethereum chain configs & fork/blob schedules (Mainnet, Sepolia, Holesky, Hoodi, Devnet) (`src/common/chains/ethereum.S`)
 - [x] `BaseTx` (`0x79`) `Call` / `CoinbaseTip` / `TxBaseReceipt` canonical RLP codecs (`src/common/consensus/base_tx_codec.S`)
 - [x] EIP-191 / EIP-712 signing digests, `u64` decimal formatter & strict Solidity ABI 32B word codecs (`src/common/primitives/abi.S`)
-- [ ] EIP-7685 Prague/Isthmus execution requests validator & `requests_hash` streaming SHA-256 (`src/common/consensus/requests.S`)
+- [x] EIP-7685 Prague/Isthmus execution requests validator & `requests_hash` streaming SHA-256 (`src/common/consensus/requests.S`)
+- [ ] EIP-2 / EIP-155 / EIP-2098 strict signature `(r, s, v/y_parity)` low-`s`, compact 64B/65B codecs & pubkey-to-Address (`src/common/primitives/sig.S`)
+- [ ] Ethereum SSZ Merkleization (`zero_hash` LUT, `mix_in_length`, `merkleize_chunks`, `Withdrawal` `hash_tree_root`) (`src/common/primitives/ssz.S`)
+- [ ] Base Genesis `SystemConfig` initial defaults & verified `MakoSysUpdate` state-transition applicator (`src/common/genesis/params.S`)
+- [ ] `BaseTx` (`0x79`) `TxBase` / `BaseTxStructure` / `SignedBaseTx` canonical RLP envelope & structure validator (`src/common/consensus/base_tx_env.S`)
+- [ ] Transaction Bundle eligibility, reverting/dropping hash matcher, metering & deterministic `BundleId` (`src/common/consensus/bundles.S`)
 
 ## Log
 - 2026-12-02: Bootstrap landed — `u256.S` (7 functions, 100% verified, 1.25 ns/add, 4096-iter fuzz).
@@ -68,3 +73,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-03: Landed `src/common/chains/ethereum.S` (9 functions matching `base-ref/crates/common/chains/src/ethereum` & `alloy-hardforks`: Mainnet 1, Sepolia 11155111, Holesky 17000, Hoodi 560048, Devnet 1337 96B configs with Shanghai..BPO2 timestamps & beacon deposit contracts, `is_known`, `fork_time`, `is_fork_active`, `active_blob_sched`, `blob_params_at`, `deposit_contract`, `is_osaka_active`, and fork-aware `next_blob_excess` dispatching EIP-4844/7691 vs EIP-7918 Osaka; 107 SMT obligations UNSAT in 3.78s + all 5 network vectors).
 - 2026-12-03: Landed `src/common/consensus/base_tx_codec.S` (10 functions matching `base-ref/crates/common/consensus/src/{transaction/base_tx/{call,coinbase_tip},receipts/base_tx}.rs`: canonical `Call` RLP encode/decode, static `CoinbaseTip` extraction checking `phase0_call_count==1` / `SEQUENCER_FEE_VAULT` / empty calldata / non-zero value, `TxBaseReceipt` `validate_phases` / `phase_committed` / `phase_statuses` invariant expansion, and EIP-2718 `0x79 || rlp([status, cum_gas, bloom, logs, committed_phases])` receipt encode/decode; 214 SMT obligations UNSAT on first run + unit/spec/64-iter PRNG fuzz).
 - 2026-12-03: Landed `src/common/primitives/abi.S` (13 functions: `mako_abi_selector`, strict zero-pad-checked `mako_abi_{encode,decode}_{u64,bool,addr,u256}` & overflow-free 32B-padded `mako_abi_decode_bytes_dyn`, zero-alloc streaming Keccak-256 `mako_eip191_hash_message` composing `mako_u64_to_dec`, and `mako_eip712_{signing_hash,domain_sep}`; 159 SMT obligations UNSAT in 6.3s + ERC-20 `0xa9059cbb` / EIP-191 / EIP-712 live vectors & 128-iter fuzz).
+- 2026-12-03: Landed `src/common/consensus/requests.S` (11 functions matching EIP-7685 / EIP-6110 / EIP-7002 / EIP-7251: item sizes `192/76/116`, per-block caps `8192/16/2`, exact alignment+cap payload validator, Prague system contract table, strict ascending unique-type list validator, and zero-alloc streaming/one-shot SHA-256 `requests_hash`; 111 SMT obligations UNSAT in 5.92s + empty-hash/streaming/rejection vector tests). Completed Phase 4 backlog; extended Phase 5.
