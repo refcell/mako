@@ -70,4 +70,22 @@
 #define RL_PEER_BUCKET        16
 #define RL_PEER_SIZE          64
 
+/* RFC 1035 zero-alloc DNS wire query/response constants & MakoDnsResp (32 bytes). */
+#define DNS_HDR_SIZE          12
+#define DNS_MAX_NAME_LEN      253
+#define DNS_MAX_LABEL         63
+#define DNS_MAX_PKT           512
+#define DNS_MAX_JUMPS         16
+#define DNS_MAX_ANSWERS       32
+#define DNS_TYPE_A            1
+#define DNS_TYPE_AAAA         28
+#define DNS_CLASS_IN          1
+#define DNS_FLAGS_RD          0x0100
+
+#define DNS_RESP_ID           0
+#define DNS_RESP_RCODE        8
+#define DNS_RESP_IPV4         16
+#define DNS_RESP_TTL          24
+#define DNS_RESP_SIZE         32
+
 #endif /* MAKO_NET_DEFS_INC */
