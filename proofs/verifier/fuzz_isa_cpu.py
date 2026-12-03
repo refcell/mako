@@ -16,14 +16,16 @@ from spec_api import mount_rodata
 
 # Every executable AArch64 opcode modeled in aarch64_sem.step_insn (excl. BRK/SVC/BLR).
 REQUIRED_FUZZ_OPS: Set[str] = {
-    "ADC", "ADD_EXT", "ADD_IMM", "ADD_REG", "ADR", "ADRP", "AND_IMM", "AND_REG",
-    "ASRV", "B", "BCAX", "BFM", "BIC_REG", "BL", "BR", "B_COND", "CBNZ", "CBZ",
-    "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLS", "CLZ", "CSEL", "CSINC",
+    "ADC", "ADD_EXT", "ADD_IMM", "ADD_REG", "ADR", "ADRP", "AESD", "AESE", "AESIMC", "AESMC",
+    "AND_IMM", "AND_REG", "ASRV", "B", "BCAX", "BFM", "BIC_REG", "BL", "BR", "B_COND", "CBNZ",
+    "CBZ", "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLS", "CLZ", "CRC32B", "CRC32CB",
+    "CRC32CH", "CRC32CW", "CRC32CX", "CRC32H", "CRC32W", "CRC32X", "CSEL", "CSINC",
     "CSINV", "CSNEG", "EON_REG", "EOR3", "EOR_IMM", "EOR_REG", "EXTR",
     "FMOV_G2V", "FMOV_V2G", "LDP", "LDR", "LDR_LIT", "LSLV", "LSRV", "MADD",
     "MOVK", "MOVN", "MOVZ", "MSUB", "NOP", "ORN_REG", "ORR_IMM", "ORR_REG",
-    "PRFM_LIT", "RAX1", "RBIT", "RET", "REV", "REV16", "REV32", "RORV",
+    "PMULL", "PMULL2", "PRFM_LIT", "RAX1", "RBIT", "RET", "REV", "REV16", "REV32", "RORV",
     "SBC", "SBFM", "SDIV", "SHA256H", "SHA256H2", "SHA256SU0", "SHA256SU1",
+    "SHA512H", "SHA512H2", "SHA512SU0", "SHA512SU1",
     "SMADDL", "SMSUBL", "SMULH", "STP", "STR", "SUB_EXT", "SUB_IMM", "SUB_REG", "TBNZ", "TBZ",
     "UBFM", "UDIV", "UMADDL", "UMSUBL", "UMULH", "VADD", "VAND", "VBIC", "VBIF", "VBIT", "VBSL",
     "VDUP_G", "VEOR", "VEXT", "VINS_G", "VLDP", "VLDR", "VLDR_LIT", "VMOVI",
@@ -305,6 +307,27 @@ def _gen_neon_crypto_body(rng: random.Random) -> List[str]:
         "sha256h2  q1, q3, v2.4s",
         "sha256su0 v4.4s, v5.4s",
         "sha256su1 v4.4s, v6.4s, v7.4s",
+        # ARMv8.1/v8.2 CRC32/CRC32C, AES, PMULL/PMULL2, SHA-512
+        f"crc32b  w{r()}, w{r()}, w{r()}",
+        f"crc32h  w{r()}, w{r()}, w{r()}",
+        f"crc32w  w{r()}, w{r()}, w{r()}",
+        f"crc32x  w{r()}, w{r()}, x{r()}",
+        f"crc32cb w{r()}, w{r()}, w{r()}",
+        f"crc32ch w{r()}, w{r()}, w{r()}",
+        f"crc32cw w{r()}, w{r()}, w{r()}",
+        f"crc32cx w{r()}, w{r()}, x{r()}",
+        f"aese    v{v()}.16b, v{v()}.16b",
+        f"aesmc   v{v()}.16b, v{v()}.16b",
+        f"aesimc  v{v()}.16b, v{v()}.16b",
+        f"aesd    v{v()}.16b, v{v()}.16b",
+        f"pmull   v{v()}.1q, v{v()}.1d, v{v()}.1d",
+        f"pmull2  v{v()}.1q, v{v()}.2d, v{v()}.2d",
+        f"pmull   v{v()}.8h, v{v()}.8b, v{v()}.8b",
+        f"pmull2  v{v()}.8h, v{v()}.16b, v{v()}.16b",
+        "sha512h   q0, q1, v2.2d",
+        "sha512h2  q3, q4, v5.2d",
+        "sha512su0 v6.2d, v7.2d",
+        "sha512su1 v4.2d, v5.2d, v6.2d",
     ]
 
 
@@ -419,7 +442,7 @@ def run_isa_opcode_fuzzer(
     dylib = td / "libisa_fuzz.dylib"
     src.write_text("\n\n".join(asm_parts) + "\n")
     subprocess.check_call([
-        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto",
+        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto+crc",
         f"-I{include_dir}", "-c", str(src), "-o", str(obj),
     ])
     subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])

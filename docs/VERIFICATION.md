@@ -28,7 +28,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    loads from immutable rodata tables, NEON vector ops (`VLDR`/`VSTR`/`VLDP`/`VSTP`, `VAND`/
    `VBIC`/`VORR`/`VORN`/`VEOR`/`VBSL`/`VBIT`/`VBIF`/`VNOT`, `VADD`/`VSUB`, `VEXT`, `VTBL`/`VTBX`,
    `VREV*`, `FMOV`/`INS`/`UMOV`/`DUP`/`MOVI`), ARMv8.2 Crypto/SHA3 (`EOR3`, `BCAX`, `RAX1`, `XAR`,
-   `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`), and byte-addressed little-endian memory
+   `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`), modular ISA extensions (`isa_ext.py` +
+   `isa_crypto.py`: `CRC32B/H/W/X`, `CRC32CB/H/W/X`, `AESE`/`AESD`/`AESMC`/`AESIMC`, `PMULL`/
+   `PMULL2`, `SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`), and byte-addressed little-endian memory
    (`SymMem`) with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
@@ -76,8 +78,8 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (106 opcodes,
-GPRs, NZCV flags, memory modes, jump-table `BR`, rodata, NEON/SIMD, and ARMv8.2 SHA3/SHA256).
+across randomized + boundary inputs covering 100% of executable decoded opcodes (124 opcodes,
+GPRs, NZCV flags, memory modes, jump-table `BR`, rodata, NEON/SIMD, CRC32, AES, PMULL, SHA256/3/512).
 In addition, `proofs/verifier/test_soundness.py` (invoked automatically by `just verify-selftest`)
 runs 24 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack
 overflow, callee-saved GPR/SIMD clobbers, misaligned `SP` at `BL`, reachable `BRK`, broken loop

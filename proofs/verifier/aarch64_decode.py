@@ -94,8 +94,8 @@ def _advsimd_expand_imm(op: int, cmode: int, imm8: int) -> int:
     raise ValueError(f"unsupported AdvSIMDExpandImm op={op} cmode={cmode}")
 
 
-def decode_aarch64(w: int, pc: int) -> Insn:
-    """Decode one 32-bit AArch64 instruction word. Fails closed on unknown encodings."""
+def decode_core_aarch64(w: int, pc: int) -> Optional[Insn]:
+    """Decode one 32-bit core AArch64 instruction word, or return None for ISA extensions."""
     if w == 0xD503201F:
         return Insn(op="NOP", raw=w)
     if (w & 0xFFE0001F) == 0xD4200000:
@@ -311,12 +311,11 @@ def decode_aarch64(w: int, pc: int) -> Insn:
     if (w & 0x5FE00000) == 0x1AC00000:
         code = (w >> 10) & 0x3F
         names = {2: "UDIV", 3: "SDIV", 8: "LSLV", 9: "LSRV", 10: "ASRV", 11: "RORV"}
-        if code not in names:
-            raise ValueError(f"unsupported dp2 code={code} word=0x{w:08x}")
-        return Insn(
-            op=names[code], sf=(w >> 31) & 1, rd=w & 0x1F,
-            rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w,
-        )
+        if code in names:
+            return Insn(
+                op=names[code], sf=(w >> 31) & 1, rd=w & 0x1F,
+                rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w,
+            )
 
     # Data-processing 3-source: MADD / MSUB / SMADDL / SMSUBL / UMADDL / UMSUBL / UMULH / SMULH
     if (w & 0x1F000000) == 0x1B000000:
@@ -518,6 +517,19 @@ def decode_aarch64(w: int, pc: int) -> Insn:
                 pat64 = (~pat64) & 0xFFFFFFFFFFFFFFFF
             return Insn(op="VMOVI", sf=(w >> 30) & 1, rd=w & 0x1F, imm=pat64, raw=w)
 
+    return None
+
+
+def decode_aarch64(w: int, pc: int) -> Insn:
+    """Decode one 32-bit AArch64 instruction word (core + extensions). Fails closed on unknown."""
+    insn = decode_core_aarch64(w, pc)
+    if insn is not None:
+        return insn
+    from isa_ext import decode_ext
+
+    ext = decode_ext(w, pc)
+    if ext is not None:
+        return ext
     raise ValueError(f"unmodeled AArch64 machine word 0x{w:08x} at pc=0x{pc:x}")
 
 

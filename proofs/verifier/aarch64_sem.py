@@ -1600,4 +1600,10 @@ def step_insn(
         st.pc = next_pc
         return [("next", st)]
 
+    from isa_ext import step_ext
+
+    ext_res = step_ext(st, insn, reloc, func, obligations)
+    if ext_res is not None:
+        return ext_res
+
     raise RuntimeError(f"unhandled decoded op {op} in {func.name} at 0x{st.pc:x}")

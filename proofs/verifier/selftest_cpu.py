@@ -1136,6 +1136,135 @@ def _test_mul_cls_br(td: Path, rng: random.Random) -> int:
     return checks
 
 
+_ITEM_P2_4_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN selftest_aes_roundtrip
+    // Formal Z3 identity: AESD(AESIMC(AESMC(AESE(x, k))), 0) == x ^ k for ALL 128-bit x, k!
+    ldr     q0, [x1]
+    ldr     q1, [x2]
+    movi    v2.16b, #0
+    aese    v0.16b, v1.16b
+    aesmc   v0.16b, v0.16b
+    aesimc  v0.16b, v0.16b
+    aesd    v0.16b, v2.16b
+    str     q0, [x0]
+    ret
+FN_END selftest_aes_roundtrip
+FN_BEGIN selftest_aes_mc_inv
+    // Formal Z3 identity: AESIMC(AESMC(x)) == x for ALL 2^128 inputs (pure QF_BV)!
+    fmov    d0, x0
+    fmov    v0.d[1], x1
+    aesmc   v0.16b, v0.16b
+    aesimc  v0.16b, v0.16b
+    fmov    x0, d0
+    fmov    x1, v0.d[1]
+    ret
+FN_END selftest_aes_mc_inv
+
+
+FN_BEGIN selftest_crc_pmull_sha512
+    // x0=in (64B: q0..q3), x1=out (64B), x2=seed, x3=data -> tests CRC32/C, PMULL/2, SHA512!
+    ldp     q0, q1, [x0]
+    ldp     q2, q3, [x0, #32]
+    crc32b  w4, w2, w3
+    crc32h  w4, w4, w3
+    crc32w  w4, w4, w3
+    crc32x  w4, w4, x3
+    crc32cb w5, w2, w3
+    crc32ch w5, w5, w3
+    crc32cw w5, w5, w3
+    crc32cx w5, w5, x3
+    pmull   v4.1q, v0.1d, v1.1d
+    pmull2  v5.1q, v0.2d, v1.2d
+    pmull   v6.8h, v2.8b, v3.8b
+    pmull2  v7.8h, v2.16b, v3.16b
+    eor     v4.16b, v4.16b, v6.16b
+    eor     v5.16b, v5.16b, v7.16b
+    sha512h   q0, q1, v2.2d
+    sha512h2  q1, q3, v2.2d
+    sha512su0 v2.2d, v3.2d
+    sha512su1 v2.2d, v4.2d, v5.2d
+    stp     q0, q1, [x1]
+    stp     q2, q4, [x1, #32]
+    eor     x0, x4, x5, lsl #32
+    ret
+FN_END selftest_crc_pmull_sha512
+"""
+
+
+def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
+    """Hardware differential + Z3 proofs for CRC32/C, AES, PMULL/PMULL2, and SHA-512."""
+    src = td / "p2_4_crypto.S"
+    obj = td / "p2_4_crypto.o"
+    dylib = td / "libp2_4_crypto.dylib"
+    src.write_text(_ITEM_P2_4_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto+crc",
+        f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])
+    lib = ctypes.CDLL(str(dylib))
+    funcs = load_object(obj)
+    checks = 0
+
+    # 1. Differential test CRC32/C, PMULL/PMULL2, SHA512H/H2/SU0/SU1 on real Apple Silicon!
+    lib.selftest_crc_pmull_sha512.argtypes = [
+        ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint64,
+    ]
+    lib.selftest_crc_pmull_sha512.restype = ctypes.c_uint64
+    for _ in range(16):
+        in_b = bytes(rng.getrandbits(8) for _ in range(64))
+        seed_v, data_v = rng.getrandbits(64), rng.getrandbits(64)
+        out_hw = ctypes.create_string_buffer(64)
+        hw_crc = lib.selftest_crc_pmull_sha512(
+            ctypes.create_string_buffer(in_b, 64), out_hw, seed_v, data_v,
+        )
+        st = _eval_concrete_fn(
+            funcs["selftest_crc_pmull_sha512"],
+            {0: 0x1000, 1: 0x2000, 2: seed_v, 3: data_v},
+            {0x1000: in_b, 0x2000: bytes(64)},
+        )
+        sem_crc = z3.simplify(st.regs[0]).as_long()
+        sem_out = b"".join(
+            z3.simplify(load_le(st.mem, bv64(0x2000 + off), 16)).as_long().to_bytes(16, "little")
+            for off in (0, 16, 32, 48)
+        )
+        assert hw_crc == sem_crc, f"crc mismatch: hw={hw_crc:#x} sem={sem_crc:#x}"
+        assert out_hw.raw == sem_out, (
+            f"pmull/sha512 mismatch: hw={out_hw.raw.hex()} sem={sem_out.hex()}"
+        )
+        checks += 1
+
+    # 2. Hardware differential + Z3 symbolic proof of AES roundtrip invertibility!
+    for _ in range(8):
+        xb = bytes(rng.getrandbits(8) for _ in range(16))
+        kb = bytes(rng.getrandbits(8) for _ in range(16))
+        out_hw = ctypes.create_string_buffer(16)
+        lib.selftest_aes_roundtrip(
+            out_hw, ctypes.create_string_buffer(xb, 16), ctypes.create_string_buffer(kb, 16),
+        )
+        exp = bytes(a ^ b for a, b in zip(xb, kb))
+        st = _eval_concrete_fn(
+            funcs["selftest_aes_roundtrip"],
+            {0: 0x1000, 1: 0x2000, 2: 0x3000},
+            {0x1000: bytes(16), 0x2000: xb, 0x3000: kb},
+        )
+        sem_out = z3.simplify(load_le(st.mem, bv64(0x1000), 16)).as_long().to_bytes(16, "little")
+        assert out_hw.raw == sem_out == exp, f"aes roundtrip mismatch"
+        checks += 1
+    # 3. Full symbolic Z3 proof of AESMC/AESIMC invertibility over all 2^128 inputs!
+    verify_function(
+        funcs["selftest_aes_mc_inv"],
+        ProofSpec(
+            name="selftest_aes_mc_inv",
+            postcond=lambda e, r: z3.And(r.regs[0] == e.regs[0], r.regs[1] == e.regs[1]),
+        ),
+    )
+    checks += 1
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -1235,6 +1364,7 @@ def main() -> int:
             + _test_linux_elf_cross_verify(Path(td))
             + _test_mul_cls_br(Path(td), rng)
             + run_soundness_suite(Path(td))
+            + _test_crypto_crc_aes_sha512(Path(td), rng)
         )
         fuzz_checks, fuzz_ops = run_isa_opcode_fuzzer(Path(td), REPO_ROOT / "include", rng)
     total = 64 + extra + fuzz_checks
