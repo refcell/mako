@@ -25,7 +25,12 @@ verified cryptographic primitives for Ethereum & Base L2.
 - [x] EIP-4844 KZG point evaluation (`0x0a`) & BLS12-381 precompiles (EIP-2537, `0x0b..0x11`) + official Ethereum consensus-spec vectors
 - [x] ARMv8.2 SHA3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) accelerated Keccak-256 once `verifier` models those opcodes, benchmarked against scalar
 - [x] ARMv8 SHA-256 (`SHA256H`/`SHA256H2`/`SHA256SU0`/`SHA256SU1`) hardware-accelerated compression + benchmark against scalar
-- [ ] RIP-7212 / EIP-7951 `P256VERIFY` (`0x100`, secp256r1 / NIST P-256 ECDSA verify) for Base L2 + Wycheproof/RIP-7212 vectors + Z3 proofs
+- [x] RIP-7212 / EIP-7951 `P256VERIFY` (`0x100`, secp256r1 / NIST P-256 ECDSA verify) for Base L2 + Wycheproof/RIP-7212 vectors + Z3 proofs
+- [ ] Register-resident 4-limb CIOS Montgomery multiplier (`mako_mont4_mul`) + dispatch in BN254 & P-256 (`~5-10x` pairing & P256VERIFY speedup) + Z3 proofs
+- [ ] Register-resident 6-limb CIOS Montgomery multiplier (`mako_bls_mont6_mul`) + dispatch in BLS12-381 (`~5-8x` G1/G2/pairing/KZG/map speedup) + Z3 proofs
+- [ ] Shamir's simultaneous double-scalar multiplication (`[u1]G + [u2]Q`) for `P256VERIFY` and `secp256k1` `ecrecover` (`~2x` verify speedup) + Z3 proofs
+- [ ] SHA-512, HMAC-SHA512, PBKDF2-HMAC-SHA512, and BIP-32/BIP-39 `secp256k1` HD derivation (for public devnet mnemonic keygen) + FIPS 180-4 / BIP-32 vectors + Z3 proofs
+- [ ] AES-128/256-CTR (RLPx) + AES-128-GCM / ChaCha20-Poly1305 (discv5 / Noise P2P transport) + NIST/RFC 8439 vectors + Z3 proofs
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -45,3 +50,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-03: Shipped BLS12-381 map-to-curve precompiles (EIP-2537 `0x10` `MAP_FP_TO_G1`, `0x11` `MAP_FP2_TO_G2`: SWU + zero-inversion Jacobian 11-/3-isogenies + Budroni-Pintore G2 cofactor clearing) with official EIP-2537 vectors (`src/common/crypto/bls12_381_map.S`, 19 verified fns, 690 SMT obligations UNSAT).
 - 2026-12-03: Shipped ARMv8.2 SHA3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) in-register Keccak-f[1600] (1x + 2x parallel, 0-byte stack frame via FMOV callee save, exact FIPS 202 Z3 round equivalence proof; `keccak256_128B` improved from 374 ns/op to 133 ns/op — 2.81x speedup, ~962 MB/s; `src/common/crypto/keccak_sha3.S`, 3 new verified fns, 116 SMT obligations UNSAT).
 - 2026-12-03: Shipped ARMv8 Crypto (`SHA256H`/`SHA256H2`/`SHA256SU0`/`SHA256SU1`) in-register SHA-256 compression (0-byte stack frame, zero callee-saved spills, exact FIPS 180-4 Z3 proofs for 4-round + 4-word schedule + full 64-round compression; `sha256_128B` improved from 912 ns/op to 60-82 ns/op — 11-15x speedup, ~1.56-2.13 GB/s; `src/common/crypto/sha256_hw.S`, 3 new verified fns, 25 SMT obligations UNSAT in <2s).
+- 2026-12-03: Shipped NIST P-256 (secp256r1) & RIP-7212 / EIP-7951 `P256VERIFY` (`0x100`) precompile (`src/common/crypto/p256.S`: constant-time 256-bit Montgomery $F_p$ & $F_n$, `a = -3` Jacobian `dbl-2001-b` doubling & complete addition, exact `0x100` wire semantics incl. high-s, `h >= n`, `x_R >= n`, `u1*G == u2*Q`, `R == O`, and invalid-length checks; 23 verified fns, 706 SMT obligations UNSAT in 13.09s; RFC 6979 A.2.5 + Wycheproof boundary vectors + seeded sign/verify fuzz).
