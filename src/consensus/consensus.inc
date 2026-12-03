@@ -323,4 +323,28 @@
 #define FCU_FINALIZED_HASH           64
 #define FCU_SIZE                     96
 
+/* 200 ms subsecond Sequencer state (256 bytes, 8-byte aligned; 150 ms seal deadline). */
+#define SEQ_CUR_L1                   0
+#define SEQ_NEXT_L1                  80
+#define SEQ_HAS_NEXT_L1              160
+#define SEQ_GENESIS_NS               168
+#define SEQ_ACTIVE_SLOT              176
+#define SEQ_SEAL_DEADLINE_NS         184
+#define SEQ_STATE                    192
+#define SEQ_ACTIVE_PAYLOAD_ID        200
+#define SEQ_RECOVERY_MODE            208
+#define SEQ_BLOCKS_PRODUCED          216
+#define SEQ_LAST_PUBLISHED_NUM       224
+#define SEQ_NEXT_L2_TS_MS            232
+#define SEQ_NEXT_NO_TX_POOL          240
+#define SEQ_SIZE                     256
+
+#define MAKO_SEQ_STOPPED             0
+#define MAKO_SEQ_IDLE                1
+#define MAKO_SEQ_BUILDING            2
+#define MAKO_SEQ_SEALED              3
+
+#define MAKO_SEQ_ORIGIN_CURRENT      0
+#define MAKO_SEQ_ORIGIN_ADVANCED     1
+
 #endif /* MAKO_CONSENSUS_INC */
