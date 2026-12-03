@@ -1,0 +1,340 @@
+/* Unit, FIPS 180-4, RFC 4231, BIP-39 PBKDF2, and streaming fuzz tests for sha512.S. */
+#include "mako/abi.inc"
+
+SECTION_RODATA
+.p2align 3
+
+L_msg_abc:
+    .ascii "abc"
+
+L_msg_112:
+    .ascii "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno"
+    .ascii "ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+
+/* SHA-512("") */
+.p2align 3
+L_exp_empty:
+    .byte 0xcf,0x83,0xe1,0x35,0x7e,0xef,0xb8,0xbd,0xf1,0x54,0x28,0x50,0xd6,0x6d,0x80,0x07
+    .byte 0xd6,0x20,0xe4,0x05,0x0b,0x57,0x15,0xdc,0x83,0xf4,0xa9,0x21,0xd3,0x6c,0xe9,0xce
+    .byte 0x47,0xd0,0xd1,0x3c,0x5d,0x85,0xf2,0xb0,0xff,0x83,0x18,0xd2,0x87,0x7e,0xec,0x2f
+    .byte 0x63,0xb9,0x31,0xbd,0x47,0x41,0x7a,0x81,0xa5,0x38,0x32,0x7a,0xf9,0x27,0xda,0x3e
+
+/* SHA-512("abc") */
+.p2align 3
+L_exp_abc:
+    .byte 0xdd,0xaf,0x35,0xa1,0x93,0x61,0x7a,0xba,0xcc,0x41,0x73,0x49,0xae,0x20,0x41,0x31
+    .byte 0x12,0xe6,0xfa,0x4e,0x89,0xa9,0x7e,0xa2,0x0a,0x9e,0xee,0xe6,0x4b,0x55,0xd3,0x9a
+    .byte 0x21,0x92,0x99,0x2a,0x27,0x4f,0xc1,0xa8,0x36,0xba,0x3c,0x23,0xa3,0xfe,0xeb,0xbd
+    .byte 0x45,0x4d,0x44,0x23,0x64,0x3c,0xe8,0x0e,0x2a,0x9a,0xc9,0x4f,0xa5,0x4c,0xa4,0x9f
+
+/* SHA-512(112-byte NIST two-block vector) */
+.p2align 3
+L_exp_112:
+    .byte 0x8e,0x95,0x9b,0x75,0xda,0xe3,0x13,0xda,0x8c,0xf4,0xf7,0x28,0x14,0xfc,0x14,0x3f
+    .byte 0x8f,0x77,0x79,0xc6,0xeb,0x9f,0x7f,0xa1,0x72,0x99,0xae,0xad,0xb6,0x88,0x90,0x18
+    .byte 0x50,0x1d,0x28,0x9e,0x49,0x00,0xf7,0xe4,0x33,0x1b,0x99,0xde,0xc4,0xb5,0x43,0x3a
+    .byte 0xc7,0xd3,0x29,0xee,0xb6,0xdd,0x26,0x54,0x5e,0x96,0xe5,0x5b,0x87,0x4b,0xe9,0x09
+
+/* RFC 4231 HMAC-SHA512 Test Case 1: key = 0x0b * 20, data = "Hi There" */
+L_hmac1_key:
+    .fill 20, 1, 0x0b
+L_hmac1_msg:
+    .ascii "Hi There"
+.p2align 3
+L_exp_hmac1:
+    .byte 0x87,0xaa,0x7c,0xde,0xa5,0xef,0x61,0x9d,0x4f,0xf0,0xb4,0x24,0x1a,0x1d,0x6c,0xb0
+    .byte 0x23,0x79,0xf4,0xe2,0xce,0x4e,0xc2,0x78,0x7a,0xd0,0xb3,0x05,0x45,0xe1,0x7c,0xde
+    .byte 0xda,0xa8,0x33,0xb7,0xd6,0xb8,0xa7,0x02,0x03,0x8b,0x27,0x4e,0xae,0xa3,0xf4,0xe4
+    .byte 0xbe,0x9d,0x91,0x4e,0xeb,0x61,0xf1,0x70,0x2e,0x69,0x6c,0x20,0x3a,0x12,0x68,0x54
+
+/* RFC 4231 HMAC-SHA512 Test Case 2: key = "Jefe" */
+L_hmac2_key:
+    .ascii "Jefe"
+L_hmac2_msg:
+    .ascii "what do ya want for nothing?"
+.p2align 3
+L_exp_hmac2:
+    .byte 0x16,0x4b,0x7a,0x7b,0xfc,0xf8,0x19,0xe2,0xe3,0x95,0xfb,0xe7,0x3b,0x56,0xe0,0xa3
+    .byte 0x87,0xbd,0x64,0x22,0x2e,0x83,0x1f,0xd6,0x10,0x27,0x0c,0xd7,0xea,0x25,0x05,0x54
+    .byte 0x97,0x58,0xbf,0x75,0xc0,0x5a,0x99,0x4a,0x6d,0x03,0x4f,0x65,0xf8,0xf0,0xe6,0xfd
+    .byte 0xca,0xea,0xb1,0xa3,0x4d,0x4a,0x6b,0x4b,0x63,0x6e,0x07,0x0a,0x38,0xbc,0xe7,0x37
+
+/* RFC 4231 HMAC-SHA512 Test Case 6: key = 0xaa * 131 (> 128B block) */
+L_hmac6_key:
+    .fill 131, 1, 0xaa
+L_hmac6_msg:
+    .ascii "Test Using Larger Than Block-Size Key - Hash Key First"
+.p2align 3
+L_exp_hmac6:
+    .byte 0x80,0xb2,0x42,0x63,0xc7,0xc1,0xa3,0xeb,0xb7,0x14,0x93,0xc1,0xdd,0x7b,0xe8,0xb4
+    .byte 0x9b,0x46,0xd1,0xf4,0x1b,0x4a,0xee,0xc1,0x12,0x1b,0x01,0x37,0x83,0xf8,0xf3,0x52
+    .byte 0x6b,0x56,0xd0,0x37,0xe0,0x5f,0x25,0x98,0xbd,0x0f,0xd2,0x21,0x5d,0x6a,0x1e,0x52
+    .byte 0x95,0xe6,0x4f,0x73,0xf6,0x3f,0x0a,0xec,0x8b,0x91,0x5a,0x98,0x5d,0x78,0x65,0x98
+
+/* PBKDF2-HMAC-SHA512 multi-block vector (pw="password", salt="salt", c=2, dklen=80) */
+L_pb_pw:
+    .ascii "password"
+L_pb_salt:
+    .ascii "salt"
+.p2align 3
+L_exp_pb80:
+    .byte 0xe1,0xd9,0xc1,0x6a,0xa6,0x81,0x70,0x8a,0x45,0xf5,0xc7,0xc4,0xe2,0x15,0xce,0xb6
+    .byte 0x6e,0x01,0x1a,0x2e,0x9f,0x00,0x40,0x71,0x3f,0x18,0xae,0xfd,0xb8,0x66,0xd5,0x3c
+    .byte 0xf7,0x6c,0xab,0x28,0x68,0xa3,0x9b,0x9f,0x78,0x40,0xed,0xce,0x4f,0xef,0x5a,0x82
+    .byte 0xbe,0x67,0x33,0x5c,0x77,0xa6,0x06,0x8e,0x04,0x11,0x27,0x54,0xf2,0x7c,0xcf,0x4e
+    .byte 0x47,0x3e,0x31,0x1a,0xd8,0x27,0xb6,0x89,0x45,0xf4,0xe2,0xdd,0xdb,0x20,0x4c,0x78
+
+/* BIP-39 standard public dev mnemonic (2048 iterations, passphrase = "") */
+L_bip39_dev_mn:
+    .ascii "test test test test test test test test test test test junk"
+L_bip39_salt:
+    .ascii "mnemonic"
+.p2align 3
+L_exp_bip39_dev:
+    .byte 0x9d,0xfc,0x3c,0x64,0xc2,0xf8,0xbe,0xde,0x15,0x33,0xb6,0xa7,0x9f,0x85,0x70,0xe5
+    .byte 0x94,0x3e,0x0b,0x8f,0xd1,0xcf,0x77,0x10,0x7a,0xdf,0x7b,0x72,0xce,0xf4,0x21,0x85
+    .byte 0xd5,0x64,0xa3,0xae,0xe2,0x4c,0xab,0x43,0xf8,0x0e,0x3c,0x45,0x38,0x08,0x7d,0x70
+    .byte 0xfc,0x82,0x4e,0xab,0xba,0xd5,0x96,0xa2,0x3c,0x97,0xb6,0xee,0x83,0x22,0xcc,0xc0
+
+.text
+
+/* Helper: returns 0 iff a[0..len-1] == b[0..len-1]. */
+L_memeq:
+    mov     x3, #0
+.Lme_loop:
+    cmp     x3, x2
+    b.hs    .Lme_ok
+    ldrb    w4, [x0, x3]
+    ldrb    w5, [x1, x3]
+    cmp     w4, w5
+    b.ne    .Lme_diff
+    add     x3, x3, #1
+    b       .Lme_loop
+.Lme_ok:
+    mov     x0, #0
+    ret
+.Lme_diff:
+    mov     x0, #1
+    ret
+
+/* i64 mako_test_sha512_vectors(void) -> 0 on pass. */
+FN_BEGIN mako_test_sha512_vectors
+    stp     x29, x30, [sp, #-112]!
+    mov     x29, sp
+    /* out[80] at [sp, #16..#95] */
+
+    /* 1. SHA-512("") */
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_msg_abc)
+    ADD_PAGEOFF(x1, L_msg_abc)
+    mov     x2, #0
+    bl      SYM(mako_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_empty)
+    ADD_PAGEOFF(x1, L_exp_empty)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 2. SHA-512("abc") */
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_msg_abc)
+    ADD_PAGEOFF(x1, L_msg_abc)
+    mov     x2, #3
+    bl      SYM(mako_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_abc)
+    ADD_PAGEOFF(x1, L_exp_abc)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 3. SHA-512(112-byte two-block NIST vector) */
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_msg_112)
+    ADD_PAGEOFF(x1, L_msg_112)
+    mov     x2, #112
+    bl      SYM(mako_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_112)
+    ADD_PAGEOFF(x1, L_exp_112)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 4. RFC 4231 HMAC-SHA512 TC1 */
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_hmac1_key)
+    ADD_PAGEOFF(x1, L_hmac1_key)
+    mov     x2, #20
+    ADR_PAGE(x3, L_hmac1_msg)
+    ADD_PAGEOFF(x3, L_hmac1_msg)
+    mov     x4, #8
+    bl      SYM(mako_hmac_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_hmac1)
+    ADD_PAGEOFF(x1, L_exp_hmac1)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 5. RFC 4231 HMAC-SHA512 TC2 */
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_hmac2_key)
+    ADD_PAGEOFF(x1, L_hmac2_key)
+    mov     x2, #4
+    ADR_PAGE(x3, L_hmac2_msg)
+    ADD_PAGEOFF(x3, L_hmac2_msg)
+    mov     x4, #28
+    bl      SYM(mako_hmac_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_hmac2)
+    ADD_PAGEOFF(x1, L_exp_hmac2)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 6. RFC 4231 HMAC-SHA512 TC6 (131-byte key > 128B block) */
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_hmac6_key)
+    ADD_PAGEOFF(x1, L_hmac6_key)
+    mov     x2, #131
+    ADR_PAGE(x3, L_hmac6_msg)
+    ADD_PAGEOFF(x3, L_hmac6_msg)
+    mov     x4, #54
+    bl      SYM(mako_hmac_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_hmac6)
+    ADD_PAGEOFF(x1, L_exp_hmac6)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 7. PBKDF2-HMAC-SHA512 multi-block (dklen=80, c=2) */
+    add     x0, sp, #16
+    mov     x1, #80
+    ADR_PAGE(x2, L_pb_pw)
+    ADD_PAGEOFF(x2, L_pb_pw)
+    mov     x3, #8
+    ADR_PAGE(x4, L_pb_salt)
+    ADD_PAGEOFF(x4, L_pb_salt)
+    mov     x5, #4
+    mov     w6, #2
+    bl      SYM(mako_pbkdf2_hmac_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_pb80)
+    ADD_PAGEOFF(x1, L_exp_pb80)
+    mov     x2, #80
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    /* 8. BIP-39 dev mnemonic PBKDF2-HMAC-SHA512 (2048 iterations, 64B seed) */
+    add     x0, sp, #16
+    mov     x1, #64
+    ADR_PAGE(x2, L_bip39_dev_mn)
+    ADD_PAGEOFF(x2, L_bip39_dev_mn)
+    mov     x3, #59
+    ADR_PAGE(x4, L_bip39_salt)
+    ADD_PAGEOFF(x4, L_bip39_salt)
+    mov     x5, #8
+    mov     w6, #2048
+    bl      SYM(mako_pbkdf2_hmac_sha512)
+    add     x0, sp, #16
+    ADR_PAGE(x1, L_exp_bip39_dev)
+    ADD_PAGEOFF(x1, L_exp_bip39_dev)
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lv_fail
+
+    mov     x0, #0
+    b       .Lv_done
+.Lv_fail:
+    mov     x0, #1
+.Lv_done:
+    ldp     x29, x30, [sp], #112
+    ret
+FN_END mako_test_sha512_vectors
+
+/* i64 mako_test_sha512_fuzz_streaming(void) -> 0 on pass.
+ * Fuzzes chunked streaming SHA-512 vs one-shot across block boundaries (0..384B). */
+FN_BEGIN mako_test_sha512_fuzz_streaming
+    sub     sp, sp, #832
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* prng=#48(32), ctx=#80(208), h1=#288(64), h2=#352(64), msg=#416(384) */
+    add     x0, sp, #48
+    movz    x1, #0x5120
+    movk    x1, #0xcafe, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    mov     x19, #32
+.Lfz_iter:
+    cbz     x19, .Lfz_ok
+    sub     x19, x19, #1
+
+    add     x0, sp, #48
+    bl      SYM(mako_prng_next)
+    and     x20, x0, #255
+    add     x20, x20, #128             /* len in [128, 383] */
+
+    mov     x21, #0
+.Lfz_fill:
+    cmp     x21, x20
+    b.hs    .Lfz_filled
+    add     x0, sp, #48
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #416
+    strb    w0, [x1, x21]
+    add     x21, x21, #1
+    b       .Lfz_fill
+.Lfz_filled:
+    add     x0, sp, #288
+    add     x1, sp, #416
+    mov     x2, x20
+    bl      SYM(mako_sha512)
+
+    add     x0, sp, #80
+    bl      SYM(mako_sha512_init)
+    mov     x21, #0
+.Lfz_chunk:
+    cmp     x21, x20
+    b.hs    .Lfz_fin
+    add     x0, sp, #48
+    bl      SYM(mako_prng_next)
+    and     x22, x0, #63
+    add     x22, x22, #1
+    sub     x3, x20, x21
+    cmp     x22, x3
+    csel    x22, x22, x3, lo
+    add     x0, sp, #80
+    add     x1, sp, #416
+    add     x1, x1, x21
+    mov     x2, x22
+    bl      SYM(mako_sha512_update)
+    add     x21, x21, x22
+    b       .Lfz_chunk
+.Lfz_fin:
+    add     x0, sp, #80
+    add     x1, sp, #352
+    bl      SYM(mako_sha512_final)
+    add     x0, sp, #288
+    add     x1, sp, #352
+    mov     x2, #64
+    bl      L_memeq
+    cbnz    x0, .Lfz_fail
+    b       .Lfz_iter
+
+.Lfz_ok:
+    mov     x0, #0
+    b       .Lfz_done
+.Lfz_fail:
+    mov     x0, #1
+.Lfz_done:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #832
+    ret
+FN_END mako_test_sha512_fuzz_streaming
