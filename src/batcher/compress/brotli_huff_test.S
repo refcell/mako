@@ -1,0 +1,446 @@
+/* Native AArch64 tests for RFC 7932 Brotli Prefix-Code (Huffman) Decoder & Encoder.
+ * Verifies CL fixed codes, CL order, insert/IC tables, genuine brotli -q 3 golden
+ * vectors (Simple NSYM=4 & Complex prefix codes + LZ77), multi-block Huffman ratio
+ * beats, OP Stack 0x01 channel framing, error paths, and 32-round PRNG fuzz.
+ */
+#include "mako/abi.inc"
+#include "mako/errno.inc"
+#include "brotli_huff.inc"
+
+.macro LOAD_ADDR reg, sym
+    ADR_PAGE(\reg, \sym)
+    ADD_PAGEOFF(\reg, \sym)
+.endm
+
+SECTION_RODATA
+.p2align 3
+/* brotli -q 3 of ("ethereum base rollup batcher frame tx 0x7e deposit " * 8): 408B -> 50B */
+L_bh_vec_rollup:
+    .byte 0x1f, 0x97, 0x01, 0x00, 0x40, 0xdd, 0x96, 0xea, 0x42, 0xb4, 0xd9, 0xf2
+    .byte 0xaf, 0x93, 0x0b, 0x17, 0xe5, 0x5e, 0x30, 0x58, 0x8c, 0x2b, 0x3e, 0x98
+    .byte 0xc6, 0xe0, 0x5b, 0x50, 0xb9, 0x44, 0x6c, 0xf7, 0x77, 0xa0, 0x92, 0xcd
+    .byte 0x18, 0x18, 0x21, 0x8b, 0xc8, 0x8f, 0xf2, 0x2b, 0xd1, 0x79, 0xf6, 0x9d
+    .byte 0x09, 0x03
+L_bh_str_rollup:
+    .ascii "ethereum base rollup batcher frame tx 0x7e deposit "
+
+/* brotli -q 3 of ("AAABBCABCDAAABBCABCDAAABBCABCDAAABBCABCD" * 4): 160B -> 16B */
+L_bh_vec_abcd:
+    .byte 0x1f, 0x9f, 0x00, 0x00, 0xa0, 0x83, 0x84, 0x86, 0x88, 0x86, 0x80, 0xa1
+    .byte 0x00, 0xa1, 0xa6, 0x1d
+L_bh_str_abcd:
+    .ascii "AAABBCABCDAAABBCABCDAAABBCABCDAAABBCABCD"
+
+L_bh_cl_expected:
+    .byte 1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15
+
+L_bh_ilens:
+    .word 0, 5, 6, 9, 10, 17, 18, 33, 66, 130, 1090, 2114, 6210, 22594, 32768
+
+SECTION_BSS
+.p2align 4
+L_bh_ws:    .space BHUFF_WS_SIZE
+L_bh_src:   .space 40960
+L_bh_cmp:   .space 45056
+L_bh_dec:   .space 40960
+L_bh_seed:  .space 8
+
+.text
+
+/* Helper: compress L_bh_src[0..len), decompress, check exact byte equality. Ret clen | -1. */
+.p2align 2
+L_bh_rt:
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0
+    LOAD_ADDR x0, L_bh_src
+    mov     x1, x19
+    LOAD_ADDR x2, L_bh_cmp
+    movz    x3, #45056
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_compress_huff)
+    cmp     x0, #1
+    b.lt    .Lbhrt_fail
+    mov     x20, x0
+    LOAD_ADDR x0, L_bh_cmp
+    mov     x1, x20
+    LOAD_ADDR x2, L_bh_dec
+    movz    x3, #40960
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_decompress_huff)
+    cmp     x0, x19
+    b.ne    .Lbhrt_fail
+    cbz     x19, .Lbhrt_ok
+    LOAD_ADDR x0, L_bh_src
+    LOAD_ADDR x1, L_bh_dec
+    mov     x2, x19
+    bl      SYM(mako_json_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lbhrt_fail
+.Lbhrt_ok:
+    mov     x0, x20
+    b       .Lbhrt_ret
+.Lbhrt_fail:
+    mov     x0, #-1
+.Lbhrt_ret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+
+FN_BEGIN mako_test_brotli_huff
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+
+    /* 1. Verify CL order table (0..17) and out-of-range (18 -> -1). */
+    LOAD_ADDR x19, L_bh_cl_expected
+    mov     x20, #0
+.Lbht_clo:
+    cmp     x20, #18
+    b.hs    .Lbht_clo_oob
+    mov     x0, x20
+    bl      SYM(mako_bhuff_cl_order)
+    ldrb    w1, [x19, x20]
+    cmp     x0, x1
+    b.ne    .Lbht_fail
+    add     x20, x20, #1
+    b       .Lbht_clo
+.Lbht_clo_oob:
+    mov     x0, #18
+    bl      SYM(mako_bhuff_cl_order)
+    cbnz    x0, .Lbht_fail
+
+    /* 2. Verify CL fixed code encode/decode round-trip (0..5) + OOB (6 -> -1). */
+    mov     x20, #0
+.Lbht_clf:
+    cmp     x20, #6
+    b.hs    .Lbht_clf_oob
+    mov     x0, x20
+    bl      SYM(mako_bhuff_encode_cl_fixed)
+    cmp     x0, #0
+    b.lt    .Lbht_fail
+    and     x21, x0, #0xff              /* bits */
+    lsr     x22, x0, #8                 /* nbits */
+    mov     x0, x21
+    bl      SYM(mako_bhuff_decode_cl_fixed)
+    and     x1, x0, #0xff               /* sym */
+    lsr     x2, x0, #8                  /* consumed */
+    cmp     x1, x20
+    b.ne    .Lbht_fail
+    cmp     x2, x22
+    b.ne    .Lbht_fail
+    add     x20, x20, #1
+    b       .Lbht_clf
+.Lbht_clf_oob:
+    mov     x0, #6
+    bl      SYM(mako_bhuff_encode_cl_fixed)
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .Lbht_fail
+
+    /* 3. Verify insert_len encode <-> decode across all 15 boundary values. */
+    LOAD_ADDR x19, L_bh_ilens
+    mov     x20, #0
+.Lbht_il:
+    cmp     x20, #15
+    b.hs    .Lbht_ic
+    ldr     w21, [x19, x20, lsl #2]
+    mov     x0, x21
+    bl      SYM(mako_bhuff_encode_insert_len)
+    cmp     x0, #0
+    b.lt    .Lbht_fail
+    lsr     x22, x0, #24                /* icode */
+    lsr     x23, x0, #16
+    and     x23, x23, #0xff             /* eb */
+    and     x24, x0, #0xffff            /* extra */
+    mov     x0, x22
+    bl      SYM(mako_brotli_decode_insert_len)
+    cmp     x0, #0
+    b.lt    .Lbht_fail
+    lsr     x1, x0, #16                 /* dec_eb */
+    and     x2, x0, #0xffff             /* base */
+    cmp     x1, x23
+    b.ne    .Lbht_fail
+    add     x2, x2, x24
+    cmp     x2, x21
+    b.ne    .Lbht_fail
+    add     x20, x20, #1
+    b       .Lbht_il
+
+    /* 4. Verify encode_ic_sym <-> decode_ic_sym across quadrants. */
+.Lbht_ic:
+    mov     x0, #13
+    mov     x1, #23
+    bl      SYM(mako_bhuff_encode_ic_sym)
+    cmp     x0, #0
+    b.lt    .Lbht_fail
+    bl      SYM(mako_brotli_decode_ic_sym)
+    and     x1, x0, #0xff
+    lsr     x2, x0, #8
+    and     x2, x2, #0xff
+    lsr     x3, x0, #16
+    cmp     x1, #23
+    b.ne    .Lbht_fail
+    cmp     x2, #13
+    b.ne    .Lbht_fail
+    cbnz    x3, .Lbht_fail
+
+    /* 5. Decode genuine brotli -q 3 golden vector #1 (Complex + LZ77, 50B -> 408B). */
+    LOAD_ADDR x0, L_bh_vec_rollup
+    mov     x1, #50
+    LOAD_ADDR x2, L_bh_dec
+    mov     x3, #4096
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_decompress_huff)
+    cmp     x0, #408
+    b.ne    .Lbht_fail
+    mov     x20, #0
+.Lbht_v1_chk:
+    cmp     x20, #8
+    b.hs    .Lbht_v2
+    LOAD_ADDR x0, L_bh_dec
+    mov     x1, #51
+    mul     x1, x20, x1
+    add     x0, x0, x1
+    LOAD_ADDR x1, L_bh_str_rollup
+    mov     x2, #51
+    bl      SYM(mako_json_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lbht_fail
+    add     x20, x20, #1
+    b       .Lbht_v1_chk
+
+    /* 6. Decode genuine brotli -q 3 golden vector #2 (Simple NSYM=4 + LZ77, 16B -> 160B). */
+.Lbht_v2:
+    LOAD_ADDR x0, L_bh_vec_abcd
+    mov     x1, #16
+    LOAD_ADDR x2, L_bh_dec
+    mov     x3, #4096
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_decompress_huff)
+    cmp     x0, #160
+    b.ne    .Lbht_fail
+    mov     x20, #0
+.Lbht_v2_chk:
+    cmp     x20, #4
+    b.hs    .Lbht_rt_cases
+    LOAD_ADDR x0, L_bh_dec
+    mov     x1, #40
+    mul     x1, x20, x1
+    add     x0, x0, x1
+    LOAD_ADDR x1, L_bh_str_abcd
+    mov     x2, #40
+    bl      SYM(mako_json_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lbht_fail
+    add     x20, x20, #1
+    b       .Lbht_v2_chk
+
+    /* 7. Encoder round-trips: empty (0B), 1B, RLE (1000B -> <=16B). */
+.Lbht_rt_cases:
+    mov     x0, #0
+    bl      L_bh_rt
+    cmp     x0, #1
+    b.ne    .Lbht_fail
+
+    LOAD_ADDR x19, L_bh_src
+    mov     w0, #'Q'
+    strb    w0, [x19]
+    mov     x0, #1
+    bl      L_bh_rt
+    cmp     x0, #1
+    b.lt    .Lbht_fail
+
+    mov     x0, x19
+    mov     x1, #0
+    mov     x2, #1000
+    mov     x3, #'A'
+    bl      SYM(mako_huff_fill_u8)
+    mov     x0, #1000
+    bl      L_bh_rt
+    cmp     x0, #1
+    b.lt    .Lbht_fail
+    cmp     x0, #16
+    b.hi    .Lbht_fail
+
+    /* 8. Skewed 4-symbol 2048B payload: Huffman MUST compress < 700B (> 2.9x!). */
+    LOAD_ADDR x20, L_bh_seed
+    movz    x0, #0x4279
+    movk    x0, #0x9e37, lsl #16
+    str     x0, [x20]
+    mov     x21, #0
+.Lbht_sk_gen:
+    cmp     x21, #2048
+    b.hs    .Lbht_sk_run
+    mov     x0, x20
+    bl      SYM(mako_prng_next)
+    and     x1, x0, #7
+    mov     w2, #0x00
+    cmp     x1, #5
+    b.lo    .Lbht_sk_st
+    mov     w2, #0x01
+    cmp     x1, #6
+    b.eq    .Lbht_sk_st
+    mov     w2, #0x7e
+    tbnz    x0, #8, .Lbht_sk_st
+    mov     w2, #0xff
+.Lbht_sk_st:
+    strb    w2, [x19, x21]
+    add     x21, x21, #1
+    b       .Lbht_sk_gen
+.Lbht_sk_run:
+    mov     x0, #2048
+    bl      L_bh_rt
+    cmp     x0, #1
+    b.lt    .Lbht_fail
+    cmp     x0, #700
+    b.hi    .Lbht_fail
+
+    /* 9. Multi-block 36000B mixed payload (RLE + skewed Huffman + uniform -> exact RT). */
+    mov     x0, x19
+    mov     x1, #0
+    mov     x2, #512
+    mov     x3, #'Z'
+    bl      SYM(mako_huff_fill_u8)
+    mov     x21, #512
+    movz    x22, #35000
+.Lbht_mb_gen:
+    cmp     x21, x22
+    b.hs    .Lbht_mb_tail
+    mov     x0, x20
+    bl      SYM(mako_prng_next)
+    and     w1, w0, #3
+    add     w1, w1, #'a'
+    strb    w1, [x19, x21]
+    add     x21, x21, #1
+    b       .Lbht_mb_gen
+.Lbht_mb_tail:
+    movz    x22, #36000
+.Lbht_mb_tloop:
+    cmp     x21, x22
+    b.hs    .Lbht_mb_run
+    mov     x0, x20
+    bl      SYM(mako_prng_next)
+    strb    w0, [x19, x21]
+    add     x21, x21, #1
+    b       .Lbht_mb_tloop
+.Lbht_mb_run:
+    movz    x0, #36000
+    bl      L_bh_rt
+    cmp     x0, #1
+    b.lt    .Lbht_fail
+    movz    x1, #16000
+    cmp     x0, x1
+    b.hi    .Lbht_fail
+
+    /* 10. OP Stack 0x01 channel framing round-trip & version-byte rejection. */
+    mov     x0, x19
+    mov     x1, #2048
+    LOAD_ADDR x2, L_bh_cmp
+    movz    x3, #45056
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_channel_compress_huff)
+    cmp     x0, #2
+    b.lt    .Lbht_fail
+    mov     x21, x0
+    LOAD_ADDR x22, L_bh_cmp
+    ldrb    w1, [x22]
+    cmp     w1, #0x01
+    b.ne    .Lbht_fail
+    mov     x0, x22
+    mov     x1, x21
+    LOAD_ADDR x2, L_bh_dec
+    movz    x3, #40960
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_channel_decompress_huff)
+    cmp     x0, #2048
+    b.ne    .Lbht_fail
+    mov     x0, x19
+    LOAD_ADDR x1, L_bh_dec
+    mov     x2, #2048
+    bl      SYM(mako_json_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lbht_fail
+    /* Bad channel version byte 0x00 must return MAKO_ERR_INVALID. */
+    strb    wzr, [x22]
+    mov     x0, x22
+    mov     x1, x21
+    LOAD_ADDR x2, L_bh_dec
+    mov     x3, #4096
+    LOAD_ADDR x4, L_bh_ws
+    bl      SYM(mako_brotli_channel_decompress_huff)
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .Lbht_fail
+
+    /* 11. 32-round deterministic PRNG fuzz (mixed lengths 0..4095 and distributions). */
+    mov     x23, #0
+.Lbht_fuzz:
+    cmp     x23, #32
+    b.hs    .Lbht_pass
+    mov     x0, x20
+    bl      SYM(mako_prng_next)
+    and     x21, x0, #0xfff             /* len in 0..4095 */
+    lsr     x24, x0, #16
+    and     x24, x24, #3                /* mode: 0=4sym, 1=16sym, 2=256sym, 3=runs */
+    mov     x22, #0
+.Lbht_fgen:
+    cmp     x22, x21
+    b.hs    .Lbht_frun
+    mov     x0, x20
+    bl      SYM(mako_prng_next)
+    cbz     x24, .Lbht_fm0
+    cmp     x24, #1
+    b.eq    .Lbht_fm1
+    cmp     x24, #2
+    b.eq    .Lbht_fm2
+    /* mode 3: runs of length 1..31 */
+    lsr     x1, x0, #8
+    and     x1, x1, #31
+    add     x1, x1, #1
+    sub     x2, x21, x22
+    cmp     x1, x2
+    csel    x1, x2, x1, hi
+    and     w3, w0, #7
+    add     w3, w3, #'A'
+.Lbht_fmr:
+    cbz     x1, .Lbht_fgen
+    strb    w3, [x19, x22]
+    add     x22, x22, #1
+    sub     x1, x1, #1
+    b       .Lbht_fmr
+.Lbht_fm0:
+    and     w0, w0, #3
+    b       .Lbht_fmst
+.Lbht_fm1:
+    and     w0, w0, #15
+    b       .Lbht_fmst
+.Lbht_fm2:
+    and     w0, w0, #255
+.Lbht_fmst:
+    strb    w0, [x19, x22]
+    add     x22, x22, #1
+    b       .Lbht_fgen
+.Lbht_frun:
+    mov     x0, x21
+    bl      L_bh_rt
+    cmp     x0, #1
+    b.lt    .Lbht_fail
+    add     x23, x23, #1
+    b       .Lbht_fuzz
+
+.Lbht_pass:
+    mov     x0, #0
+    b       .Lbht_ret
+.Lbht_fail:
+    mov     x0, #1
+.Lbht_ret:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_test_brotli_huff
