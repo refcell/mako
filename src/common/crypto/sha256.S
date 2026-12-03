@@ -226,8 +226,8 @@ FN_BEGIN mako_sha256_rounds16
     ret
 FN_END mako_sha256_rounds16
 
-/* void mako_sha256_compress(u32 state[8], const u8 block[64]). */
-FN_BEGIN mako_sha256_compress
+/* void mako_sha256_compress_scalar(u32 state[8], const u8 block[64]). */
+FN_BEGIN mako_sha256_compress_scalar
     ldp     x2, x3, [x0, #0]           /* preload state[0..7] before stack writes */
     ldp     x4, x5, [x0, #16]
     stp     x29, x30, [sp, #-368]!
@@ -288,6 +288,20 @@ FN_BEGIN mako_sha256_compress
     stp     w4, w5, [x0, #8]
     stp     w6, w7, [x0, #16]
     stp     w8, w9, [x0, #24]
+    ret
+FN_END mako_sha256_compress_scalar
+
+/* void mako_sha256_compress(u32 state[8], const u8 block[64]).
+ * Dispatches to ARMv8 SHA-256 hardware compression when available. */
+FN_BEGIN mako_sha256_compress
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+#if defined(__APPLE__) || defined(__ARM_FEATURE_CRYPTO)
+    bl      SYM(mako_sha256_compress_hw)
+#else
+    bl      SYM(mako_sha256_compress_scalar)
+#endif
+    ldp     x29, x30, [sp], #16
     ret
 FN_END mako_sha256_compress
 

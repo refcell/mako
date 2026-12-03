@@ -24,7 +24,7 @@ verified cryptographic primitives for Ethereum & Base L2.
 - [x] BN254 (`alt_bn128`) field $F_p$, $F_{p^2}$, $F_{p^{12}}$, $G_1$ add/mul (`0x06`, `0x07`), optimal Ate pairing (`0x08`) + Ethereum vectors + Z3 proofs
 - [x] EIP-4844 KZG point evaluation (`0x0a`) & BLS12-381 precompiles (EIP-2537, `0x0b..0x11`) + official Ethereum consensus-spec vectors
 - [x] ARMv8.2 SHA3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) accelerated Keccak-256 once `verifier` models those opcodes, benchmarked against scalar
-- [ ] ARMv8 SHA-256 (`SHA256H`/`SHA256H2`/`SHA256SU0`/`SHA256SU1`) hardware-accelerated compression + benchmark against scalar
+- [x] ARMv8 SHA-256 (`SHA256H`/`SHA256H2`/`SHA256SU0`/`SHA256SU1`) hardware-accelerated compression + benchmark against scalar
 - [ ] RIP-7212 / EIP-7951 `P256VERIFY` (`0x100`, secp256r1 / NIST P-256 ECDSA verify) for Base L2 + Wycheproof/RIP-7212 vectors + Z3 proofs
 
 ## Log
@@ -44,3 +44,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-03: Shipped BLS12-381 Optimal Ate pairing (EIP-2537 `0x0f`) and EIP-4844 KZG point evaluation (`0x0a`) with official mainnet KZG ceremony `[tau]_2` and c-kzg-4844 vectors (`src/common/crypto/bls12_381_pairing.S`, 15 verified fns, 695 SMT obligations UNSAT).
 - 2026-12-03: Shipped BLS12-381 map-to-curve precompiles (EIP-2537 `0x10` `MAP_FP_TO_G1`, `0x11` `MAP_FP2_TO_G2`: SWU + zero-inversion Jacobian 11-/3-isogenies + Budroni-Pintore G2 cofactor clearing) with official EIP-2537 vectors (`src/common/crypto/bls12_381_map.S`, 19 verified fns, 690 SMT obligations UNSAT).
 - 2026-12-03: Shipped ARMv8.2 SHA3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) in-register Keccak-f[1600] (1x + 2x parallel, 0-byte stack frame via FMOV callee save, exact FIPS 202 Z3 round equivalence proof; `keccak256_128B` improved from 374 ns/op to 133 ns/op — 2.81x speedup, ~962 MB/s; `src/common/crypto/keccak_sha3.S`, 3 new verified fns, 116 SMT obligations UNSAT).
+- 2026-12-03: Shipped ARMv8 Crypto (`SHA256H`/`SHA256H2`/`SHA256SU0`/`SHA256SU1`) in-register SHA-256 compression (0-byte stack frame, zero callee-saved spills, exact FIPS 180-4 Z3 proofs for 4-round + 4-word schedule + full 64-round compression; `sha256_128B` improved from 912 ns/op to 60-82 ns/op — 11-15x speedup, ~1.56-2.13 GB/s; `src/common/crypto/sha256_hw.S`, 3 new verified fns, 25 SMT obligations UNSAT in <2s).

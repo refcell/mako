@@ -343,11 +343,35 @@ def _post_compress(e: SymState, r: SymState) -> z3.BoolRef:
 
 
 register_spec(ProofSpec(
-    name="mako_sha256_compress",
+    name="mako_sha256_compress_scalar",
     stack_limit=416,
     setup=_setup_compress,
     call_handler=_compress_call_handler,
     postcond=_post_compress,
+))
+
+
+def _compress_dispatch_handler(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target not in ("mako_sha256_compress_hw", "mako_sha256_compress_scalar"):
+        raise AssertionError(f"unexpected call target {target} in mako_sha256_compress")
+    stp, bp = st.regs[0], st.regs[1]
+    check_mem_access(st, stp, 32, True, obligations, f"cd_s_0x{st.pc:x}")
+    check_mem_access(st, bp, 64, False, obligations, f"cd_b_0x{st.pc:x}")
+    sv = load_le(st.mem, stp, 32)
+    bv = load_le(st.mem, bp, 64)
+    st.mem = _store_ov(st.mem, stp, _UF_COMPRESS(sv, bv), 32)
+    clobber_caller_saved(st, f"cd_{st.steps}")
+
+
+register_spec(ProofSpec(
+    name="mako_sha256_compress",
+    setup=_setup_compress,
+    call_handler=_compress_dispatch_handler,
+    postcond=lambda e, r: load_le(r.mem, e.regs[0], 32) == _UF_COMPRESS(
+        load_le(e.mem, e.regs[0], 32), load_le(e.mem, e.regs[1], 64)
+    ),
 ))
 
 
