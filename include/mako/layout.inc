@@ -331,4 +331,37 @@
 #define DENIM_SCHED_LEGACY_INTERVAL        16  /* u64: legacy_block_interval (sec) */
 #define DENIM_SCHED_ACTIVATION_TS          24  /* u64: denim_activation_ts (sec) */
 
+/* Base AA transaction (type 0x79, EIP-8430) gas schedule & intrinsic breakdown. */
+#define MAKO_TX_BASE_AA                  0x79
+#define MAKO_BTX_COLD_SLOAD              2100
+#define MAKO_BTX_WARM_SLOAD              100
+#define MAKO_BTX_SSTORE_SET              20000
+#define MAKO_BTX_SSTORE_RESET            2900
+#define MAKO_BTX_COLD_ACCOUNT            2600
+#define MAKO_BTX_DATA_ZERO               4
+#define MAKO_BTX_DATA_NONZERO            16
+#define MAKO_BTX_FLOOR_PER_TOKEN         10
+#define MAKO_BTX_AA_BASE_COST            12000
+#define MAKO_BTX_NONCE_FREE_COST         13000
+#define MAKO_BTX_NONCE_FIRST_USE_COST    22100
+#define MAKO_BTX_NONCE_EXISTING_COST     5000
+#define MAKO_BTX_DELEGATION_DEPOSIT_COST 4600
+#define MAKO_BTX_VALUE_COST              6000
+#define MAKO_BTX_NEW_ACCOUNT_COST        25000
+#define MAKO_BTX_K1_AUTH_COST            5100
+#define MAKO_EIP3860_MAX_INITCODE        49152
+
+/* MakoBaseTxIntrinsic: 80 bytes (10 x u64) — matches base-tx::IntrinsicGas. */
+#define BTX_GAS_SIZE                     80
+#define BTX_GAS_BASE                     0
+#define BTX_GAS_PAYLOAD                  8
+#define BTX_GAS_PAYLOAD_FLOOR            16
+#define BTX_GAS_FIRST_CALL               24
+#define BTX_GAS_SENDER_ACCOUNT           32
+#define BTX_GAS_NONCE_KEY                40
+#define BTX_GAS_VALUE_TRANSFER           48
+#define BTX_GAS_ACCOUNT_CHANGES          56
+#define BTX_GAS_SENDER_AUTH              64
+#define BTX_GAS_PAYER_AUTH               72
+
 #endif /* MAKO_LAYOUT_INC */
