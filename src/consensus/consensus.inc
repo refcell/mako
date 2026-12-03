@@ -234,4 +234,31 @@
 #define FQ_FRAMES                    24
 #define FQ_SIZE                      2584
 
+/* Derivation Stage 4: ChannelSlot (1088 bytes) and ChannelBank (17568 bytes). */
+#define MAKO_CH_MAX_FRAMES           64
+#define MAKO_CB_CAP                  16
+#define MAKO_CB_MAX_SIZE_BEDROCK     100000000
+#define MAKO_CB_MAX_SIZE_FJORD       1000000000
+
+#define CBCH_ID                      0
+#define CBCH_OPEN_BLOCK_NUM          16
+#define CBCH_EST_SIZE                24
+#define CBCH_HIGHEST_L1_NUM          32
+#define CBCH_FRAME_MASK              40
+#define CBCH_CLOSED                  48
+#define CBCH_ACTIVE                  49
+#define CBCH_LAST_FRAME              50
+#define CBCH_HIGHEST_FRAME           52
+#define CBCH_FRAME_COUNT             54
+#define CBCH_FRAMES                  56
+#define CBCH_SIZE                    1088
+
+#define CB_COUNT                     0
+#define CB_TOTAL_SIZE                8
+#define CB_MAX_SIZE                  16
+#define CB_HOLOCENE_MODE             24
+#define CB_FIFO                      32
+#define CB_SLOTS                     160
+#define CB_SIZE                      17568
+
 #endif /* MAKO_CONSENSUS_INC */
