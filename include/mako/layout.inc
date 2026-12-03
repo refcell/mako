@@ -58,4 +58,11 @@
 #define SHA256_BLOCK_SIZE  64
 #define SHA256_CTX_SIZE    112
 
+/* RIPEMD-160 context: 5 x u32 state (20B) + pad(4B) + u64 len (8B) + buf[64] = 96B. */
+#define RIPEMD160_STATE_OFF   0
+#define RIPEMD160_LEN_OFF     24
+#define RIPEMD160_BUF_OFF     32
+#define RIPEMD160_BLOCK_SIZE  64
+#define RIPEMD160_CTX_SIZE    96
+
 #endif /* MAKO_LAYOUT_INC */
