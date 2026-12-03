@@ -502,4 +502,26 @@
 #define MAKO_ETH_L1_FLAG_ETHASH        2
 #define MAKO_ETH_L1_FLAG_DEPOSIT       4
 
+/* MakoBaseTxCall: 72 bytes (BaseTx 0x79 Call: rlp([to, value, data])). */
+#define BTXCALL_SIZE                   72
+#define BTXCALL_TO                     0   /* Address (20B) + 4B pad */
+#define BTXCALL_VALUE                  24  /* U256 (32B) */
+#define BTXCALL_DATA                   56  /* Slice (ptr:8, len:8) */
+
+/* MakoBaseTxReceipt: 320 bytes (0x79 || rlp([status, cum_gas, bloom, logs, committed_phases])). */
+#define BTXRCPT_SIZE                   320
+#define BTXRCPT_STATUS                 0   /* u64 (0 or 1) */
+#define BTXRCPT_CUM_GAS                8   /* u64 */
+#define BTXRCPT_COMMITTED_PHASES       16  /* u64 */
+#define BTXRCPT_FLAGS                  24  /* u64 (reserved = 0) */
+#define BTXRCPT_LOGS                   32  /* Slice (16B: pre-encoded logs RLP payload) */
+#define BTXRCPT_BLOOM                  48  /* u8[256] (256B -> 304) + 16B pad = 320 */
+
+/* TxBaseReceipt committed_phases validation codes & per-phase status bytes. */
+#define MAKO_BTX_PHASES_OK             0
+#define MAKO_BTX_PHASES_EXCEEDS        1
+#define MAKO_BTX_PHASES_STATUS_MISMATCH 2
+#define MAKO_BTX_PHASE_REVERTED        0x00
+#define MAKO_BTX_PHASE_COMMITTED       0x01
+
 #endif /* MAKO_LAYOUT_INC */
