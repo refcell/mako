@@ -115,4 +115,55 @@
 #define MAKO_MAX_RLP_BYTES_FJORD       100000000
 #define MAKO_DA_FOOTPRINT_DEFAULT      400
 
+/* Batch types and SpanBatch limits (Delta+). */
+#define MAKO_BATCH_TYPE_SINGLE         0
+#define MAKO_BATCH_TYPE_SPAN           1
+#define MAKO_MAX_SPAN_BATCH_ELEMENTS   10000000
+
+/* EIP-2718 transaction types allowed in OP Stack batches (Deposit 0x7e forbidden). */
+#define MAKO_TX_TYPE_LEGACY            0
+#define MAKO_TX_TYPE_EIP2930           1
+#define MAKO_TX_TYPE_EIP1559           2
+#define MAKO_TX_TYPE_EIP7702           4
+
+/* Minimal RLP header descriptor (32 bytes, 8-byte aligned). */
+#define RLPH_PAYLOAD_PTR     0
+#define RLPH_PAYLOAD_LEN     8
+#define RLPH_HEADER_LEN      16
+#define RLPH_IS_LIST         24
+#define RLPH_SIZE            32
+
+/* SingleBatchView (96 bytes, 8-byte aligned, zero-copy txs RLP list slice). */
+#define SBATCH_PARENT_HASH   0
+#define SBATCH_EPOCH_HASH    32
+#define SBATCH_EPOCH_NUM     64
+#define SBATCH_TIMESTAMP     72
+#define SBATCH_TXS_PTR       80
+#define SBATCH_TXS_LEN       88
+#define SBATCH_SIZE          96
+
+/* SpanBatchPrefix (56 bytes, 8-byte aligned). */
+#define SPFX_REL_TIMESTAMP   0
+#define SPFX_L1_ORIGIN_NUM   8
+#define SPFX_PARENT_CHECK    16
+#define SPFX_L1_ORIGIN_CHECK 36
+#define SPFX_SIZE            56
+
+/* SpanTxDataView (24 bytes, 8-byte aligned, zero-copy tx data slice). */
+#define STX_DATA_PTR         0
+#define STX_DATA_LEN         8
+#define STX_TX_TYPE          16
+#define STX_SIZE             24
+
+/* SpanBatchView (112 bytes, 8-byte aligned, zero-copy wire pointers). */
+#define SPAN_PREFIX          0
+#define SPAN_BLOCK_COUNT     56
+#define SPAN_ORIGIN_BITS_PTR 64
+#define SPAN_ORIGIN_BITS_LEN 72
+#define SPAN_TOTAL_TX_COUNT  80
+#define SPAN_TXS_PTR         88
+#define SPAN_TXS_LEN         96
+#define SPAN_WIRE_HDR_LEN    104
+#define SPAN_SIZE            112
+
 #endif /* MAKO_CONSENSUS_INC */
