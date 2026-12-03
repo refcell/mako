@@ -23,7 +23,7 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] Canonical RLP decoder (`src/common/rlp/decode.S`): zero-copy header parser, strict canonicality enforcement, `u64`/`U256`/bytes/list cursor + round-trip proofs + seeded fuzz
 - [x] OP Stack & Ethereum transaction codecs (`src/common/consensus/tx.S`): Legacy (`0x00`), EIP-2930 (`0x01`), EIP-1559 (`0x02`), EIP-4844 (`0x03`), EIP-7702 (`0x04`), OP Deposit (`0x7e`)
 - [x] Block header, receipt, log, withdrawal, and 2048-bit logs bloom encoder/decoder (`src/common/consensus/header.S`, `receipt.S`, `bloom.S`)
-- [ ] Base Mainnet (8453), Base Sepolia (84532), and Devnet (901) chainspecs & hardfork activation tables (Bedrock, Regolith, Canyon, Delta, Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian, Denim 200 ms blocks) (`src/common/chains/`, `src/common/genesis/`)
+- [x] Base Mainnet (8453), Base Sepolia (84532), and Devnet (901) chainspecs & hardfork activation tables (Bedrock, Regolith, Canyon, Delta, Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian, Denim 200 ms blocks) (`src/common/chains/`, `src/common/genesis/`)
 - [ ] OP Stack L1 data fee calculators (Bedrock, Ecotone, Fjord FastLZ estimator, Isthmus/Jovian operator fee) (`src/common/consensus/l1_fee.S`)
 
 ## Log
@@ -37,3 +37,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-02: Landed `src/common/consensus/{tx,tx_encode}.S` (29 functions: RLP writer cursors + full encode/decode/hash for Legacy 0x00, EIP-2930 0x01, EIP-1559 0x02, EIP-4844 0x03, EIP-7702 0x04, OP Deposit 0x7e; 100% Z3 verified, all-types round-trip + 256-iter fuzz).
 - 2026-12-02: Landed `src/common/consensus/{bloom,receipt}.S` (15 functions: M_3:2048 Logs Bloom, EIP-4895 Withdrawal, Log, EIP-2718 + Canyon+ OP DepositReceipt codecs; 100% Z3 verified, vectors + round-trip tests).
 - 2026-12-02: Landed `src/common/consensus/header.S` (12 functions: 15..21-field Bedrock..Jovian/Prague block header RLP codec + keccak256 block hash + Holocene/Jovian EIP-1559 extraData; 100% Z3 verified, 560 obligations in 15.9s).
+- 2026-12-02: Landed `src/common/{chains/chains,genesis/genesis}.S` (11 functions: Base Mainnet 8453, Sepolia 84532, Devnet 901/84538453 specs, Bedrock..Denim 200ms activation tables, Eth SpecId mapping, L1/L2 genesis anchors; 100% Z3 verified in 3.8s).

@@ -178,4 +178,51 @@
 #define HDR_FLAG_BEACON_ROOT     16
 #define HDR_FLAG_REQUESTS_HASH   32
 
+/* Base hardfork upgrade IDs (monotonically ordered, 14 total). */
+#define MAKO_UPG_BEDROCK         0
+#define MAKO_UPG_REGOLITH        1
+#define MAKO_UPG_CANYON          2
+#define MAKO_UPG_DELTA           3
+#define MAKO_UPG_ECOTONE         4
+#define MAKO_UPG_FJORD           5
+#define MAKO_UPG_GRANITE         6
+#define MAKO_UPG_HOLOCENE        7
+#define MAKO_UPG_ISTHMUS         8
+#define MAKO_UPG_JOVIAN          9
+#define MAKO_UPG_AZUL            10
+#define MAKO_UPG_BERYL           11
+#define MAKO_UPG_COBALT          12
+#define MAKO_UPG_DENIM           13
+#define MAKO_UPG_COUNT           14
+
+/* MakoChainSpec: 256 bytes — canonical Base chain config & upgrade timestamps. */
+#define CSPEC_SIZE               256
+#define CSPEC_CHAIN_ID           0
+#define CSPEC_L1_CHAIN_ID        8
+#define CSPEC_BLOCK_TIME_MS      16
+#define CSPEC_SEAL_MS            24
+#define CSPEC_SEQ_WINDOW         32
+#define CSPEC_MAX_SEQ_DRIFT      40
+#define CSPEC_CHAN_TIMEOUT       48
+#define CSPEC_ELASTICITY         56
+#define CSPEC_DENOM              64
+#define CSPEC_DENOM_CANYON       72
+#define CSPEC_GENESIS_L1_NUM     80
+#define CSPEC_GENESIS_L2_TIME    88
+#define CSPEC_GENESIS_GAS_LIM    96
+#define CSPEC_UPGRADES           104
+#define CSPEC_BATCH_INBOX        216
+#define CSPEC_DEPOSIT_CONTRACT   236
+
+/* MakoGenesisAnchor: 128 bytes — L1/L2 genesis block hashes & SystemConfig defaults. */
+#define GEN_SIZE                 128
+#define GEN_L1_HASH              0
+#define GEN_L2_HASH              32
+#define GEN_L1_NUMBER            64
+#define GEN_L2_TIME              72
+#define GEN_GAS_LIMIT            80
+#define GEN_OVERHEAD             88
+#define GEN_SCALAR               96
+#define GEN_BATCHER_ADDR         104
+
 #endif /* MAKO_LAYOUT_INC */
