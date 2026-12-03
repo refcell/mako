@@ -37,7 +37,7 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - [x] `etc/devnet/`: External codec interop gate (`brotli -d` + Python `zlib.decompress` on live pure-ASM channel outputs) + multi-blob (`>130KB`) live devnet derivation test in `just devnet smoke`
 
 ## Phase 4 Backlog (Full RFC 1951 Dynamic Huffman, Multi-Channel FIFO & Full Stress Parity)
-- [ ] `src/batcher/encoder/`: Bounded zero-heap `ChannelManager` FIFO queue (up to 8 channels, soft-target/deadline auto-close, frame egress dispatch, safe-head pruning, reorg reset — matches `base/base/crates/batcher/encoder/src/encoder.rs`) + Z3 invariant proofs + seeded fuzz
+- [x] `src/batcher/encoder/`: Bounded zero-heap `ChannelManager` FIFO queue (up to 8 channels, soft-target/deadline auto-close, frame egress dispatch, safe-head pruning, reorg reset — matches `base/base/crates/batcher/encoder/src/encoder.rs`) + Z3 invariant proofs + seeded fuzz
 - [ ] `src/batcher/compress/`: Pure-ASM canonical Huffman code-length table builder & RFC 1951 Dynamic Huffman (`BTYPE=2`) decoder support so `mako_zlib_decompress` decodes arbitrary `zlib.compress(level=6)` streams + Z3 bounds & termination proofs
 - [ ] `src/batcher/devnet/`: Full 100-block 200ms end-to-end pure-ASM stress & parity suite (BatchComposer + SpanBatch + 32KiB-HT DEFLATE + Brotli 0x01 + ChannelBuilder + Multi-Blob DaEgress + ThrottleController + BlobFeePolicy + Consensus Derivation)
 
@@ -59,3 +59,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Completed verified O(1) 16384-bucket hash-table full-32KiB-window LZ77 DEFLATE encoder (`src/batcher/compress/lz77_ht.S`, `lz77_ht_test.S`, 5 Z3-proved functions, 16KB 8192B-distance compress+decode round-trip in 200 us).
 - 2026-12-02: Completed verified EIP-4844 `fake_exponential` & Base `BlobFeePolicy` (`src/batcher/submit/fee_policy.S`, `fee_policy_test.S`, 9 Z3-proved functions covering overflow-free Taylor series, 2x replacement floors, 90% landed decay, `[lower, upper]` clamping, and nonce resync).
 - 2026-12-02: Completed 9-step live devnet smoke gate (`etc/devnet/{devnet_runtime.py,smoke.py,devnet.just}`, `docs/DEVNET.md`): verified external Python `zlib` & `brotli -d` interop on pure-ASM channel outputs, 180KB 2-blob (8192 FEs < r) round-trip, and deterministic `dev_shutdown` + `.devnet/stop` cleanup.
+- 2026-12-03: Completed verified bounded zero-heap OP Stack `ChannelManager` FIFO queue (`src/batcher/encoder/manager.{inc,S}`, `manager_test.S`, 14 Z3-proved functions / 532 SMT obligations UNSAT in 35s covering 8-channel ring, soft-target & hard-RLP rollover, L1 timeout closure, FIFO frame dispatch + consensus `mako_frame_parse_v0` interop, safe-head pruning, reorg reset, and 256-op seeded fuzz).
