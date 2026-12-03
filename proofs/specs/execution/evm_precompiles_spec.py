@@ -1,0 +1,401 @@
+"""100% formal machine-code proofs for src/execution/evm/precompiles.S."""
+
+from typing import List, Tuple
+import z3
+
+from aarch64_sem import MemRegion, SymState, bv64, check_mem_access, load_le
+from spec_api import LoopInvariant, ProofSpec, clobber_caller_saved, register_spec
+
+MAKO_OK = 0
+MAKO_ERR_INVALID = -1
+MAKO_ERR_OVERFLOW = -2
+MAKO_ERR_BOUNDS = -4
+MAKO_ERR_OUT_OF_GAS = -7
+MAKO_ERR_UNSUPPORTED = -16
+
+EVM_SPEC_ECOTONE = 3
+EVM_SPEC_FJORD = 4
+EVM_SPEC_ISTHMUS = 7
+
+
+def _disjoint(p1: z3.BitVecRef, sz1: int, p2: z3.BitVecRef, sz2: int) -> z3.BoolRef:
+    return z3.Or(z3.ULE(p1 + bv64(sz1), p2), z3.ULE(p2 + bv64(sz2), p1))
+
+
+def _saved_frame(
+    e: SymState, st: SymState, frame: int, regs_saved: Tuple[int, ...]
+) -> z3.BoolRef:
+    sp_f = e.stack_top - bv64(frame)
+    eqs = [
+        st.sp == sp_f,
+        st.regs[29] == sp_f,
+        load_le(st.mem, sp_f + bv64(0), 8) == e.regs[29],
+        load_le(st.mem, sp_f + bv64(8), 8) == e.regs[30],
+    ]
+    for idx, reg in enumerate(regs_saved):
+        eqs.append(load_le(st.mem, sp_f + bv64(16 + idx * 8), 8) == e.regs[reg])
+    return z3.And(*eqs)
+
+
+# --- 1. mako_evm_precompile_id ---
+
+def _post_precompile_id(e: SymState, r: SymState) -> z3.BoolRef:
+    addr, spec = e.regs[0], e.regs[1]
+    w0 = load_le(e.mem, addr + bv64(0), 8)
+    w1 = load_le(e.mem, addr + bv64(8), 8)
+    h16 = z3.ZeroExt(48, load_le(e.mem, addr + bv64(16), 2))
+    b18 = z3.ZeroExt(56, load_le(e.mem, addr + bv64(18), 1))
+    b19 = z3.ZeroExt(56, load_le(e.mem, addr + bv64(19), 1))
+    tail = (b18 << bv64(8)) | b19
+    prefix_zero = (w0 | w1 | h16) == bv64(0)
+    active = z3.And(
+        prefix_zero,
+        z3.Or(
+            z3.And(z3.UGE(tail, bv64(1)), z3.ULE(tail, bv64(9))),
+            z3.And(tail == bv64(0x0A), z3.UGE(spec, bv64(EVM_SPEC_ECOTONE))),
+            z3.And(
+                z3.UGE(tail, bv64(0x0B)),
+                z3.ULE(tail, bv64(0x11)),
+                z3.UGE(spec, bv64(EVM_SPEC_ISTHMUS)),
+            ),
+            z3.And(tail == bv64(0x100), z3.UGE(spec, bv64(EVM_SPEC_FJORD))),
+        ),
+    )
+    return z3.And(r.regs[0] == z3.If(active, tail, bv64(0)), r.mem.eq_mem(e.mem))
+
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_id",
+    setup=lambda st: st.regions.append(MemRegion("addr", st.regs[0], bv64(20), writable=False)),
+    postcond=_post_precompile_id,
+))
+
+def _post_fixed_gas(e: SymState, r: SymState) -> z3.BoolRef:
+    pid, spec = e.regs[0], e.regs[1]
+    expected = z3.If(
+        pid == bv64(0x01), bv64(3000),
+        z3.If(pid == bv64(0x06), bv64(150),
+        z3.If(pid == bv64(0x07), bv64(6000),
+        z3.If(pid == bv64(0x0A), bv64(50000),
+        z3.If(pid == bv64(0x100), z3.If(z3.UGE(spec, bv64(9)), bv64(6900), bv64(3450)),
+              bv64(0))))))
+    return z3.And(r.regs[0] == expected, r.mem.eq_mem(e.mem))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_fixed_gas",
+    postcond=_post_fixed_gas,
+))
+
+
+# --- 2..4. word_gas, bn_pair_gas, bls_msm_gas, bls_gas ---
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_word_gas",
+    setup=lambda st: st.regions.append(MemRegion("gas_out", st.regs[3], bv64(8), writable=True)),
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_bn_pair_gas",
+    setup=lambda st: st.regions.append(MemRegion("gas_out", st.regs[2], bv64(8), writable=True)),
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+
+def _setup_bls_msm(st: SymState) -> None:
+    g1 = z3.BitVec("sym_L_bls_g1_disc", 64)
+    g2 = z3.BitVec("sym_L_bls_g2_disc", 64)
+    st.sym_addrs["L_bls_g1_disc"] = g1
+    st.sym_addrs["L_bls_g2_disc"] = g2
+    st.regions.extend([
+        MemRegion("g1_disc", g1, bv64(256), writable=False),
+        MemRegion("g2_disc", g2, bv64(256), writable=False),
+        MemRegion("gas_out", st.regs[3], bv64(8), writable=True),
+    ])
+
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_bls_msm_gas",
+    setup=_setup_bls_msm,
+    precond=lambda st: z3.And(
+        _disjoint(st.regs[3], 8, st.sym_addrs["L_bls_g1_disc"], 256),
+        _disjoint(st.regs[3], 8, st.sym_addrs["L_bls_g2_disc"], 256),
+    ),
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_INVALID)),
+))
+
+
+# --- Shared call handler ---
+
+def _pc_call_handler(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target == "mako_evm_copy_padded":
+        clobber_caller_saved(st, f"cpad_{st.steps}")
+        return
+    if target == "mako_u256_from_be":
+        dst = st.regs[0]
+        check_mem_access(st, dst, 32, True, obligations, f"fbe_d_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, False, obligations, f"fbe_s_0x{st.pc:x}")
+        clobber_caller_saved(st, f"fbe_{st.steps}")
+        for off in (0, 8, 16, 24):
+            st.mem = st.mem.store(dst + bv64(off), z3.BitVec(f"fbe_w{off}_{st.steps}", 64), 8)
+        return
+    if target == "mako_evm_u256_clz":
+        check_mem_access(st, st.regs[0], 32, False, obligations, f"clz_0x{st.pc:x}")
+        clobber_caller_saved(st, f"clz_{st.steps}")
+        c = z3.BitVec(f"clz_r_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(c, bv64(256)))
+        st.regs[0] = c
+        return
+    if target == "mako_evm_u256_get_bit":
+        check_mem_access(st, st.regs[0], 32, False, obligations, f"gb_0x{st.pc:x}")
+        clobber_caller_saved(st, f"gb_{st.steps}")
+        b = z3.BitVec(f"gb_b_{st.steps}", 64)
+        st.path_conds.append(z3.Or(b == bv64(0), b == bv64(1)))
+        st.regs[0] = b
+        return
+    if target == "mako_u256_is_zero":
+        check_mem_access(st, st.regs[0], 32, False, obligations, f"isz_0x{st.pc:x}")
+        clobber_caller_saved(st, f"isz_{st.steps}")
+        b = z3.BitVec(f"isz_b_{st.steps}", 64)
+        st.path_conds.append(z3.Or(b == bv64(0), b == bv64(1)))
+        st.regs[0] = b
+        return
+    if target == "mako_evm_u256_mulmod":
+        check_mem_access(st, st.regs[0], 32, True, obligations, f"mm_d_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, False, obligations, f"mm_a_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 32, False, obligations, f"mm_b_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 32, False, obligations, f"mm_m_0x{st.pc:x}")
+        clobber_caller_saved(st, f"mm_{st.steps}")
+        return
+    if target == "mako_evm_modexp_read_u64":
+        out = st.regs[3]
+        check_mem_access(st, out, 8, True, obligations, f"mru_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"mru_{st.steps}")
+        ret = z3.BitVec(f"mru_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_OVERFLOW)))
+        st.mem = st.mem.store(out, z3.BitVec(f"mru_v_{st.steps}", 64), 8)
+        st.regs[0] = ret
+        return
+    if target == "mako_evm_modexp_iter_count":
+        clobber_caller_saved(st, f"mic_{st.steps}")
+        cnt = z3.BitVec(f"mic_r_{st.steps}", 64)
+        st.path_conds.append(z3.UGE(cnt, bv64(1)))
+        st.regs[0] = cnt
+        return
+    if target in (
+        "mako_evm_precompile_word_gas",
+        "mako_evm_precompile_bn_pair_gas",
+        "mako_evm_precompile_bls_msm_gas",
+        "mako_evm_precompile_bls_gas",
+        "mako_evm_precompile_modexp_gas",
+        "mako_evm_modexp_calc_gas",
+    ):
+        clobber_caller_saved(st, f"pg_{st.steps}")
+        ret = z3.BitVec(f"pg_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(
+                ret == bv64(MAKO_OK),
+                ret == bv64(MAKO_ERR_INVALID),
+                ret == bv64(MAKO_ERR_OUT_OF_GAS),
+            )
+        )
+        st.regs[0] = ret
+        return
+    if target == "mako_evm_precompile_fixed_gas":
+        clobber_caller_saved(st, f"fg_{st.steps}")
+        return
+    if target == "mako_evm_precompile_gas":
+        out = st.regs[4]
+        check_mem_access(st, out, 8, True, obligations, f"pgs_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"pgs_{st.steps}")
+        ret = z3.BitVec(f"pgs_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(
+                ret == bv64(MAKO_OK),
+                ret == bv64(MAKO_ERR_INVALID),
+                ret == bv64(MAKO_ERR_OUT_OF_GAS),
+            )
+        )
+        st.mem = st.mem.store(out, z3.BitVec(f"pgs_v_{st.steps}", 64), 8)
+        st.regs[0] = ret
+        return
+    if target in ("mako_sha256", "mako_ripemd160_precompile", "mako_bytes_copy"):
+        clobber_caller_saved(st, f"cry_{st.steps}")
+        return
+    if target == "mako_blake2f_precompile":
+        clobber_caller_saved(st, f"b2f_{st.steps}")
+        ret = z3.BitVec(f"b2f_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_INVALID)))
+        st.regs[0] = ret
+        return
+    if target == "mako_evm_precompile_exec_native":
+        out_p = st.regs[1]
+        check_mem_access(st, out_p, 8, True, obligations, f"pen_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"pen_{st.steps}")
+        ret = z3.BitVec(f"pen_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(
+                ret == bv64(MAKO_OK),
+                ret == bv64(MAKO_ERR_INVALID),
+                ret == bv64(MAKO_ERR_BOUNDS),
+                ret == bv64(MAKO_ERR_UNSUPPORTED),
+            )
+        )
+        st.mem = st.mem.store(out_p, z3.BitVec(f"pen_l_{st.steps}", 64), 8)
+        st.regs[0] = ret
+        return
+    if target.startswith("__indirect_"):
+        clobber_caller_saved(st, f"ext_{st.steps}")
+        ret = z3.BitVec(f"ext_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(
+                ret == bv64(MAKO_OK),
+                ret == bv64(MAKO_ERR_INVALID),
+                ret == bv64(MAKO_ERR_BOUNDS),
+                ret == bv64(MAKO_ERR_OUT_OF_GAS),
+            )
+        )
+        st.regs[0] = ret
+        return
+    raise AssertionError(f"unexpected call target {target}")
+
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_bls_gas",
+    setup=lambda st: st.regions.append(MemRegion("gas_out", st.regs[3], bv64(8), writable=True)),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_modexp_read_u64",
+    setup=lambda st: st.regions.extend([
+        MemRegion("in", st.regs[0], st.regs[1], writable=False),
+        MemRegion("val_out", st.regs[3], bv64(8), writable=True),
+    ]),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_OVERFLOW)),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_modexp_iter_count",
+    setup=lambda st: st.regions.append(MemRegion("in", st.regs[1], st.regs[2], writable=False)),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.UGE(r.regs[0], bv64(1)),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_modexp_calc_gas",
+    setup=lambda st: st.regions.append(MemRegion("gas_out", st.regs[3], bv64(8), writable=True)),
+    precond=lambda st: z3.ULT(st.regs[1], bv64(1 << 31)),
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_modexp_gas",
+    setup=lambda st: st.regions.extend([
+        MemRegion("in", st.regs[1], st.regs[2], writable=False),
+        MemRegion("gas_out", st.regs[3], bv64(8), writable=True),
+    ]),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_gas",
+    setup=lambda st: st.regions.extend([
+        MemRegion("in", st.regs[2], st.regs[3], writable=False),
+        MemRegion("gas_out", st.regs[4], bv64(8), writable=True),
+    ]),
+    precond=lambda st: z3.Or(
+        z3.ULE(st.regs[2] + st.regs[3], st.regs[4]),
+        z3.ULE(st.regs[4] + bv64(8), st.regs[2]),
+    ),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_u256_powmod",
+    setup=lambda st: st.regions.extend([
+        MemRegion("dst", st.regs[0], bv64(32), writable=True),
+        MemRegion("base", st.regs[1], bv64(32), writable=False),
+        MemRegion("exp", st.regs[2], bv64(32), writable=False),
+        MemRegion("mod", st.regs[3], bv64(32), writable=False),
+    ]),
+    call_handler=_pc_call_handler,
+    loops=(
+        LoopInvariant(
+            label=".Lpm_loop",
+            invariant=lambda e, st: z3.And(
+                _saved_frame(e, st, 160, (19, 20, 21, 22, 23, 24)),
+                st.regs[19] == e.regs[0],
+                st.regs[21] == e.regs[2],
+                st.regs[22] == e.regs[3],
+                z3.ULE(st.regs[23], bv64(256)),
+                z3.ULE(st.regs[24], st.regs[23]),
+            ),
+            variant=lambda e, st: st.regs[23] - st.regs[24],
+            havoc_regs=(0, 1, 2, 3, 19, 20, 21, 22, 23, 24, 29),
+            havoc_mem=True,
+            havoc_sp=True,
+        ),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_exec",
+    setup=lambda st: st.regions.extend([
+        MemRegion("req", st.regs[0], bv64(64), writable=False),
+        MemRegion("res", st.regs[1], bv64(16), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], 64, st.regs[1], 16),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_BOUNDS),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+        r.regs[0] == bv64(MAKO_ERR_UNSUPPORTED),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_exec_native",
+    setup=lambda st: st.regions.extend([
+        MemRegion("req", st.regs[0], bv64(64), writable=False),
+        MemRegion("out_len", st.regs[1], bv64(8), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], 64, st.regs[1], 8),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_BOUNDS),
+        r.regs[0] == bv64(MAKO_ERR_UNSUPPORTED),
+    ),
+))

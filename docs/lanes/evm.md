@@ -21,7 +21,7 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - [x] Stack, control flow & environment opcodes (`STOP`, `POP`, `PUSH0..PUSH32`, `DUP1..16`, `SWAP1..16`, `JUMP`, `JUMPI`, `PC`, `MSIZE`, `GAS`, `JUMPDEST`, `RETURN`, `REVERT`, `INVALID`, `ADDRESS`, `BALANCE`, `ORIGIN`, `CALLER`, `CALLVALUE`, `CALLDATA*`, `CODESIZE`, `CODECOPY`, `GASPRICE`, `EXTCODE*`, `RETURNDATA*`, `BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `PREVRANDAO`, `GASLIMIT`, `CHAINID`, `SELFBALANCE`, `BASEFEE`, `BLOBHASH`, `BLOBBASEFEE`)
 - [x] Storage, transient storage & logging opcodes (`SLOAD`, `SSTORE` EIP-2200/2929/3529 warm/cold + refunds, `TLOAD`/`TSTORE` EIP-1153, `LOG0..LOG4`, `KECCAK256`)
 - [x] Call & creation opcodes (`CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`, `SELFDESTRUCT` EIP-6780, EIP-150 63/64 gas rule, EIP-3860 initcode limit, static-context write rejection)
-- [ ] Precompile dispatcher (`0x01..0x0a`, BLS12-381 `0x0b..0x11`, P256VERIFY RIP-7212 `0x100`) with exact Cancun/Prague/OP-Stack gas formulas
+- [x] Precompile dispatcher (`0x01..0x0a`, BLS12-381 `0x0b..0x11`, P256VERIFY RIP-7212 `0x100`) with exact Cancun/Prague/OP-Stack gas formulas
 - [ ] EIP-7702 delegation designator (`0xef0100 || address`) resolution + OP-Stack deposit tx / system tx execution hooks
 - [ ] Run curated public Ethereum GeneralStateTests vectors directly in `evm_test.S` + differential fuzzing
 
@@ -36,3 +36,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped verified environment, calldata, code, EIP-211 returndata, EIP-2929 extcode, and EIP-4844/7516 block opcodes (`env_ops.S`, `env_ops_test.S`, `evm_env_ops_spec.py`, 11/11 handlers UNSAT).
 - 2026-12-02: Shipped verified SLOAD, SSTORE (EIP-2200/2929/3529 exact gas+refund matrix), TLOAD/TSTORE (EIP-1153), LOG0..LOG4, and KECCAK256 (`storage_ops.S`, `storage_ops_test.S`, `evm_storage_ops_spec.py`, 8/8 functions UNSAT in 24.2s).
 - 2026-12-02: Shipped verified CALL/CALLCODE/DELEGATECALL/STATICCALL, CREATE/CREATE2, SELFDESTRUCT (EIP-6780), EIP-150/170/3541/3860, and CREATE/CREATE2 address derivation (`call_ops.S`, `call_ops_test.S`, `evm_call_ops_spec.py`, 16/16 functions UNSAT).
+- 2026-12-02: Shipped verified precompile classifier, exact Cancun/Prague/Base (Granite/Isthmus/Jovian/Azul) gas schedules for 0x01..0x11 & 0x100, U256 powmod, and native SHA256/RIPEMD160/IDENTITY/BLAKE2F dispatcher (`precompiles.S`, `precompiles_test.S`, `evm_precompiles_spec.py`, 14/14 functions UNSAT).

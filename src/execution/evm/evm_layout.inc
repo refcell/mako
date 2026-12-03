@@ -208,4 +208,19 @@
 #define EVM_GAS_TLOAD             100
 #define EVM_GAS_TSTORE            100
 
+/* EvmPrecompileReq (64B) & EvmPrecompileRes (16B) layouts. */
+#define EVM_PC_REQ_SIZE           64
+#define EVM_PC_ID                 0
+#define EVM_PC_SPEC_ID            8
+#define EVM_PC_IN_PTR             16
+#define EVM_PC_IN_LEN             24
+#define EVM_PC_GAS_LIMIT          32
+#define EVM_PC_OUT_PTR            40
+#define EVM_PC_OUT_CAP            48
+#define EVM_PC_EXT_FN             56
+
+#define EVM_PC_RES_SIZE           16
+#define EVM_PCR_GAS_USED          0
+#define EVM_PCR_OUT_LEN           8
+
 #endif /* MAKO_EVM_LAYOUT_INC */
