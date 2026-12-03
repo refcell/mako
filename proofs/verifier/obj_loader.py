@@ -48,6 +48,8 @@ _RODATA_EXACT = frozenset({
 })
 
 _MACHO_RELOC_NAMES: Dict[int, str] = {
+    0: "ARM64_RELOC_UNSIGNED",
+    1: "ARM64_RELOC_SUBTRACTOR",
     2: "ARM64_RELOC_BRANCH26",
     3: "ARM64_RELOC_PAGE21",
     4: "ARM64_RELOC_PAGEOFF12",
@@ -136,18 +138,49 @@ def _load_macho64(obj_path: Path, data: bytes) -> Dict[str, FuncImage]:
         raw_syms.append((_cstr(data, stroff + n_strx), n_type, n_sect, n_value))
 
     text_sect_idx: Optional[int] = None
-    ro_sections_list: List[RodataSection] = []
+    ro_sections_map: Dict[int, Tuple[str, int, bytearray]] = {}
     ro_sec_names: set[str] = set()
     for idx1, (full_name, addr, size, foff, _, _) in enumerate(sections, start=1):
         if full_name == "__TEXT,__text":
             text_sect_idx = idx1
         if _is_rodata_section(full_name) and size > 0:
-            sec_bytes = data[foff : foff + size]
-            ro_sections_list.append(RodataSection(name=full_name, base_addr=addr, data=sec_bytes))
+            ro_sections_map[idx1] = (full_name, addr, bytearray(data[foff : foff + size]))
             ro_sec_names.add(full_name)
 
     if text_sect_idx is None:
         return {}
+
+    # Apply same-section SUBTRACTOR + UNSIGNED relocs (e.g. `.word L1 - L0`) to rodata bytes.
+    for idx1, (_, _, sec_buf) in ro_sections_map.items():
+        _, _, _, _, sec_reloff, sec_nreloc = sections[idx1 - 1]
+        sub_pending: Dict[int, Tuple[int, int]] = {}
+        for i in range(sec_nreloc):
+            r_addr, r_info = struct.unpack_from("<iI", data, sec_reloff + i * 8)
+            r_symnum = r_info & 0xFFFFFF
+            r_len = 1 << ((r_info >> 25) & 3)
+            r_extern = (r_info >> 27) & 1
+            r_type = (r_info >> 28) & 0xF
+            if r_type == 1:  # ARM64_RELOC_SUBTRACTOR
+                if r_extern:
+                    sub_sec, sub_val = raw_syms[r_symnum][2], raw_syms[r_symnum][3]
+                else:
+                    sub_sec, sub_val = r_symnum, sections[r_symnum - 1][1]
+                sub_pending[r_addr] = (sub_sec, sub_val)
+            elif r_type == 0 and r_addr in sub_pending:  # ARM64_RELOC_UNSIGNED paired
+                sub_sec, sub_val = sub_pending.pop(r_addr)
+                if r_extern:
+                    add_sec, add_val = raw_syms[r_symnum][2], raw_syms[r_symnum][3]
+                else:
+                    add_sec, add_val = r_symnum, sections[r_symnum - 1][1]
+                if sub_sec == add_sec and 0 <= r_addr and r_addr + r_len <= len(sec_buf):
+                    orig = int.from_bytes(sec_buf[r_addr : r_addr + r_len], "little")
+                    patched = (orig + add_val - sub_val) & ((1 << (r_len * 8)) - 1)
+                    sec_buf[r_addr : r_addr + r_len] = patched.to_bytes(r_len, "little")
+
+    ro_sections_list = [
+        RodataSection(name=nm, base_addr=ad, data=bytes(buf))
+        for nm, ad, buf in ro_sections_map.values()
+    ]
 
     _, text_addr, text_size, text_foff, text_reloff, text_nreloc = sections[text_sect_idx - 1]
     all_insns: Dict[int, Tuple[int, Optional[Reloc]]] = {}
@@ -156,6 +189,7 @@ def _load_macho64(obj_path: Path, data: bytes) -> Dict[str, FuncImage]:
         all_insns[text_addr + rel_off] = (word, None)
 
     pending_addends: Dict[int, int] = {}
+    pending_subtractor: Dict[int, int] = {}
     for i in range(text_nreloc):
         r_addr, r_info = struct.unpack_from("<iI", data, text_reloff + i * 8)
         r_symnum = r_info & 0xFFFFFF
@@ -171,6 +205,18 @@ def _load_macho64(obj_path: Path, data: bytes) -> Dict[str, FuncImage]:
             val = r_symnum - (1 << 24) if r_symnum >= (1 << 23) else r_symnum
             pending_addends[insn_addr] = val
             continue
+        if rkind == "ARM64_RELOC_SUBTRACTOR":
+            sub_sec = raw_syms[r_symnum][2] if r_extern else r_symnum
+            pending_subtractor[insn_addr] = sub_sec
+            continue
+        if rkind == "ARM64_RELOC_UNSIGNED":
+            sub_sec = pending_subtractor.pop(insn_addr, None)
+            add_sec = raw_syms[r_symnum][2] if r_extern else r_symnum
+            if sub_sec is not None and sub_sec == add_sec:
+                continue
+            raise ValueError(
+                f"unsupported standalone ARM64_RELOC_UNSIGNED at 0x{r_addr:x} in {obj_path}"
+            )
         if r_extern:
             tgt = canonical_sym(raw_syms[r_symnum][0], is_elf=False)
         else:

@@ -294,15 +294,17 @@ def decode_aarch64(w: int, pc: int) -> Insn:
             rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, cond=(w >> 12) & 0xF, raw=w,
         )
 
-    # Data-processing 1-source: RBIT / REV16 / REV32 / REV / CLZ
+    # Data-processing 1-source: RBIT / REV16 / REV32 / REV / CLZ / CLS
     if (w & 0x5FE0FC00) in (
-        0x5AC00000, 0x5AC00400, 0x5AC00800, 0x5AC00C00, 0x5AC01000,
+        0x5AC00000, 0x5AC00400, 0x5AC00800, 0x5AC00C00, 0x5AC01000, 0x5AC01400,
     ):
         sf = (w >> 31) & 1
         code = (w >> 10) & 0x3F
         if code == 3 and sf == 0:
             raise ValueError(f"unallocated 32-bit REV code=3 word=0x{w:08x}")
-        names = {0: "RBIT", 1: "REV16", 2: ("REV32" if sf else "REV"), 3: "REV", 4: "CLZ"}
+        names = {
+            0: "RBIT", 1: "REV16", 2: ("REV32" if sf else "REV"), 3: "REV", 4: "CLZ", 5: "CLS",
+        }
         return Insn(op=names[code], sf=sf, rd=w & 0x1F, rn=(w >> 5) & 0x1F, raw=w)
 
     # Data-processing 2-source: UDIV / SDIV / LSLV / LSRV / ASRV / RORV
@@ -316,16 +318,20 @@ def decode_aarch64(w: int, pc: int) -> Insn:
             rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w,
         )
 
-    # Data-processing 3-source: MADD / MSUB / UMULH / SMULH
+    # Data-processing 3-source: MADD / MSUB / SMADDL / SMSUBL / UMADDL / UMSUBL / UMULH / SMULH
     if (w & 0x1F000000) == 0x1B000000:
         sf = (w >> 31) & 1
         op31 = (w >> 21) & 7
         o0 = (w >> 15) & 1
         if op31 == 0:
             op = "MSUB" if o0 else "MADD"
-        elif op31 == 6 and o0 == 0:
+        elif op31 == 1 and sf == 1:
+            op = "SMSUBL" if o0 else "SMADDL"
+        elif op31 == 5 and sf == 1:
+            op = "UMSUBL" if o0 else "UMADDL"
+        elif op31 == 6 and o0 == 0 and sf == 1:
             op = "UMULH"
-        elif op31 == 2 and o0 == 0:
+        elif op31 == 2 and o0 == 0 and sf == 1:
             op = "SMULH"
         else:
             raise ValueError(f"unsupported dp3 op31={op31} o0={o0} word=0x{w:08x}")

@@ -93,6 +93,10 @@ def _compute_engine_hash(specs_root: Path, memo: Dict[Path, str]) -> str:
     h = hashlib.sha256()
     h.update(f"{CACHE_VERSION}\0{z3.get_version_string()}\0".encode())
     for py_path in sorted(VERIFIER_DIR.rglob("*.py")):
+        if py_path.name in ("selftest_cpu.py", "fuzz_isa_cpu.py") or py_path.name.startswith(
+            "test_"
+        ):
+            continue
         rel = py_path.relative_to(REPO_ROOT).as_posix()
         h.update(f"V:{rel}:{_sha256_file(py_path, memo)}\n".encode())
     for py_path in sorted(specs_root.rglob("*.py")):

@@ -21,13 +21,15 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    fragile text disassembly regexes). Unmodeled encodings fail closed immediately.
 3. **Exact Bit-Vector Operational Semantics (`proofs/verifier/aarch64_sem.py`):**
    Models `X0..X30`, `XZR`, `SP` (64-bit) and NEON/SIMD `V0..V31` / `Q0..Q31` (128-bit) as Z3
-   bit-vectors, `N/Z/C/V` flags per ARMv8 `AddWithCarry` (including `CCMP`/`CCMN`),
-   `LDR`/`LDRSW`/`VLDR` literals, `ADR`/`ADRP`+`PAGEOFF` constant-pool loads from immutable
-   rodata tables, NEON vector ops (`VLDR`/`VSTR`/`VLDP`/`VSTP`, `VAND`/`VBIC`/`VORR`/`VORN`/
-   `VEOR`/`VBSL`/`VBIT`/`VBIF`/`VNOT`, `VADD`/`VSUB`, `VEXT`, `VTBL`/`VTBX`, `VREV*`, `FMOV`/
-   `INS`/`UMOV`/`DUP`/`MOVI`), ARMv8.2 Crypto/SHA3 (`EOR3`, `BCAX`, `RAX1`, `XAR`, `SHA256H`,
-   `SHA256H2`, `SHA256SU0`, `SHA256SU1`), and byte-addressed little-endian memory (`SymMem`)
-   with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
+   bit-vectors, `N/Z/C/V` flags per ARMv8 `AddWithCarry` (including `CCMP`/`CCMN`), integer
+   widening multiply-accumulate (`SMADDL`/`SMSUBL`/`UMADDL`/`UMSUBL`/`SMULL`/`UMULL`, `CLS`),
+   verified bounded jump-table `BR` dispatch (with exhaustive Z3 Control-Flow Integrity proof
+   obligation `cfi_br_0x...`), `LDR`/`LDRSW`/`VLDR` literals, `ADR`/`ADRP`+`PAGEOFF` constant-pool
+   loads from immutable rodata tables, NEON vector ops (`VLDR`/`VSTR`/`VLDP`/`VSTP`, `VAND`/
+   `VBIC`/`VORR`/`VORN`/`VEOR`/`VBSL`/`VBIT`/`VBIF`/`VNOT`, `VADD`/`VSUB`, `VEXT`, `VTBL`/`VTBX`,
+   `VREV*`, `FMOV`/`INS`/`UMOV`/`DUP`/`MOVI`), ARMv8.2 Crypto/SHA3 (`EOR3`, `BCAX`, `RAX1`, `XAR`,
+   `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`), and byte-addressed little-endian memory
+   (`SymMem`) with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
    - **Memory safety:** every `LDR`/`STR`/`LDP`/`STP` address lies within the stack frame
@@ -74,5 +76,5 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (100 opcodes,
-GPRs, NZCV flags, memory modes, rodata, NEON/SIMD, and ARMv8.2 SHA3/SHA256).
+across randomized + boundary inputs covering 100% of executable decoded opcodes (106 opcodes,
+GPRs, NZCV flags, memory modes, jump-table `BR`, rodata, NEON/SIMD, and ARMv8.2 SHA3/SHA256).

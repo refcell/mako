@@ -1022,6 +1022,119 @@ def _test_linux_elf_cross_verify(td: Path) -> int:
     return checks
 
 
+_ITEM_P2_3_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN selftest_mul_cls
+    // x0=a, x1=b, x2=acc -> tests SMADDL, SMSUBL, UMADDL, UMSUBL, CLS(64), CLS(32)
+    smaddl  x3, w0, w1, x2
+    smsubl  x4, w0, w1, x2
+    umaddl  x5, w0, w1, x2
+    umsubl  x6, w0, w1, x2
+    cls     x7, x0
+    cls     w8, w1
+    eor     x0, x3, x4
+    eor     x0, x0, x5
+    eor     x0, x0, x6
+    add     x0, x0, x7
+    add     x0, x0, x8
+    ret
+FN_END selftest_mul_cls
+
+FN_BEGIN selftest_br_jtable
+    // x0 = opcode in [0..3], x1 = val -> PC-relative offset jump table via LDRSW + ADD + BR!
+    adr     x9, .Ljt_offs
+    ldrsw   x10, [x9, x0, lsl #2]
+    add     x10, x9, x10
+    br      x10
+.Ljt_c0:
+    add     x0, x1, #10
+    ret
+.Ljt_c1:
+    add     x0, x1, #20
+    ret
+.Ljt_c2:
+    add     x0, x1, #30
+    ret
+.Ljt_c3:
+    add     x0, x1, #40
+    ret
+.p2align 2
+.Ljt_offs:
+    .word   .Ljt_c0 - .Ljt_offs
+    .word   .Ljt_c1 - .Ljt_offs
+    .word   .Ljt_c2 - .Ljt_offs
+    .word   .Ljt_c3 - .Ljt_offs
+FN_END selftest_br_jtable
+"""
+
+
+def _test_mul_cls_br(td: Path, rng: random.Random) -> int:
+    """Hardware differential + Z3 CFI proofs for UMADDL/SMADDL/UMSUBL/SMSUBL/CLS and BR tables."""
+    src = td / "p2_3_selftest.S"
+    obj = td / "p2_3_selftest.o"
+    dylib = td / "libp2_3_selftest.dylib"
+    src.write_text(_ITEM_P2_3_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])
+    lib = ctypes.CDLL(str(dylib))
+    funcs = load_object(obj)
+    checks = 0
+
+    lib.selftest_mul_cls.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+    lib.selftest_mul_cls.restype = ctypes.c_uint64
+    edges = [0, 1, (1 << 64) - 1, 1 << 63, 0x80000000, 0x7FFFFFFF, 0xC000000000000000]
+    for i in range(16):
+        a = edges[i % len(edges)] if i < len(edges) else rng.getrandbits(64)
+        b = edges[(i + 2) % len(edges)] if i < len(edges) else rng.getrandbits(64)
+        c = rng.getrandbits(64)
+        hw = lib.selftest_mul_cls(a, b, c)
+        st = _eval_concrete_fn(funcs["selftest_mul_cls"], {0: a, 1: b, 2: c}, {})
+        sem = z3.simplify(st.regs[0]).as_long()
+        assert hw == sem, f"mul_cls mismatch: hw={hw:#x} sem={sem:#x}"
+        checks += 1
+
+    # Hardware differential + symbolic Z3 CFI proof of 4-entry PC-relative BR jump table!
+    lib.selftest_br_jtable.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+    lib.selftest_br_jtable.restype = ctypes.c_uint64
+    for op_i in range(4):
+        v = rng.getrandbits(64)
+        hw = lib.selftest_br_jtable(op_i, v)
+        st = _eval_concrete_fn(funcs["selftest_br_jtable"], {0: op_i, 1: v}, {})
+        sem = z3.simplify(st.regs[0]).as_long()
+        assert hw == sem == ((v + (op_i + 1) * 10) & 0xFFFFFFFFFFFFFFFF)
+        checks += 1
+    def _jt_post(e: SymState, r: SymState) -> z3.BoolRef:
+        op_v, x1 = e.regs[0], e.regs[1]
+        exp = z3.If(op_v == bv64(0), x1 + bv64(10),
+                    z3.If(op_v == bv64(1), x1 + bv64(20),
+                          z3.If(op_v == bv64(2), x1 + bv64(30), x1 + bv64(40))))
+        return r.regs[0] == exp
+    verify_function(
+        funcs["selftest_br_jtable"],
+        ProofSpec(
+            name="selftest_br_jtable",
+            precond=lambda st: z3.ULT(st.regs[0], bv64(4)),
+            postcond=_jt_post,
+        ),
+    )
+    checks += 1
+    # Fail-closed CFI check: OOB jump index (< 5) must be REJECTED!
+    rejected = False
+    try:
+        verify_function(
+            funcs["selftest_br_jtable"],
+            ProofSpec(name="selftest_br_oob", precond=lambda st: z3.ULT(st.regs[0], bv64(5))),
+        )
+    except AssertionError:
+        rejected = True
+    assert rejected, "OOB BR jump-table index was NOT rejected!"
+    checks += 1
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -1119,6 +1232,7 @@ def main() -> int:
             + _test_smt2_certificates(Path(td), u256_funcs)
             + _test_frame_and_slice_helpers(Path(td))
             + _test_linux_elf_cross_verify(Path(td))
+            + _test_mul_cls_br(Path(td), rng)
         )
         fuzz_checks, fuzz_ops = run_isa_opcode_fuzzer(Path(td), REPO_ROOT / "include", rng)
     total = 64 + extra + fuzz_checks

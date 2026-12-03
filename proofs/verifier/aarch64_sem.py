@@ -821,6 +821,56 @@ def step_insn(
         st.pc = insn.imm
         return [("next", st)]
 
+    if op == "BR":
+        text_ro = _find_text_rodata(st)
+        if text_ro is None:
+            raise RuntimeError(f"BR without text rodata in {func.name} at 0x{st.pc:x}")
+        ro_base, sec_base = text_ro
+        target_expr = st.read_reg(insn.rn, 1)
+        rel_off = z3.simplify(target_expr - ro_base)
+        if z3.is_bv_value(rel_off):
+            tpc = sec_base + rel_off.as_long()
+            if tpc not in func.insns:
+                raise AssertionError(
+                    f"[{func.name}] BR target 0x{tpc:x} outside function at 0x{st.pc:x}"
+                )
+            st.pc = tpc
+            return [("next", st)]
+        logic = "QF_AUFBV" if any(_has_array(c) for c in st.path_conds) else "QF_BV"
+        s_br = z3.SolverFor(logic)
+        s_br.add(*st.path_conds)
+        targets: List[int] = []
+        for _ in range(256):
+            chk = s_br.check()
+            if chk == z3.unsat:
+                break
+            if chk != z3.sat:
+                raise AssertionError(f"[{func.name}] BR CFI solver returned {chk} at 0x{st.pc:x}")
+            val_v = s_br.model().eval(rel_off, model_completion=True).as_long()
+            tpc = sec_base + val_v
+            if tpc not in func.insns:
+                raise AssertionError(
+                    f"[{func.name}] BR target 0x{tpc:x} outside function at 0x{st.pc:x}"
+                )
+            targets.append(tpc)
+            s_br.add(rel_off != bv64(val_v))
+        else:
+            if s_br.check() != z3.unsat:
+                raise AssertionError(f"[{func.name}] BR exceeds 256 jump targets at 0x{st.pc:x}")
+        if not targets:
+            return []
+        pcond = z3.And(*st.path_conds) if st.path_conds else z3.BoolVal(True)
+        target_eqs = [target_expr == z3.simplify(ro_base + bv64(t - sec_base)) for t in targets]
+        obligations.append((f"cfi_br_0x{st.pc:x}", z3.Implies(pcond, z3.Or(*target_eqs))))
+        branches: List[Tuple[str, SymState]] = []
+        for tpc, eq_t in zip(targets, target_eqs):
+            bst = st.clone()
+            bst.pc = tpc
+            bst.path_conds.append(eq_t)
+            bst.sync_mem_conds()
+            branches.append(("branch", bst))
+        return branches
+
     if op == "BL":
         target = reloc.target if reloc is not None else func.all_text_syms.get(insn.imm)
         if not target:
@@ -1121,10 +1171,15 @@ def step_insn(
         st.pc = next_pc
         return [("next", st)]
 
-    if op in ("RBIT", "REV16", "REV32", "REV", "CLZ"):
+    if op in ("RBIT", "REV16", "REV32", "REV", "CLZ", "CLS"):
         src = st.read_reg(insn.rn, insn.sf)
         if op == "CLZ":
             res = _clz_bv(src, width)
+        elif op == "CLS":
+            sign = z3.Extract(width - 1, width - 1, src)
+            rest = z3.Extract(width - 2, 0, src)
+            diff_bits = z3.If(sign == z3.BitVecVal(1, 1), ~rest, rest)
+            res = z3.ZeroExt(1, _clz_bv(diff_bits, width - 1))
         elif op == "RBIT":
             res = _rbit_bv(src, width)
         elif op == "REV":
@@ -1172,7 +1227,19 @@ def step_insn(
         st.pc = next_pc
         return [("next", st)]
 
-    if op in ("MADD", "MSUB", "UMULH", "SMULH"):
+    if op in ("MADD", "MSUB", "SMADDL", "SMSUBL", "UMADDL", "UMSUBL", "UMULH", "SMULH"):
+        if op in ("SMADDL", "SMSUBL", "UMADDL", "UMSUBL"):
+            a32 = st.read_reg(insn.rn, 0)
+            b32 = st.read_reg(insn.rm, 0)
+            c64 = st.read_reg(insn.ra, 1)
+            if op.startswith("SM"):
+                prod = z3.SignExt(32, a32) * z3.SignExt(32, b32)
+            else:
+                prod = z3.ZeroExt(32, a32) * z3.ZeroExt(32, b32)
+            res = (c64 - prod) if op.endswith("SUBL") else (c64 + prod)
+            st.write_reg(insn.rd, res, 1)
+            st.pc = next_pc
+            return [("next", st)]
         a = st.read_reg(insn.rn, insn.sf)
         b = st.read_reg(insn.rm, insn.sf)
         if op == "MADD":
