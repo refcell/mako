@@ -515,6 +515,130 @@ def run_soundness_suite(td: Path | None = None) -> int:
     )
     n += 1
 
+    # 39-44. Interprocedural @contract Z3 behavioral-subtyping soundness checker.
+    from check_contracts import check_all_contracts, check_contract_soundness
+
+    cc_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_cc_add1\n"
+        "    add     x0, x0, #1\n"
+        "    mov     x1, #7\n"
+        "    ret\n"
+        "FN_END snd_cc_add1\n"
+        "FN_BEGIN snd_cc_store\n"
+        "    str     x1, [x0]\n"
+        "    mov     x0, #0\n"
+        "    ret\n"
+        "FN_END snd_cc_store\n"
+    )
+    cc_s = td / "snd_cc.S"
+    cc_o = td / "snd_cc.o"
+    cc_s.write_text(cc_asm)
+    subprocess.run(
+        [
+            "clang", "-arch", "arm64",
+            f"-I{Path(__file__).resolve().parents[2] / 'include'}",
+            "-c", str(cc_s), "-o", str(cc_o),
+        ],
+        check=True,
+    )
+    cc_fns = load_object(cc_o)
+    sp_add1 = ProofSpec(
+        name="snd_cc_add1",
+        precond=lambda st: z3.ULT(st.regs[0], bv64(100)),
+        postcond=lambda e, r: z3.And(
+            r.regs[0] == e.regs[0] + bv64(1), z3.ULT(r.regs[0], bv64(101))
+        ),
+    )
+    verify_function(cc_fns["snd_cc_add1"], sp_add1)
+    # 39. Valid @contract (strengthened precond + sound weakened postcond) PASSES.
+    def _cc_good(st, obs):
+        obs.append(("pre", z3.ULT(st.regs[0], bv64(50))))
+        ret = z3.BitVec(f"ret_{st.steps}", 64)
+        x0_in = st.regs[0]
+        contract_return(st, "cc_good", x0=ret)
+        st.path_conds.append(ret == x0_in + bv64(1))
+        st.path_conds.append(z3.ULT(ret, bv64(200)))
+
+    res_good = check_contract_soundness("snd_cc_add1", cc_fns["snd_cc_add1"], sp_add1, _cc_good)
+    assert res_good.pre_checked and res_good.post_checked and res_good.obligations >= 3
+    # 40. Unsound @contract with weaker precondition is REJECTED.
+    def _cc_weak_pre(st, obs):
+        obs.append(("pre", z3.ULT(st.regs[0], bv64(200))))
+        x0_in = st.regs[0]
+        contract_return(st, "cc_weak_pre", x0=x0_in + bv64(1))
+
+    _expect_fail(
+        "cc_weak_pre",
+        lambda: check_contract_soundness(
+            "snd_cc_add1", cc_fns["snd_cc_add1"], sp_add1, _cc_weak_pre
+        ),
+    )
+    # 41. Unsound @contract with stronger/false postcondition is REJECTED.
+    def _cc_strong_post(st, obs):
+        obs.append(("pre", z3.ULT(st.regs[0], bv64(100))))
+        x0_in = st.regs[0]
+        contract_return(st, "cc_strong_post", x0=x0_in + bv64(2))
+
+    _expect_fail(
+        "cc_strong_post",
+        lambda: check_contract_soundness(
+            "snd_cc_add1", cc_fns["snd_cc_add1"], sp_add1, _cc_strong_post
+        ),
+    )
+    # 42. Unsound @contract clobbering callee-saved X19 is REJECTED.
+    def _cc_bad_abi(st, obs):
+        obs.append(("pre", z3.ULT(st.regs[0], bv64(100))))
+        x0_in = st.regs[0]
+        contract_return(st, "cc_bad_abi", x0=x0_in + bv64(1))
+        st.regs[19] = bv64(0)
+
+    _expect_fail(
+        "cc_bad_abi",
+        lambda: check_contract_soundness(
+            "snd_cc_add1", cc_fns["snd_cc_add1"], sp_add1, _cc_bad_abi
+        ),
+    )
+    # 43. Unsound @contract forgetting to clobber written caller-saved X1 is REJECTED.
+    def _cc_no_clob(st, obs):
+        obs.append(("pre", z3.ULT(st.regs[0], bv64(100))))
+        st.regs[0] = st.regs[0] + bv64(1)
+
+    _expect_fail(
+        "cc_no_clob",
+        lambda: check_contract_soundness(
+            "snd_cc_add1", cc_fns["snd_cc_add1"], sp_add1, _cc_no_clob
+        ),
+    )
+    # 44. Unsound @contract omitting memory write/havoc for mutating callee is REJECTED.
+    sp_store = ProofSpec(
+        name="snd_cc_store",
+        setup=lambda st: st.regions.append(MemRegion("out", st.regs[0], bv64(8), writable=True)),
+        postcond=lambda e, r: z3.And(
+            r.regs[0] == bv64(0), r.mem.load(e.regs[0], 8) == e.regs[1]
+        ),
+    )
+    verify_function(cc_fns["snd_cc_store"], sp_store)
+    def _cc_missing_mem(st, obs):
+        contract_return(st, "cc_missing_mem", x0=bv64(0))
+
+    _expect_fail(
+        "cc_missing_mem",
+        lambda: check_contract_soundness(
+            "snd_cc_store", cc_fns["snd_cc_store"], sp_store, _cc_missing_mem
+        ),
+    )
+    def _cc_valid_mem(st, obs):
+        ptr, val = st.regs[0], st.regs[1]
+        st.mem = st.mem.store(ptr, 8, val)
+        contract_return(st, "cc_valid_mem", x0=bv64(0))
+
+    res_mem = check_contract_soundness(
+        "snd_cc_store", cc_fns["snd_cc_store"], sp_store, _cc_valid_mem
+    )
+    assert res_mem.post_checked and not res_mem.frame_checked
+    n += 6
+
     return n
 
 

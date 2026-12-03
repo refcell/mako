@@ -488,6 +488,12 @@ def main() -> int:
         "--gen-contract", default="", help="Generate @contract template for one function"
     )
     ap.add_argument(
+        "--check-contracts", action="store_true", help="Z3-verify @contract & handler soundness"
+    )
+    ap.add_argument(
+        "--strict-handlers", action="store_true", help="With --check-contracts, require clobbers"
+    )
+    ap.add_argument(
         "--report", action="store_true", help="Print proof-coverage, ISA & TCB audit report"
     )
     ap.add_argument("--report-json", default="", help="Write audit report JSON to path")
@@ -524,6 +530,10 @@ def main() -> int:
         from gen_contract import run_gen_cli
 
         return run_gen_cli(args.gen_contract)
+    if args.check_contracts:
+        from check_contracts import run_check_contracts_cli
+
+        return run_check_contracts_cli(args.filter, args.strict_handlers)
     if args.report or args.report_json or args.report_md:
         from audit_report import run_report_cli
 

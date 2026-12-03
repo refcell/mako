@@ -65,6 +65,14 @@ verify-audit: build
     [ -x "$PY" ] || PY="$(command -v python3)"
     PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/gen_contract.py --audit
 
+# Verify interprocedural @contract Z3 behavioral subtyping & call_handler ABI soundness
+verify-contracts *args: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+    [ -x "$PY" ] || PY="$(command -v python3)"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/check_contracts.py "$@"
+
 # Emit, pack, and verify tamper-evident SMT-LIB2 proof-certificate archives
 verify-cert *args: build
     #!/usr/bin/env bash
