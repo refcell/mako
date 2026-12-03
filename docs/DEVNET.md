@@ -14,14 +14,18 @@ backed directly by the compiled, 100% formally verified AArch64 assembly library
   `mako_slot_index` and `mako_seal_deadline`): builds a real EIP-2718 `0x7e` Jovian L1BlockInfo
   system deposit transaction (`mako_l1info_build_deposit_tx`) and drives full regular L2 blocks
   every 200 ms with **zero flashblocks**.
-- **mako Batcher** (`127.0.0.1:19560` status RPC): compresses L2 batches using pure-ASM RFC 7932
-  Brotli (`0x01` channel framing), splits OP Stack frames with `DerivationVersion0` (`0x00`),
-  encodes 131,072-byte EIP-4844 blobs via `mako_devnet_pack_blob_batch`, submits to L1, and updates
-  the sequencer safe head on confirmation.
+- **mako Batcher** (`127.0.0.1:19560` status & pure-ASM `mako_badmin_handle_rpc` admin JSON-RPC):
+  alternates pure-ASM RFC 7932 Brotli (`0x01` channel framing via `mako_devnet_pack_blob_batch`)
+  and 32 KiB hash-table RFC 1950 zlib (`mako_devnet_pack_zlib_blob`), splits OP Stack frames with
+  `DerivationVersion0` (`0x00`), encodes 131,072-byte EIP-4844 blobs, submits to L1, and serves
+  `admin_startBatcher`, `admin_stopBatcher`, `admin_flushBatcher`, `admin_getBatcherStatus`,
+  `admin_getThrottleController`, `admin_setThrottleController`, and `admin_setDaType` directly via
+  compiled `BatchDriver` + `mako_badmin_handle_rpc`.
 - **L2 Verifier EL/CL** (`127.0.0.1:19645`, Chain ID `901`): watches **only** L1, decodes blobs
-  via the consensus lane's `mako_blob_decode` + `mako_frame_parse_v0` +
-  `mako_brotli_channel_decompress` (`mako_devnet_unpack_blob_batch`), replays genesis + deposits +
-  user transactions, and derives independent safe L2 block hashes and state roots.
+  via the consensus lane's `mako_blob_decode` + `mako_frame_parse_v0` + auto-detecting
+  `mako_devnet_unpack_channel_auto` (handling both Brotli `0x01` and RFC 1950 zlib including
+  `BTYPE=2` Dynamic Huffman), replays genesis + deposits + user transactions, and derives
+  independent safe L2 block hashes and state roots.
 
 ## Quickstart
 
@@ -73,6 +77,13 @@ git-ignored `.devnet/jwt.hex` file (`chmod 600`) on every startup.
    requeues/resubmits on the new canonical L1 chain, and the Verifier re-derives identical safe
    MPT roots and block hashes post-reorg.
 8. External RFC 1950/1951 (`zlib.decompress`) and RFC 7932 (`brotli -d`) interoperability on
-   pure-ASM compressed channel outputs.
+   pure-ASM Fixed, 32 KiB HT (`mako_zlib_compress_ht`), and Dynamic Huffman `BTYPE=2`
+   (`mako_zlib_compress_dyn`) encoders, plus `mako_devnet_pack_zlib_blob` and
+   `mako_devnet_unpack_channel_auto` round-trips.
 9. 180 KB multi-blob EIP-4844 packing across 2 blobs (8,192 field elements `< BLS12-381 r`) and
    consensus `mako_blob_decode` unpacking round-trip.
+10. Live pure-ASM Batcher Admin JSON-RPC control plane (`mako_badmin_handle_rpc` on `:19560`):
+    `admin_getBatcherStatus`, `admin_stopBatcher` (pauses L1 blob submission), `admin_flushBatcher`
+    while stopped (`-32002`), `admin_setThrottleController`/`admin_getThrottleController`,
+    `admin_setDaType`, `admin_setLogLevel` (`-32601`), `admin_startBatcher` + `admin_flushBatcher`
+    resume with live mixed Brotli + zlib blob verification and 100% MPT parity.

@@ -21,6 +21,21 @@ from typing import Any, Dict, List, Optional
 BLOB_BYTES = 131072
 PACK_SCRATCH = 262144
 UNPACK_SCRATCH = 131072
+ZLIB_PACK_SCRATCH = 327680
+HT_BYTES = 65536
+DYNENC_WS_BYTES = 11008
+DRV_SIZE = 256
+CM_TOTAL_SIZE = 1408
+SUB_SIZE = 1648
+THR_CFG_SIZE = 64
+BFP_SIZE = 32
+BST_SIZE = 48
+DRV_UNSAFE_L2 = 48
+DRV_SAFE_L2 = 56
+DRV_CURRENT_L1 = 64
+DRV_LIVE_L1 = 72
+DRV_DA_MODE = 104
+DRV_DA_BACKLOG = 144
 OUT_CAP = 65536
 TRIE_BLD_SIZE = 55360
 L1INFO_SIZE = 192
@@ -91,6 +106,45 @@ class MakoAsm:
 
         self.lib.mako_egress_unpack_multi_blob.argtypes = [u8p, u64, u8p, u64, u8p]
         self.lib.mako_egress_unpack_multi_blob.restype = i64
+
+        self.lib.mako_devnet_pack_zlib_blob.argtypes = [u8p, u8p, u64, u8p, u8p, u64]
+        self.lib.mako_devnet_pack_zlib_blob.restype = i64
+
+        self.lib.mako_devnet_unpack_channel_auto.argtypes = [u8p, u8p, u64, u8p, u64]
+        self.lib.mako_devnet_unpack_channel_auto.restype = i64
+
+        self.lib.mako_zlib_compress_ht.argtypes = [u8p, u64, u8p, u64, u8p]
+        self.lib.mako_zlib_compress_ht.restype = i64
+
+        self.lib.mako_zlib_compress_dyn.argtypes = [u8p, u64, u8p, u64, u8p, u8p]
+        self.lib.mako_zlib_compress_dyn.restype = i64
+
+        self.lib.mako_cm_init.argtypes = [u8p, u8p, u8p, u8p]
+        self.lib.mako_cm_init.restype = i64
+
+        self.lib.mako_submit_init.argtypes = [u8p, u8p, u64, u64, u64, u64, u64, u64]
+        self.lib.mako_submit_init.restype = i64
+
+        self.lib.mako_bfp_init.argtypes = [u8p, u64, u64, u64]
+        self.lib.mako_bfp_init.restype = i64
+
+        self.lib.mako_drv_init.argtypes = [u8p, u8p, u8p, u8p, u8p, u8p, u64, u8p]
+        self.lib.mako_drv_init.restype = i64
+
+        self.lib.mako_drv_get_status.argtypes = [u8p, u8p]
+        self.lib.mako_drv_get_status.restype = None
+
+        self.lib.mako_drv_apply_throttle.argtypes = [u8p]
+        self.lib.mako_drv_apply_throttle.restype = u64
+
+        self.lib.mako_badmin_handle_rpc.argtypes = [u8p, u8p, u64, u8p, u64]
+        self.lib.mako_badmin_handle_rpc.restype = i64
+
+        self.lib.mako_channel_load_u64.argtypes = [u8p, u64]
+        self.lib.mako_channel_load_u64.restype = u64
+
+        self.lib.mako_channel_store_u64.argtypes = [u8p, u64, u64]
+        self.lib.mako_channel_store_u64.restype = None
 
     @staticmethod
     def _buf(data: bytes) -> Any:
@@ -238,6 +292,114 @@ class MakoAsm:
             raise RuntimeError(f"mako_egress_unpack_multi_blob failed rc={rc}")
         return bytes(out[:rc])
 
+    def pack_zlib_blob(self, channel_id: bytes, raw: bytes) -> bytes:
+        blob = (ctypes.c_uint8 * BLOB_BYTES)()
+        scratch = (ctypes.c_uint8 * ZLIB_PACK_SCRATCH)()
+        rc = self.lib.mako_devnet_pack_zlib_blob(
+            self._buf(channel_id[:16]), self._buf(raw), len(raw), blob, scratch, ZLIB_PACK_SCRATCH
+        )
+        if rc != BLOB_BYTES:
+            raise RuntimeError(f"mako_devnet_pack_zlib_blob failed rc={rc}")
+        return bytes(blob)
+
+    def unpack_channel_auto(self, blob: bytes) -> bytes:
+        out = (ctypes.c_uint8 * OUT_CAP)()
+        scratch = (ctypes.c_uint8 * UNPACK_SCRATCH)()
+        rc = self.lib.mako_devnet_unpack_channel_auto(
+            self._buf(blob), out, OUT_CAP, scratch, UNPACK_SCRATCH
+        )
+        if rc < 0:
+            raise RuntimeError(f"mako_devnet_unpack_channel_auto failed rc={rc}")
+        return bytes(out[:rc])
+
+    def zlib_compress_ht(self, data: bytes) -> bytes:
+        cap = len(data) + 1024
+        out = (ctypes.c_uint8 * cap)()
+        ht = (ctypes.c_uint8 * HT_BYTES)()
+        rc = self.lib.mako_zlib_compress_ht(self._buf(data), len(data), out, cap, ht)
+        if rc < 0:
+            raise RuntimeError(f"mako_zlib_compress_ht failed rc={rc}")
+        return bytes(out[:rc])
+
+    def zlib_compress_dyn(self, data: bytes) -> bytes:
+        cap = len(data) + 1024
+        out = (ctypes.c_uint8 * cap)()
+        ht = (ctypes.c_uint8 * HT_BYTES)()
+        ws = (ctypes.c_uint8 * DYNENC_WS_BYTES)()
+        rc = self.lib.mako_zlib_compress_dyn(self._buf(data), len(data), out, cap, ht, ws)
+        if rc < 0:
+            raise RuntimeError(f"mako_zlib_compress_dyn failed rc={rc}")
+        return bytes(out[:rc])
+
+
+class MakoBatcherDriver:
+    """Zero-heap pure-ASM BatchDriver + Admin JSON-RPC 2.0 state backed by libmako_devnet."""
+
+    def __init__(self, asm: MakoAsm) -> None:
+        self.asm = asm
+        self.drv = (ctypes.c_uint8 * DRV_SIZE)()
+        self.cm = (ctypes.c_uint8 * CM_TOTAL_SIZE)()
+        self.sub = (ctypes.c_uint8 * SUB_SIZE)()
+        self.bfp = (ctypes.c_uint8 * BFP_SIZE)()
+        self.fbuf = (ctypes.c_uint8 * 2048)()
+        self.vt = (ctypes.c_uint8 * 128)()
+        self.raw_arena = (ctypes.c_uint8 * (8 * 4096))()
+        self.comp_arena = (ctypes.c_uint8 * (8 * 4096))()
+
+        cm_cfg_b = struct.pack("<9Q", 130000, 130000, 100000, 50, 5, 1, 0xDEADBEEF, 4096, 4096)
+        self.cm_cfg = asm._buf(cm_cfg_b)
+        rc = asm.lib.mako_cm_init(self.cm, self.cm_cfg, self.raw_arena, self.comp_arena)
+        if rc != 0:
+            raise RuntimeError(f"mako_cm_init failed rc={rc}")
+
+        rc = asm.lib.mako_submit_init(
+            self.sub, self.vt, 1, 16, 5_000_000_000, 1_000_000_000, 1_000_000, 100_000_000_000
+        )
+        if rc != 0:
+            raise RuntimeError(f"mako_submit_init failed rc={rc}")
+
+        rc = asm.lib.mako_bfp_init(self.bfp, 1_000_000, 100_000_000_000, 90)
+        if rc != 0:
+            raise RuntimeError(f"mako_bfp_init failed rc={rc}")
+
+        thr_b = struct.pack(
+            "<8Q", 1_000_000, 4_000_000, 32768, 30_000_000, 60_000_000, 100_000, 500_000, 2
+        )
+        self.thr_cfg = (ctypes.c_uint8 * THR_CFG_SIZE).from_buffer_copy(thr_b)
+        params_b = struct.pack("<3Q", 0, 0, 0)
+        self.init_params = asm._buf(params_b)
+        rc = asm.lib.mako_drv_init(
+            self.drv, self.cm, self.sub, self.thr_cfg, self.bfp, self.fbuf, 2048, self.init_params
+        )
+        if rc != 0:
+            raise RuntimeError(f"mako_drv_init failed rc={rc}")
+
+    def handle_admin_rpc(self, raw_req: bytes) -> bytes:
+        resp = (ctypes.c_uint8 * 1024)()
+        rc = self.asm.lib.mako_badmin_handle_rpc(
+            self.drv, self.asm._buf(raw_req), len(raw_req), resp, 1024
+        )
+        if rc < 0:
+            raise RuntimeError(f"mako_badmin_handle_rpc failed rc={rc}")
+        return bytes(resp[:rc])
+
+    def is_stopped(self) -> bool:
+        st = (ctypes.c_uint8 * BST_SIZE)()
+        self.asm.lib.mako_drv_get_status(self.drv, st)
+        stopped = struct.unpack_from("<Q", bytes(st), 0)[0]
+        return stopped != 0
+
+    def da_mode(self) -> int:
+        return int(self.asm.lib.mako_channel_load_u64(self.drv, DRV_DA_MODE))
+
+    def sync_heads(self, safe_l2: int, unsafe_l2: int, current_l1: int, backlog: int = 0) -> None:
+        self.asm.lib.mako_channel_store_u64(self.drv, DRV_SAFE_L2, safe_l2)
+        self.asm.lib.mako_channel_store_u64(self.drv, DRV_UNSAFE_L2, unsafe_l2)
+        self.asm.lib.mako_channel_store_u64(self.drv, DRV_CURRENT_L1, current_l1)
+        self.asm.lib.mako_channel_store_u64(self.drv, DRV_LIVE_L1, current_l1)
+        self.asm.lib.mako_channel_store_u64(self.drv, DRV_DA_BACKLOG, backlog)
+        self.asm.lib.mako_drv_apply_throttle(self.drv)
+
 
 def _b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -299,7 +461,9 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
-def serve_rpc(host: str, port: int, handler_fn, auth_fn=None) -> ThreadedHTTPServer:
+def serve_rpc(
+    host: str, port: int, handler_fn, auth_fn=None, raw_handler_fn=None
+) -> ThreadedHTTPServer:
     orig_handler = handler_fn
 
     def _wrapped(method: str, params: list) -> Any:
@@ -320,17 +484,22 @@ def serve_rpc(host: str, port: int, handler_fn, auth_fn=None) -> ThreadedHTTPSer
                 self.wfile.write(b'{"error":"unauthorized"}')
                 return
             length = int(self.headers.get("Content-Length", "0"))
-            req = json.loads(self.rfile.read(length).decode("utf-8"))
-            try:
-                result = handler_fn(req["method"], req.get("params", []))
-                out = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 1), "result": result})
-            except Exception as exc:
-                out = json.dumps({
-                    "jsonrpc": "2.0",
-                    "id": req.get("id", 1),
-                    "error": {"code": -32000, "message": str(exc)},
-                })
-            raw = out.encode("utf-8")
+            raw_req = self.rfile.read(length)
+            req = json.loads(raw_req.decode("utf-8"))
+            raw = None
+            if raw_handler_fn is not None:
+                raw = raw_handler_fn(raw_req, req)
+            if raw is None:
+                try:
+                    result = handler_fn(req["method"], req.get("params", []))
+                    out = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 1), "result": result})
+                except Exception as exc:
+                    out = json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": req.get("id", 1),
+                        "error": {"code": -32000, "message": str(exc)},
+                    })
+                raw = out.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
@@ -656,9 +825,13 @@ def run_batcher(
 ) -> None:
     jwt_secret = bytes.fromhex(jwt_path.read_text().strip())
     lock = threading.Lock()
+    driver = MakoBatcherDriver(asm)
+    flush_event = threading.Event()
     state = {
         "nextL2": 1,
         "submittedBlobs": 0,
+        "brotliBlobs": 0,
+        "zlibBlobs": 0,
         "safeL2": 0,
         "reorgEpoch": 0,
         "reorgsRecovered": 0,
@@ -667,11 +840,14 @@ def run_batcher(
 
     def loop() -> None:
         while True:
-            time.sleep(0.3)
+            flush_event.wait(timeout=0.3)
+            flush_event.clear()
             try:
                 # Reconcile against L1 reorgs first
                 l1_resp = rpc_call(l1_url, "dev_getBlobsSince", [0])
                 l1_epoch = int(l1_resp["reorgEpoch"])
+                l1_num = int(rpc_call(l1_url, "eth_blockNumber", []), 0)
+                seq_num = int(rpc_call(seq_url, "eth_blockNumber", []), 0)
                 if l1_epoch != state["reorgEpoch"]:
                     surviving = l1_resp["blobs"]
                     new_safe = int(surviving[-1]["l2End"]) if surviving else 0
@@ -680,6 +856,7 @@ def run_batcher(
                         state["safeL2"] = new_safe
                         state["nextL2"] = new_safe + 1
                         state["reorgsRecovered"] += 1
+                        driver.sync_heads(new_safe, seq_num, l1_num)
                     tok = make_jwt(asm, jwt_secret)
                     rpc_call(
                         engine_url,
@@ -688,15 +865,26 @@ def run_batcher(
                         tok,
                     )
 
-                nxt = state["nextL2"]
+                with lock:
+                    driver.sync_heads(state["safeL2"], seq_num, l1_num)
+                    if driver.is_stopped():
+                        continue
+                    nxt = state["nextL2"]
+                    sub_idx = state["submittedBlobs"]
+                    reorg_ep = state["reorgEpoch"]
+
                 blks = rpc_call(seq_url, "dev_getBlocksSince", [nxt])
                 if not blks:
                     continue
                 batch = blks[:6]
                 raw = json.dumps(batch, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                tag = f"mako-ch-{state['reorgEpoch']}-{state['submittedBlobs']}".encode()
+                tag = f"mako-ch-{reorg_ep}-{sub_idx}".encode()
                 chan_id = hashlib.sha256(tag).digest()[:16]
-                blob = asm.pack_blob_batch(chan_id, raw)
+                use_zlib = (sub_idx % 2) == 1
+                if use_zlib:
+                    blob = asm.pack_zlib_blob(chan_id, raw)
+                else:
+                    blob = asm.pack_blob_batch(chan_id, raw)
                 l2_end = int(batch[-1]["number"])
                 res = rpc_call(
                     l1_url,
@@ -713,20 +901,40 @@ def run_batcher(
                 with lock:
                     state["nextL2"] = l2_end + 1
                     state["submittedBlobs"] += 1
+                    if use_zlib:
+                        state["zlibBlobs"] += 1
+                    else:
+                        state["brotliBlobs"] += 1
                     state["safeL2"] = l2_end
                     state["lastTxHash"] = res["txHash"]
+                    driver.sync_heads(l2_end, max(seq_num, l2_end), l1_num)
             except Exception:
                 time.sleep(0.2)
 
     threading.Thread(target=loop, daemon=True).start()
 
+    def handle_raw(raw_req: bytes, req: Dict[str, Any]) -> Optional[bytes]:
+        method = str(req.get("method", ""))
+        if not method.startswith("admin_"):
+            return None
+        with lock:
+            resp = driver.handle_admin_rpc(raw_req)
+            if method == "admin_flushBatcher" and b'"error"' not in resp:
+                flush_event.set()
+            return resp
+
     def handle(method: str, params: list) -> Any:
         with lock:
             if method == "dev_status":
-                return {"service": "batcher", **state}
+                return {
+                    "service": "batcher",
+                    "stopped": driver.is_stopped(),
+                    "daMode": driver.da_mode(),
+                    **state,
+                }
             raise ValueError(f"unknown method {method}")
 
-    serve_rpc("127.0.0.1", port, handle).serve_forever()
+    serve_rpc("127.0.0.1", port, handle, raw_handler_fn=handle_raw).serve_forever()
 
 
 # ---------------------------------------------------------------------------
@@ -769,7 +977,7 @@ def run_verifier(asm: MakoAsm, genesis_path: Path, l1_url: str, port: int) -> No
                     full = rpc_call(l1_url, "dev_getBlobsSince", [0])
                     nbals, nblks = _reset_state()
                     for rec in full["blobs"]:
-                        raw = asm.unpack_blob_batch(base64.b64decode(rec["blobB64"]))
+                        raw = asm.unpack_channel_auto(base64.b64decode(rec["blobB64"]))
                         for item in json.loads(raw.decode("utf-8")):
                             if int(item["number"]) != len(nblks):
                                 continue
@@ -795,7 +1003,7 @@ def run_verifier(asm: MakoAsm, genesis_path: Path, l1_url: str, port: int) -> No
                     continue
 
                 for rec in resp["blobs"]:
-                    raw = asm.unpack_blob_batch(base64.b64decode(rec["blobB64"]))
+                    raw = asm.unpack_channel_auto(base64.b64decode(rec["blobB64"]))
                     batch = json.loads(raw.decode("utf-8"))
                     with lock:
                         for item in batch:
