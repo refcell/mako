@@ -55,7 +55,14 @@ metrics, and CLI/logging.
 - [x] `src/utilities/net/ipv6.S`: RFC 4291/5952 IPv6 address parser, canonical `::` formatter & `/0..128` CIDR prefix matcher for dual-stack Base L2 RPC/P2P + Z3 proofs
 - [x] `src/utilities/http/cors.S`: HTTP CORS preflight (`OPTIONS`) & strict `Origin` allowlist middleware (`Access-Control-Allow-*`, anti-CRLF/wildcard guards) for public Base L2 JSON-RPC + Z3 proofs
 - [x] `src/utilities/io/event_loop.S`: deterministic `IoVtable` timer-wheel + bounded fd readiness dispatcher uniting Darwin `kqueue` and `mako-sim` DST + Z3 proofs
-- [ ] `src/utilities/metrics/quantiles.S`: bounded sliding-window exact p50/p95/p99 latency quantile estimator & Prometheus summary exporter for 200 ms Base block-build SLOs + Z3 proofs
+- [x] `src/utilities/metrics/quantiles.S`: bounded sliding-window exact p50/p95/p99 latency quantile estimator & Prometheus summary exporter for 200 ms Base block-build SLOs + Z3 proofs
+
+## Phase 7: Streaming RPC, P2P Discovery Wire & Node Config Utilities
+- [ ] `src/utilities/rpc/ws_sub.S`: JSON-RPC 2.0 WebSocket PubSub (`eth_subscribe`/`eth_unsubscribe` for `newHeads`/`logs`/`newPendingTransactions`, bounded subscription table, `eth_subscription` push notification encoder) + Z3 proofs
+- [ ] `src/utilities/http/sse.S`: Server-Sent Events (`text/event-stream`) zero-alloc encoder & incremental parser (`event:`, `id:`, `retry:`, `data:` frames) for real-time node telemetry streams + Z3 proofs
+- [ ] `src/utilities/net/enr.S`: EIP-778 Ethereum Node Record (`enr:` base64url + RLP key-value parser extracting `seq`, `id`, `ip`, `ip6`, `tcp`, `udp`, `secp256k1`) for Base P2P bootnode discovery + Z3 proofs
+- [ ] `src/utilities/io/bufio.S`: zero-alloc buffered stream reader/writer over `IoVtable` (`read_line`, `read_exact`, `write_all` with bounded short-I/O retries) + Z3 proofs
+- [ ] `src/utilities/cli/toml.S`: zero-alloc TOML config parser (`[section]` headers, `key = value`, strings, ints, bools, `#` comments) for `mako.toml` node configs + Z3 proofs
 
 ## Log
 - 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).
@@ -97,3 +104,4 @@ metrics, and CLI/logging.
 - 2026-12-03: Landed `src/utilities/net/{ipv6,ipv6_test}.S` (12 verified routines: RFC 4291 `parse_hextet`/`check_lead`/`parse_sep`/`expand`/`parse` with strict `::` validation, RFC 5952 `find_zero_run`/`fmt_hextets`/`format` canonical longest-zero compression, constant-time `/0..128` `cidr_match`, and `::ffff:0:0/96` `is_v4_mapped` IPv4 extractor) + 100% Z3 proofs (267 new obs UNSAT, 19.84s).
 - 2026-12-03: Landed `src/utilities/http/{cors,cors_test}.S` (7 verified routines: strict `http(s)://` anti-CRLF `origin_valid`, `bytes_eq`, comma-trimmed `next_token`, Fetch-spec credential-safe `match_token`/`match_allowlist` rejecting wildcard `*` when credentials enabled, `write_headers`, and full 204/403 `write_preflight`) + 100% Z3 proofs (266 new obs UNSAT, 23.95s).
 - 2026-12-03: Landed `src/utilities/io/{event_loop,event_loop_test}.S` (12 verified routines: isolated `ns_to_ms`, `clear_tables`, `init`, bounded 32-slot `timer_arm`/`timer_cancel`/`min_delta_ns`/`next_timeout_ms`/`fire_timers` with saturating periodic 200ms re-arm, `fd_register`/`fd_unregister`, `pack_fd_events`, and unified `IoVtable`+`kqueue`/DST `poll_once`) + 100% Z3 proofs (234 new obs UNSAT, 5.32s).
+- 2026-12-03: Landed `src/utilities/metrics/{quantiles,quantiles_test}.S` (12 verified routines: 64-sample sliding-window ring `init`/`observe` with saturating sum & count, bounded insertion sort `insert_sorted`/`sort_copy`, isolated `div100` + exact nearest-rank `rank_idx`, zero-alloc stack `snapshot`, Base 150ms/200ms SLO checker `check_slo`, and Prometheus 0.0.4 summary exporter `prom_write_summary_{head,tail}`/`quantile`/`summary`) + 100% Z3 proofs (269 new obs UNSAT). Phase 6 complete (5/5); added Phase 7 backlog.
