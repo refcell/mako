@@ -69,4 +69,13 @@
 #define HTTP_CHUNK_MAX_EXT    256
 #define HTTP_MAX_CHUNKS       4096
 
+/* RFC 6455 §4 WebSocket HTTP Upgrade handshake constants. */
+#define WS_KEY_LEN            24
+#define WS_ACCEPT_LEN         28
+#define WS_GUID_LEN           36
+#define WS_SHA1_MSG_LEN       60        /* 24-byte key + 36-byte RFC 6455 GUID */
+#define WS_SHA1_DIGEST_LEN    20
+#define WS_RESP_101_LEN       129       /* 97B prefix + 28B accept + 4B "\r\n\r\n" */
+#define WS_UPGRADE_FIXED_LEN  138       /* 4 + 17 + 62 + 24 + 31 */
+
 #endif /* MAKO_HTTP_DEFS_INC */
