@@ -186,8 +186,9 @@ register_spec(ProofSpec(
             label=".Lkqp_loop",
             invariant=_inv_poll,
             variant=lambda e, st: st.regs[21] - st.regs[22],
-            havoc_regs=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 22),
+            havoc_regs=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22),
             havoc_mem=True,
+            havoc_sp=True,
         ),
     ),
     postcond=lambda e, r: z3.Or(
