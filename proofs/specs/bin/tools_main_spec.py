@@ -72,6 +72,9 @@ def _tools_call_handler(
         )
         st.regs[0] = res
         return
+    if target == "mako_bench_run_all":
+        clobber_caller_saved(st, f"bra_{st.steps}")
+        return
     if target == "mako_sim_print_summary":
         clobber_caller_saved(st, f"sps_{st.steps}")
         return
@@ -119,20 +122,6 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako-bench::main",
     call_handler=_tools_call_handler,
-    loops=(
-        LoopInvariant(
-            label=".Lbench_loop",
-            invariant=lambda e, st: z3.And(
-                _saved_frame(e, st, 144, (19, 20)),
-                z3.UGT(st.regs[20], bv64(0)),
-                z3.ULE(st.regs[20], bv64(1048576)),
-            ),
-            variant=lambda e, st: st.regs[20],
-            havoc_regs=(0, 1, 2, 3, 4, 5, 19, 20, 29),
-            havoc_mem=True,
-            havoc_sp=True,
-        ),
-    ),
     postcond=lambda e, r: r.regs[0] == bv64(0),
 ))
 
