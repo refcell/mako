@@ -78,4 +78,14 @@
 #define WS_RESP_101_LEN       129       /* 97B prefix + 28B accept + 4B "\r\n\r\n" */
 #define WS_UPGRADE_FIXED_LEN  138       /* 4 + 17 + 62 + 24 + 31 */
 
+/* Fetch CORS allowlist & preflight constants + MakoCorsDecision (32 bytes). */
+#define CORS_MAX_ORIGIN_LEN   256
+#define CORS_MAX_LIST_LEN     4096
+#define CORS_FLAG_CRED        1
+#define CORS_DEC_ALLOWED      0
+#define CORS_DEC_ECHO_PTR     8
+#define CORS_DEC_ECHO_LEN     16
+#define CORS_DEC_VARY_ORIGIN  24
+#define CORS_DEC_SIZE         32
+
 #endif /* MAKO_HTTP_DEFS_INC */
