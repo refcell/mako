@@ -28,3 +28,51 @@ FN_END mako_os_mmap
 FN_BEGIN mako_os_munmap
     b       SYM(munmap)
 FN_END mako_os_munmap
+
+FN_BEGIN mako_os_socket
+    b       SYM(socket)
+FN_END mako_os_socket
+
+FN_BEGIN mako_os_bind
+    b       SYM(bind)
+FN_END mako_os_bind
+
+FN_BEGIN mako_os_listen
+    b       SYM(listen)
+FN_END mako_os_listen
+
+FN_BEGIN mako_os_accept
+    b       SYM(accept)
+FN_END mako_os_accept
+
+FN_BEGIN mako_os_connect
+    b       SYM(connect)
+FN_END mako_os_connect
+
+FN_BEGIN mako_os_setsockopt
+    b       SYM(setsockopt)
+FN_END mako_os_setsockopt
+
+FN_BEGIN mako_os_fcntl
+    b       SYM(fcntl)
+FN_END mako_os_fcntl
+
+FN_BEGIN mako_os_close
+    b       SYM(close)
+FN_END mako_os_close
+
+FN_BEGIN mako_os_kqueue
+    b       SYM(kqueue)
+FN_END mako_os_kqueue
+
+FN_BEGIN mako_os_kevent
+    b       SYM(kevent)
+FN_END mako_os_kevent
+
+FN_BEGIN mako_os_sendto
+    b       SYM(sendto)
+FN_END mako_os_sendto
+
+FN_BEGIN mako_os_recvfrom
+    b       SYM(recvfrom)
+FN_END mako_os_recvfrom

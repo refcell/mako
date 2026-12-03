@@ -8,6 +8,18 @@
 #define SYS_munmap        215
 #define SYS_mmap          222
 #define CLOCK_MONOTONIC   1
+#define SYS_epoll_create1 20
+#define SYS_epoll_pwait   22
+#define SYS_fcntl         25
+#define SYS_close         57
+#define SYS_socket        198
+#define SYS_bind          200
+#define SYS_listen        201
+#define SYS_accept        202
+#define SYS_connect       203
+#define SYS_sendto        206
+#define SYS_recvfrom      207
+#define SYS_setsockopt    208
 
 FN_BEGIN mako_os_write
     mov     x8, #SYS_write
@@ -53,3 +65,75 @@ FN_BEGIN mako_os_munmap
     svc     #0
     ret
 FN_END mako_os_munmap
+
+FN_BEGIN mako_os_socket
+    mov     x8, #SYS_socket
+    svc     #0
+    ret
+FN_END mako_os_socket
+
+FN_BEGIN mako_os_bind
+    mov     x8, #SYS_bind
+    svc     #0
+    ret
+FN_END mako_os_bind
+
+FN_BEGIN mako_os_listen
+    mov     x8, #SYS_listen
+    svc     #0
+    ret
+FN_END mako_os_listen
+
+FN_BEGIN mako_os_accept
+    mov     x8, #SYS_accept
+    svc     #0
+    ret
+FN_END mako_os_accept
+
+FN_BEGIN mako_os_connect
+    mov     x8, #SYS_connect
+    svc     #0
+    ret
+FN_END mako_os_connect
+
+FN_BEGIN mako_os_setsockopt
+    mov     x8, #SYS_setsockopt
+    svc     #0
+    ret
+FN_END mako_os_setsockopt
+
+FN_BEGIN mako_os_fcntl
+    mov     x8, #SYS_fcntl
+    svc     #0
+    ret
+FN_END mako_os_fcntl
+
+FN_BEGIN mako_os_close
+    mov     x8, #SYS_close
+    svc     #0
+    ret
+FN_END mako_os_close
+
+FN_BEGIN mako_os_kqueue
+    mov     x8, #SYS_epoll_create1
+    svc     #0
+    ret
+FN_END mako_os_kqueue
+
+FN_BEGIN mako_os_kevent
+    mov     x8, #SYS_epoll_pwait
+    svc     #0
+    ret
+FN_END mako_os_kevent
+
+FN_BEGIN mako_os_sendto
+    mov     x8, #SYS_sendto
+    svc     #0
+    ret
+FN_END mako_os_sendto
+
+FN_BEGIN mako_os_recvfrom
+    mov     x8, #SYS_recvfrom
+    svc     #0
+    ret
+FN_END mako_os_recvfrom
