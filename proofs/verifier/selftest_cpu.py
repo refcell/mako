@@ -1427,6 +1427,17 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         "    fcvtzs  x0, d0\n"
         "    fcvtzu  x1, d0\n"
         "    ret\nFN_END selftest_fp_fcvt_sat\n"
+        "FN_BEGIN selftest_vfp_abs_neg_2d\n"
+        "    ins     v0.d[0], x0\n"
+        "    ins     v0.d[1], x1\n"
+        "    fneg    v1.2d, v0.2d\n"
+        "    fabs    v0.2d, v0.2d\n"
+        "    fabs    v1.2d, v1.2d\n"
+        "    eor     v0.16b, v0.16b, v1.16b\n"
+        "    umov    x0, v0.d[0]\n"
+        "    umov    x1, v0.d[1]\n"
+        "    orr     x0, x0, x1\n"
+        "    ret\nFN_END selftest_vfp_abs_neg_2d\n"
     )
     subprocess.check_call([
         "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}",
@@ -1445,7 +1456,11 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
             postcond=lambda e, r: z3.And(r.regs[0] == bv64(0), r.regs[1] == bv64(0)),
         ),
     )
-    checks += 2
+    verify_function(
+        fp_fns["selftest_vfp_abs_neg_2d"],
+        ProofSpec(name="selftest_vfp_abs_neg_2d", postcond=lambda e, r: r.regs[0] == bv64(0)),
+    )
+    checks += 3
     checks += 1
     return checks
 

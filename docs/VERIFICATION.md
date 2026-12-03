@@ -35,8 +35,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    `VCNT`, `VCLZ`, `VRBIT`, `VABS`, `VNEG`, `S/UMAX`/`S/UMIN`, `SDOT`/`UDOT`, `LD1`/`ST1`;
    `isa_atomics.py`: `DMB`/`DSB`/`ISB`/`CLREX`, `BTI`/`HINT`, `PACIASP`/`AUTIASP`/`XPACLRI`,
    `LDAR`/`STLR`, `LDXR`/`LDAXR`/`STXR`/`STLXR`, `CAS*`, `SWP*`, `LDADD*`/`LDCLR*`/`LDEOR*`/
-   `LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`; `isa_fp.py`: IEEE-754 scalar `FADD`/`FSUB`/
-   `FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FABS`/`FNEG`/`FSQRT`/`FMOV`/`FCVT`/`FCMP`/
+   `LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`; `isa_fp.py`: IEEE-754 scalar & SIMD vector
+   `.2S`/`.4S`/`.2D` `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FMLA`/
+   `FMLS`/`FMAX`/`FMIN`/`FABS`/`FNEG`/`FSQRT`/`FMOV`/`FCVT`/`FCMP`/`FCMEQ`/`FCMGT`/`FCMGE`/
    `FCSEL`/`SCVTF`/`UCVTF`/`FCVTZS`/`FCVTZU`), and byte-addressed little-endian memory (`SymMem`)
    with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
