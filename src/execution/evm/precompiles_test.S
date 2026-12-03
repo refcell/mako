@@ -511,3 +511,101 @@ FN_BEGIN mako_test_evm_precompile_ecrecover_modexp
     ldp     x29, x30, [sp], #320
     ret
 FN_END mako_test_evm_precompile_ecrecover_modexp
+
+/* Test 5: Native EIP-197 BN254 pairing (0x08) and EIP-2537 BLS12-381 G1ADD/G1MSM (0x0b/0x0c). */
+FN_BEGIN mako_test_evm_precompile_pairing_bls
+    stp     x29, x30, [sp, #-368]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* req=[sp,#32..95], res=[sp,#96..111], in256=[sp,#112..367] */
+    ADR_PAGE(x19, L_pc_out)
+    ADD_PAGEOFF(x19, L_pc_out)
+    add     x0, sp, #112
+    mov     x1, #256
+    bl      SYM(mako_bytes_zero)
+
+    /* 1) BN254 ECPAIRING (0x08) empty input: gas = 45000, out_len = 32, out[31] == 1. */
+    mov     x2, #0x08
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    mov     x2, #EVM_SPEC_ISTHMUS
+    str     x2, [sp, #(32 + EVM_PC_SPEC_ID)]
+    add     x2, sp, #112
+    str     x2, [sp, #(32 + EVM_PC_IN_PTR)]
+    str     xzr, [sp, #(32 + EVM_PC_IN_LEN)]
+    movz    x2, #50000
+    str     x2, [sp, #(32 + EVM_PC_GAS_LIMIT)]
+    str     x19, [sp, #(32 + EVM_PC_OUT_PTR)]
+    mov     x2, #128
+    str     x2, [sp, #(32 + EVM_PC_OUT_CAP)]
+    str     xzr, [sp, #(32 + EVM_PC_EXT_FN)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lppbt_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #45000
+    cmp     x2, x3
+    b.ne    .Lppbt_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #32
+    b.ne    .Lppbt_fail
+    ldrb    w2, [x19, #31]
+    cmp     w2, #1
+    b.ne    .Lppbt_fail
+
+    /* 2) BLS12-381 G1ADD (0x0b) O + O = O: gas = 375, out_len = 128, all zero. */
+    mov     x2, #0x0b
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    mov     x2, #256
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lppbt_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    cmp     x2, #375
+    b.ne    .Lppbt_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #128
+    b.ne    .Lppbt_fail
+    mov     x0, x19
+    add     x1, sp, #112
+    mov     x2, #128
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lppbt_fail
+
+    /* 3) BLS12-381 G1MSM (0x0c) 1 * O = O (160B): gas = 12000, out_len = 128, all zero. */
+    mov     x2, #0x0c
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    mov     x2, #160
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    mov     w2, #1
+    strb    w2, [sp, #(112 + 159)]           // scalar = 1 (BE)
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lppbt_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #12000
+    cmp     x2, x3
+    b.ne    .Lppbt_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #128
+    b.ne    .Lppbt_fail
+    mov     x0, x19
+    add     x1, sp, #112
+    mov     x2, #128
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lppbt_fail
+
+    mov     x0, #0
+    b       .Lppbt_done
+.Lppbt_fail:
+    mov     x0, #1
+.Lppbt_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #368
+    ret
+FN_END mako_test_evm_precompile_pairing_bls
