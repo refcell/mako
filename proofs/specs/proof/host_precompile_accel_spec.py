@@ -9,7 +9,7 @@ from spec_api import ProofSpec, clobber_caller_saved, register_spec
 
 ERR_INVALID = bv64(-1)
 ERR_BOUNDS = bv64(-4)
-ERR_NOT_FOUND = bv64(-7)
+ERR_NOT_FOUND = bv64(-13)
 ERR_CRYPTO = bv64(-15)
 
 ADDR_BASE = bv64(0x1000_0000)

@@ -65,4 +65,34 @@
 #define TRRUN_BLOCK_TIME_S    96
 #define TRRUN_GAS_LIMIT       104
 
+/* MakoTipEntry (64 bytes, stride << 6): one L1-origin -> L2-tip cursor entry.
+ *  [0]  l1_origin_num (u64)
+ *  [8]  l2_block_num  (u64)
+ *  [16] l2_timestamp  (u64)
+ *  [24] reserved      (u64)
+ *  [32..63] output_root[32] */
+#define TIP_SIZE              64
+#define TIP_L1_ORIGIN         0
+#define TIP_L2_BLOCK          8
+#define TIP_L2_TIMESTAMP      16
+#define TIP_OUTPUT_ROOT       32
+
+/* MakoPipelineCursor (48 bytes): capacity-bounded ring of L1 origin -> L2 tip entries.
+ *  [0]  slots (MakoTipEntry *)
+ *  [8]  cap   (u64: 1..16)
+ *  [16] len   (u64: 0..cap)
+ *  [24] head  (u64: oldest slot index 0..cap-1)
+ *  [32] tail  (u64: newest slot index 0..cap-1, valid iff len > 0)
+ *  [40] evictions (u64) */
+#define PCUR_SIZE             48
+#define PCUR_SLOTS            0
+#define PCUR_CAP              8
+#define PCUR_LEN              16
+#define PCUR_HEAD             24
+#define PCUR_TAIL             32
+#define PCUR_EVICTIONS        40
+#define PCUR_MAX_CAP          16
+#define SCHED_MAX_UPGRADES    32
+#define IR_MAX_BATCH          64
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
