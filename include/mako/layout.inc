@@ -108,4 +108,35 @@
 #define TX_FLAGS_HAS_CHAIN_ID    2
 #define TX_FLAGS_IS_SYSTEM_TX    4
 
+/* 2048-bit Ethereum Logs Bloom filter: 256 bytes. */
+#define BLOOM_SIZE               256
+
+/* MakoLog: 176 bytes — Ethereum receipt log entry (0..4 topics). */
+#define LOG_SIZE                 176
+#define LOG_ADDR                 0
+#define LOG_NUM_TOPICS           24
+#define LOG_TOPICS               32
+#define LOG_DATA                 160
+
+/* MakoWithdrawal: 48 bytes — EIP-4895 consensus withdrawal. */
+#define WITHDRAWAL_SIZE          48
+#define WITHDRAWAL_INDEX         0
+#define WITHDRAWAL_VAL_IDX       8
+#define WITHDRAWAL_ADDR          16
+#define WITHDRAWAL_AMOUNT        40
+
+/* MakoReceipt: 320 bytes — EIP-2718 / EIP-658 / OP Stack DepositReceipt. */
+#define RECEIPT_SIZE             320
+#define RECEIPT_TX_TYPE          0
+#define RECEIPT_FLAGS            8
+#define RECEIPT_STATUS           16
+#define RECEIPT_CUM_GAS          24
+#define RECEIPT_DEP_NONCE        32
+#define RECEIPT_DEP_VERSION      40
+#define RECEIPT_LOGS             48
+#define RECEIPT_BLOOM            64
+#define RECEIPT_FLAG_STATUS      1
+#define RECEIPT_FLAG_DEP_NONCE   2
+#define RECEIPT_FLAG_DEP_VER     4
+
 #endif /* MAKO_LAYOUT_INC */
