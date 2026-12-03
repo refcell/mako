@@ -207,4 +207,13 @@
 #define HIST_PRUNED            48
 #define HIST_STORE_SIZE        64
 
+/* MakoDbHostCtx: bridges journaled StateDB to EVM EvmHostVtable (64 bytes, 16B aligned). */
+#define DB_HOST_DB             0
+#define DB_HOST_LOGS           8
+#define DB_HOST_BHASHES        16
+#define DB_HOST_CUR_BLK        24
+#define DB_HOST_CALL_FN        32
+#define DB_HOST_CREATE_FN      40
+#define DB_HOST_SIZE           64
+
 #endif /* MAKO_DB_INC */

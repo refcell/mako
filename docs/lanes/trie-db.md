@@ -26,7 +26,7 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 
 ### Phase 2 — Base L2 Historical Proof Storage, EVM Bridge & Compaction
 - [x] Base Proof History versioned store (`src/execution/db/history.S`): `VersionedValue` + `MaybeDeleted` tombstones, historical reads (`max block_number <= target_block`), `ProofWindow` bounds, and `BlockChangeSet` range pruning matching `base/base` `crates/execution/trie/src/db/schema.md` + Z3 proofs + fuzz
-- [ ] `StateDB` <-> `EvmHostVtable` bridge (`src/execution/db/evm_host.S`): wire journaled `StateDB` directly to EVM host callbacks (`sload`/`sstore`/`tload`/`tstore`/account/balance/code/transfer/selfdestruct) + end-to-end EVM-to-state-root tests + Z3 proofs
+- [x] `StateDB` <-> `EvmHostVtable` bridge (`src/execution/db/evm_host.S`): wire journaled `StateDB` directly to EVM host callbacks (`sload`/`sstore`/`tload`/`tstore`/account/balance/code/transfer/selfdestruct) + end-to-end EVM-to-state-root tests + Z3 proofs
 - [ ] Crash-safe WAL compaction (`src/execution/db/kv_compact.S`): compact live non-tombstoned `MakoKvStore` entries into clean WAL reclaiming overwrite/delete dead space + DST fuzz + Z3 proofs
 - [ ] EIP-1186 `eth_getProof` bundle generator & verifier (`src/execution/trie/eth_proof.S`): end-to-end account proof + multi-slot storage proofs verified against `state_root` + Z3 proofs
 - [ ] `StateDB` <-> `MakoKvStore` checkpoint persistence (`src/execution/db/persist.S`): persist & reload full `StateDB` across DST crash/restart preserving exact Ethereum `state_root` + Z3 proofs
@@ -43,3 +43,4 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - 2026-12-02: Shipped `src/execution/db/stateroot.S` (6 functions, 167 Z3 obligations in 3.4s for storage trie roots -> canonical account RLP -> EIP-161/6780 pruning -> Ethereum state root, verified against Python Yellow Paper oracle vectors + selfdestruct revert).
 - 2026-12-02: Shipped `src/execution/db/kv.S` (13 functions, 346 Z3 obligations in 31s for crash-safe Keccak-256 checksummed WAL flat KV store over `IoVtable`, torn-tail & bitflip survival + 64-op DST crash-replay fuzz). Completed all 9 Phase 1 items and extended backlog with Phase 2!
 - 2026-12-02: Shipped `src/execution/db/history.S` (8 functions, 230 Z3 obligations in 17.6s for Base Proof History `VersionedValue` BE bijection, `MaybeDeleted` tombstones, `ProofWindow` historical reads, and baseline-preserving range pruning + seeded fuzz).
+- 2026-12-03: Shipped `src/execution/db/evm_host.S` (18 functions, 526 Z3 obligations in 69s wiring journaled `StateDB` directly to all 16 `EvmHostVtable` callbacks with exact EIP-2929/EIP-1052/EIP-1153/EIP-6780 semantics + real EVM bytecode-to-`state_root` & snapshot-revert E2E tests).
