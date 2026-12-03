@@ -56,4 +56,26 @@
 #define PCACC_RES_GAS_USED      0
 #define PCACC_RES_OUT_LEN       8
 
+/* Bounded Preimage Oracle KV Store & Checksummed Binary Journal (base-proof-host/kv parity). */
+/* MakoSplitKv (16 bytes): routes Local(1) reads to local_store, all else to remote_store. */
+#define SKV_SIZE                16
+#define SKV_LOCAL               0
+#define SKV_REMOTE              8
+
+/* Binary KV Journal record header (56 bytes):
+ *  [0..7]   magic (u64)     = 0x4B564A314D414B4F ("OKAM1JVK" LE)
+ *  [8..15]  checksum (u64)  = keccak256(rec[16 .. 56 + val_len])[0..7]
+ *  [16..47] key[32]         = PreimageKey (key[0] in 1..6)
+ *  [48..55] val_len (u64)   = value length (0..4096)
+ *  [56..]   val[val_len]    = raw preimage bytes */
+#define KVJ_HDR_SIZE            56
+#define KVJ_OFF_MAGIC           0
+#define KVJ_OFF_CSUM            8
+#define KVJ_OFF_KEY             16
+#define KVJ_OFF_VAL_LEN         48
+#define KVJ_OFF_VAL             56
+#define KVJ_HASH_META_LEN       40   /* key[32] + val_len[8] */
+#define KVJ_MAX_VAL_LEN         4096
+#define KVJ_MAX_ENTRIES         1024
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
