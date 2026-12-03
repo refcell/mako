@@ -7,6 +7,8 @@
  *   u64 mako_devnet_verify_roots(seq_root, ver_root, seq_hash, ver_hash) -> 1 if eq else 0
  *   i64 mako_devnet_pack_blob_batch(id16, raw, raw_len, blob_out, scratch, scap) -> 131072|err
  *   i64 mako_devnet_unpack_blob_batch(blob_in, out_raw, out_cap, scratch, scap) -> len|err
+ *   i64 mako_devnet_pack_zlib_blob(id16, raw, raw_len, blob_out, scratch, scap) -> 131072|err
+ *   i64 mako_devnet_unpack_channel_auto(blob_in, out_raw, out_cap, scratch, scap) -> len|err
  */
 #include "mako/abi.inc"
 #include "mako/errno.inc"
@@ -160,3 +162,128 @@ FN_BEGIN mako_devnet_unpack_blob_batch
     ldp     x29, x30, [sp], #80
     ret
 FN_END mako_devnet_unpack_blob_batch
+
+/* i64 mako_devnet_pack_zlib_blob(id16, raw, raw_len, blob_out, scratch, scap) -> 131072|err.
+ * Compresses raw via O(1) 32KiB hash-table RFC 1950 zlib, frames with DerivationVersion0,
+ * and encodes into 131,072B EIP-4844 blob. Requires scap >= 327680 (64K HT + 128K + 128K). */
+FN_BEGIN mako_devnet_pack_zlib_blob
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    movz    x7, #0x0005, lsl #16        /* 327680 */
+    cmp     x5, x7
+    b.lo    .Ldpz_full
+    mov     x19, x0                     /* id16 */
+    mov     x20, x3                     /* blob_out */
+    mov     x21, x4                     /* scratch: [0..64K)=ht,[64K..192K)=comp,[192K..320K)=v0 */
+    /* 1. Compress raw -> scratch[65536..195556) using 32KiB hash-table zlib */
+    mov     x0, x1
+    mov     x1, x2
+    add     x2, x21, #0x10000
+    movz    x3, #0xfbe4
+    movk    x3, #0x0001, lsl #16        /* 130020 */
+    mov     x4, x21                     /* ht[16384] */
+    bl      SYM(mako_zlib_compress_ht)
+    cmp     x0, #0
+    b.lt    .Ldpz_ret
+    mov     x22, x0
+    /* 2. Write DerivationVersion0 (0x00) at scratch[196608] + OP Stack frame at +1 */
+    add     x23, x21, #0x30000
+    mov     x0, x23
+    mov     x1, #0
+    mov     x2, #CH_DERIVATION_V0
+    bl      SYM(mako_batcher_store_u8)
+    add     x0, x23, #1
+    mov     x1, x19
+    mov     x2, #0
+    add     x3, x21, #0x10000
+    mov     x4, x22
+    mov     x5, #1
+    bl      SYM(mako_channel_encode_frame_raw)
+    add     x1, x0, #1
+    /* 3. Encode v0_tx into 131,072B EIP-4844 blob */
+    mov     x0, x23
+    mov     x2, x20
+    bl      SYM(mako_batcher_blob_encode)
+    b       .Ldpz_ret
+.Ldpz_full:
+    mov     x0, #MAKO_ERR_FULL
+.Ldpz_ret:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+FN_END mako_devnet_pack_zlib_blob
+
+/* i64 mako_devnet_unpack_channel_auto(blob_in, out_raw, out_cap, scratch, scap) -> len|err.
+ * Decodes EIP-4844 blob -> v0 frame, auto-detects Brotli (0x01) vs RFC 1950 zlib (including
+ * BTYPE=2 Dynamic Huffman), and decompresses into out_raw. Requires scap >= 131072. */
+FN_BEGIN mako_devnet_unpack_channel_auto
+    stp     x29, x30, [sp, #-96]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    movz    x5, #0x0002, lsl #16        /* 131072 */
+    cmp     x4, x5
+    b.lo    .Ldua_full
+    mov     x19, x1                     /* out_raw */
+    mov     x20, x2                     /* out_cap */
+    mov     x21, x3                     /* scratch */
+    mov     x2, x0
+    mov     x0, x21
+    movz    x1, #0xfc00
+    movk    x1, #0x0001, lsl #16        /* 130048 */
+    bl      SYM(mako_blob_decode)
+    cmp     x0, #0
+    b.lt    .Ldua_ret
+    mov     x22, x0
+    movz    x23, #0xfc00
+    movk    x23, #0x0001, lsl #16
+    add     x0, x21, x23
+    mov     x1, #4
+    add     x2, x21, #4
+    mov     x3, x22
+    bl      SYM(mako_frame_parse_v0)
+    cmp     x0, #1
+    b.ne    .Ldua_inv
+    mov     x0, x21
+    add     x1, x23, #FRAME_DATA_PTR
+    bl      SYM(mako_channel_load_u64)
+    mov     x24, x0                     /* data_ptr */
+    mov     x0, x21
+    add     x1, x23, #FRAME_DATA_LEN
+    bl      SYM(mako_channel_load_u64)
+    and     x25, x0, #0xffffffff        /* data_len */
+    cbz     x25, .Ldua_inv
+    mov     x0, x24
+    mov     x1, #0
+    bl      SYM(mako_batcher_load_u8)
+    cmp     x0, #CH_COMP_BROTLI
+    mov     x0, x24
+    mov     x1, x25
+    mov     x2, x19
+    mov     x3, x20
+    b.ne    .Ldua_zlib
+    bl      SYM(mako_brotli_channel_decompress)
+    b       .Ldua_ret
+.Ldua_zlib:
+    bl      SYM(mako_zlib_decompress)
+    b       .Ldua_ret
+.Ldua_full:
+    mov     x0, #MAKO_ERR_FULL
+    b       .Ldua_ret
+.Ldua_inv:
+    mov     x0, #MAKO_ERR_INVALID
+.Ldua_ret:
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    ret
+FN_END mako_devnet_unpack_channel_auto

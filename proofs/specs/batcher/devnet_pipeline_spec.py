@@ -235,3 +235,91 @@ register_spec(ProofSpec(
     call_handler=_ch_unpack,
     postcond=_post_unpack,
 ))
+def _ch_pack_zlib(
+    st: SymState, target: str, obs: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    pc = st.pc
+    if target == "mako_zlib_compress_ht":
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"pz_r_0x{pc:x}", "raw")
+        _chk(st, st.regs[2], st.regs[3], True, obs, f"pz_c_0x{pc:x}", "scratch")
+        _chk(st, st.regs[4], bv64(65536), True, obs, f"pz_h_0x{pc:x}", "scratch")
+        cap = st.regs[3]
+        _havoc_heap_keep_frame(st, 80)
+        clobber_caller_saved(st, f"pzc_{st.steps}")
+        ok = z3.Bool(f"pzc_ok_{st.steps}")
+        clen = z3.BitVec(f"pzc_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(clen, cap))
+        st.regs[0] = z3.If(ok, clen, bv64(-14))
+    else:
+        _ch_pack(st, target, obs)
+
+
+def _ch_unpack_auto(
+    st: SymState, target: str, obs: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    pc = st.pc
+    if target == "mako_blob_decode":
+        _chk(st, st.regs[0], st.regs[1], True, obs, f"ua_d_0x{pc:x}", "scratch")
+        _chk(st, st.regs[2], bv64(BLOB_BYTES), False, obs, f"ua_b_0x{pc:x}", "blob")
+        _havoc_heap_keep_frame(st, 96)
+        clobber_caller_saved(st, f"uab_{st.steps}")
+        ok = z3.Bool(f"uab_ok_{st.steps}")
+        plen = z3.BitVec(f"uab_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(plen, bv64(BLOB_MAX_DATA)))
+        st.regs[0] = z3.If(ok, plen, bv64(-1))
+    elif target == "mako_frame_parse_v0":
+        fv_len = st.regs[1] * bv64(FRAME_SIZE)
+        _chk(st, st.regs[0], fv_len, True, obs, f"ua_fv_0x{pc:x}", "scratch")
+        _chk(st, st.regs[2], st.regs[3], False, obs, f"ua_fp_0x{pc:x}", "scratch")
+        buf_p, buf_l = st.regs[2], st.regs[3]
+        _havoc_heap_keep_frame(st, 96)
+        clobber_caller_saved(st, f"uaf_{st.steps}")
+        cnt = z3.BitVec(f"uaf_c_{st.steps}", 64)
+        st.path_conds.append(z3.Implies(
+            cnt == bv64(1),
+            z3.And(
+                z3.UGE(_UNPACK_DATA_PTR, buf_p),
+                z3.ULE(_UNPACK_DATA_LEN, buf_l),
+                z3.ULE(_UNPACK_DATA_PTR - buf_p, buf_l - _UNPACK_DATA_LEN),
+            ),
+        ))
+        st.regs[0] = cnt
+    elif target == "mako_channel_load_u64":
+        _chk(st, st.regs[0] + st.regs[1], bv64(8), False, obs, f"ua_ld_0x{pc:x}", "scratch")
+        off = st.regs[1]
+        clobber_caller_saved(st, f"uald_{st.steps}")
+        st.regs[0] = z3.If(off == bv64(BLOB_RAW_SIZE + 16), _UNPACK_DATA_PTR, _UNPACK_DATA_LEN)
+    elif target == "mako_batcher_load_u8":
+        _chk(st, st.regs[0] + st.regs[1], bv64(1), False, obs, f"ua_l8_0x{pc:x}", "scratch")
+        clobber_caller_saved(st, f"ual8_{st.steps}")
+        b = z3.BitVec(f"ual8_{st.steps}", 64)
+        st.path_conds.append(z3.ULT(b, bv64(256)))
+        st.regs[0] = b
+    elif target in ("mako_brotli_channel_decompress", "mako_zlib_decompress"):
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"ua_cs_0x{pc:x}", "scratch")
+        _chk(st, st.regs[2], st.regs[3], True, obs, f"ua_cd_0x{pc:x}", "out")
+        ocap = st.regs[3]
+        _havoc_heap_keep_frame(st, 96)
+        clobber_caller_saved(st, f"uadc_{st.steps}")
+        ok = z3.Bool(f"uadc_ok_{st.steps}")
+        olen = z3.BitVec(f"uadc_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(olen, ocap))
+        st.regs[0] = z3.If(ok, olen, bv64(-1))
+    else:
+        raise AssertionError(f"unexpected call {target}")
+
+
+register_spec(ProofSpec(
+    name="mako_devnet_pack_zlib_blob",
+    setup=_setup_pack,
+    precond=_pre_pack,
+    call_handler=_ch_pack_zlib,
+    postcond=_post_pack,
+))
+register_spec(ProofSpec(
+    name="mako_devnet_unpack_channel_auto",
+    setup=_setup_unpack,
+    precond=_pre_unpack,
+    call_handler=_ch_unpack_auto,
+    postcond=_post_unpack,
+))

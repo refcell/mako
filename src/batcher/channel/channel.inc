@@ -30,6 +30,7 @@
 
 /* OP Stack derivation frame & batch constants. */
 #define CH_DERIVATION_V0    0
+#define CH_COMP_BROTLI      1
 #define CH_FRAME_OVERHEAD   23
 #define CH_FRAME_MAX_LEN    1000000
 #define CH_MAX_FRAMES       65535

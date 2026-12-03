@@ -326,6 +326,40 @@ register_spec(ProofSpec(
     call_handler=_ch_fmh,
     postcond=_post_fmh,
 ))
+def _ch_zcht(
+    st: SymState, target: str, obs: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    pc = st.pc
+    if target == "mako_batcher_store_u8":
+        _chk(st, st.regs[0] + st.regs[1], bv64(1), True, obs, f"zcht_s8_0x{pc:x}", "dst")
+        _havoc_heap_keep_frame(st, 80)
+        clobber_caller_saved(st, f"zchts8_{st.steps}")
+    elif target == "mako_deflate_fixed_encode_fast":
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"zcht_s_0x{pc:x}", "src")
+        _chk(st, st.regs[2], st.regs[3], True, obs, f"zcht_d_0x{pc:x}", "dst")
+        _chk(st, st.regs[4], bv64(HT_BYTES), True, obs, f"zcht_h_0x{pc:x}", "ht")
+        cap = st.regs[3]
+        _havoc_heap_keep_frame(st, 80)
+        clobber_caller_saved(st, f"zchtf_{st.steps}")
+        ok = z3.Bool(f"zchtf_ok_{st.steps}")
+        dl = z3.BitVec(f"zchtf_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(dl, cap))
+        st.regs[0] = z3.If(ok, dl, bv64(-14))
+    elif target == "mako_adler32":
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"zcht_a_0x{pc:x}", "src")
+        clobber_caller_saved(st, f"zchta_{st.steps}")
+        st.regs[0] = z3.BitVec(f"zchta_{st.steps}", 64) & bv64(0xFFFFFFFF)
+    else:
+        raise AssertionError(f"unexpected call {target}")
+
+
+register_spec(ProofSpec(
+    name="mako_zlib_compress_ht",
+    setup=_setup_fef,
+    precond=_pre_fef,
+    call_handler=_ch_zcht,
+    postcond=_post_fef,
+))
 register_spec(ProofSpec(
     name="mako_deflate_fixed_encode_fast",
     setup=_setup_fef,

@@ -9,6 +9,7 @@
  *   u64  mako_deflate_ht_swap(u32 ht[1024], u64 idx, u64 new_pos) -> old u32 pos
  *   u64  mako_deflate_find_match_ht(src, pos, len, ht) -> (mlen<<16)|dist
  *   i64  mako_deflate_fixed_encode_fast(src, src_len, dst, dst_cap, ht) -> out_len|err
+ *   i64  mako_zlib_compress_ht(src, src_len, dst, dst_cap, ht) -> out_len|err
  */
 #include "mako/abi.inc"
 #include "mako/errno.inc"
@@ -214,3 +215,73 @@ FN_BEGIN mako_deflate_fixed_encode_fast
     ldp     x29, x30, [sp], #112
     ret
 FN_END mako_deflate_fixed_encode_fast
+
+/* i64 mako_zlib_compress_ht(src, src_len, dst, dst_cap, ht) -> out_len | err.
+ * RFC 1950 zlib stream using O(1) 16384-bucket 32KiB-window LZ77 fixed Huffman encoder. */
+FN_BEGIN mako_zlib_compress_ht
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    cmp     x3, #6
+    b.lo    .Lzcht_full
+    mov     x19, x0                     /* src */
+    mov     x20, x1                     /* src_len */
+    mov     x21, x2                     /* dst */
+    mov     x22, x3                     /* dst_cap */
+    mov     x23, x4                     /* ht */
+    /* 1. Write 2-byte RFC 1950 header: CMF=0x78, FLG=0x9c. */
+    mov     x0, x21
+    mov     x1, #0
+    mov     x2, #0x78
+    bl      SYM(mako_batcher_store_u8)
+    mov     x0, x21
+    mov     x1, #1
+    mov     x2, #0x9c
+    bl      SYM(mako_batcher_store_u8)
+    /* 2. Encode DEFLATE body into dst[2 .. dst_cap - 4). */
+    mov     x0, x19
+    mov     x1, x20
+    add     x2, x21, #2
+    sub     x3, x22, #6
+    mov     x4, x23
+    bl      SYM(mako_deflate_fixed_encode_fast)
+    cmp     x0, #0
+    b.lt    .Lzcht_ret
+    add     x24, x0, #2                 /* trailer offset = 2 + dlen <= dst_cap - 4 */
+    /* 3. Compute Adler-32 over raw input and write big-endian 4-byte trailer. */
+    mov     x0, x19
+    mov     x1, x20
+    bl      SYM(mako_adler32)
+    mov     x23, x0
+    mov     x0, x21
+    mov     x1, x24
+    lsr     x2, x23, #24
+    and     x2, x2, #0xff
+    bl      SYM(mako_batcher_store_u8)
+    mov     x0, x21
+    add     x1, x24, #1
+    lsr     x2, x23, #16
+    and     x2, x2, #0xff
+    bl      SYM(mako_batcher_store_u8)
+    mov     x0, x21
+    add     x1, x24, #2
+    lsr     x2, x23, #8
+    and     x2, x2, #0xff
+    bl      SYM(mako_batcher_store_u8)
+    mov     x0, x21
+    add     x1, x24, #3
+    and     x2, x23, #0xff
+    bl      SYM(mako_batcher_store_u8)
+    add     x0, x24, #4
+    b       .Lzcht_ret
+.Lzcht_full:
+    mov     x0, #MAKO_ERR_FULL
+.Lzcht_ret:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+FN_END mako_zlib_compress_ht
