@@ -275,4 +275,17 @@
 #define DB_INCR_UPDATES        56
 #define DB_INCR_SIZE           64
 
+/* Persistent MakoProofHistory <-> MakoKvStore WAL schema (src/execution/db/hist_persist.S):
+ *   Entry:  'V' || block_num(u64 BE) || keccak256(key)[32] (klen=41)
+ *           -> klen(u64 LE) || vlen(u64 LE) || key[klen] || val[vlen] (16..208B)
+ *   Window: "HWIN" (klen=4)
+ *           -> earliest_block(8) || latest_block(8) || has_window(8) || total_pruned(8) (32B)
+ */
+#define DB_HP_TAG_ENT          0x56     /* 'V' */
+#define DB_HP_ENT_KLEN         41
+#define DB_HP_ENT_HDR          16
+#define DB_HP_ENT_MAX_VLEN     208      /* 16 + 64 + 128 */
+#define DB_HP_WIN_KLEN         4        /* "HWIN" */
+#define DB_HP_WIN_VLEN         32
+
 #endif /* MAKO_DB_INC */
