@@ -65,6 +65,150 @@ def _rodata_z3_array(data: bytes) -> z3.ArrayRef:
     _RODATA_ARR_CACHE[data] = arr
     return arr
 
+_Span = Tuple[int, int, int]  # (base_expr_id, signed_lo, signed_hi), non-wrapping
+_DisjIndex = Tuple[Dict[int, int], Dict[Tuple[int, int], List[Tuple[int, int, int, int]]]]
+_DisjEntry = Tuple[z3.Solver, Dict[Tuple[int, int, int, int], bool], _DisjIndex]
+_DISJOINT_SOLVER_CACHE: Dict[Tuple[int, ...], _DisjEntry] = {}
+
+
+def _as_s64(val: int) -> int:
+    val &= 0xFFFFFFFFFFFFFFFF
+    return val - (1 << 64) if val >= (1 << 63) else val
+
+
+def _const_val(expr: z3.ExprRef, const_eqs: Dict[int, int]) -> Optional[int]:
+    if z3.is_bv_value(expr):
+        return expr.as_long()
+    return const_eqs.get(expr.get_id())
+
+
+def _split_base_off(expr: z3.ExprRef, const_eqs: Dict[int, int]) -> Optional[Tuple[int, int]]:
+    """Decompose `base + const` or `base - const` into (base_id, signed_offset)."""
+    if z3.is_bv_value(expr):
+        return None
+    if z3.is_app(expr):
+        k = expr.decl().kind()
+        if k == z3.Z3_OP_BADD and expr.num_args() == 2:
+            a, b = expr.arg(0), expr.arg(1)
+            cb = _const_val(b, const_eqs)
+            if cb is not None:
+                sub = _split_base_off(a, const_eqs)
+                return (sub[0], sub[1] + _as_s64(cb)) if sub is not None else None
+            ca = _const_val(a, const_eqs)
+            if ca is not None:
+                sub = _split_base_off(b, const_eqs)
+                return (sub[0], sub[1] + _as_s64(ca)) if sub is not None else None
+            return None
+        if k == z3.Z3_OP_BSUB and expr.num_args() == 2:
+            a, b = expr.arg(0), expr.arg(1)
+            cb = _const_val(b, const_eqs)
+            if cb is not None:
+                sub = _split_base_off(a, const_eqs)
+                return (sub[0], sub[1] - _as_s64(cb)) if sub is not None else None
+            return None
+    return (expr.get_id(), 0)
+
+
+def _as_ule_pair(cond: z3.ExprRef) -> Optional[Tuple[z3.ExprRef, z3.ExprRef]]:
+    if not z3.is_app(cond) or cond.num_args() != 2:
+        return None
+    k = cond.decl().kind()
+    if k == z3.Z3_OP_ULEQ:
+        return cond.arg(0), cond.arg(1)
+    if k == z3.Z3_OP_UGEQ:
+        return cond.arg(1), cond.arg(0)
+    return None
+
+
+def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
+    """Extract sound certified non-wrapping disjoint interval pairs directly from bv_conds."""
+    const_eqs: Dict[int, int] = {}
+    for c in bv_conds:
+        if z3.is_eq(c):
+            a, b = c.arg(0), c.arg(1)
+            if z3.is_bv_value(b) and not z3.is_bv_value(a):
+                const_eqs[a.get_id()] = b.as_long()
+            elif z3.is_bv_value(a) and not z3.is_bv_value(b):
+                const_eqs[b.get_id()] = a.as_long()
+    nonwrap: set[_Span] = set()
+    low_bound: Dict[int, int] = {}
+    high_bound: Dict[int, int] = {}
+    for c in bv_conds:
+        ule = _as_ule_pair(c)
+        if ule is None:
+            continue
+        lhs, rhs = ule
+        cl, cr = _const_val(lhs, const_eqs), _const_val(rhs, const_eqs)
+        if cl is not None and cr is None:
+            bid = rhs.get_id()
+            low_bound[bid] = max(low_bound.get(bid, 0), cl)
+        elif cr is not None and cl is None:
+            bid = lhs.get_id()
+            high_bound[bid] = min(high_bound.get(bid, (1 << 64) - 1), cr)
+        else:
+            s1 = _split_base_off(lhs, const_eqs)
+            s2 = _split_base_off(rhs, const_eqs)
+            if s1 is not None and s2 is not None and s1[0] == s2[0] and s1[1] <= s2[1]:
+                nonwrap.add((s1[0], s1[1], s2[1]))
+    def _is_nonwrap(bid: int, lo: int, hi: int) -> bool:
+        if lo > hi:
+            return False
+        if (bid, lo, hi) in nonwrap:
+            return True
+        lb = low_bound.get(bid)
+        ub = high_bound.get(bid)
+        if lo < 0 and hi <= 0 and lb is not None and lb >= -lo:
+            return True
+        if lo >= 0 and ub is not None and ub + hi < (1 << 64):
+            return True
+        return False
+    pairs: Dict[Tuple[int, int], List[Tuple[int, int, int, int]]] = {}
+    def _add_pair(b1: int, lo1: int, hi1: int, b2: int, lo2: int, hi2: int) -> None:
+        if _is_nonwrap(b1, lo1, hi1) and _is_nonwrap(b2, lo2, hi2):
+            pairs.setdefault((b1, b2), []).append((lo1, hi1, lo2, hi2))
+            pairs.setdefault((b2, b1), []).append((lo2, hi2, lo1, hi1))
+    for c in bv_conds:
+        if not z3.is_or(c) or c.num_args() != 2:
+            continue
+        u1, u2 = _as_ule_pair(c.arg(0)), _as_ule_pair(c.arg(1))
+        if u1 is None or u2 is None:
+            continue
+        a_hi, b_lo = _split_base_off(u1[0], const_eqs), _split_base_off(u1[1], const_eqs)
+        b_hi, a_lo = _split_base_off(u2[0], const_eqs), _split_base_off(u2[1], const_eqs)
+        if None in (a_hi, b_lo, b_hi, a_lo):
+            continue
+        assert a_hi and b_lo and b_hi and a_lo
+        if a_hi[0] == a_lo[0] and b_hi[0] == b_lo[0] and a_hi[0] != b_hi[0]:
+            _add_pair(a_hi[0], a_lo[1], a_hi[1], b_hi[0], b_lo[1], b_hi[1])
+    # Rodata in [0x10000, 0x08000000) is always strictly below stack [sp-limit, sp) >= 0x08000000.
+    for b_lo_id, ub in high_bound.items():
+        if ub < 0x08000000:
+            ro_len = 0x08000000 - ub
+            for sp_id, lb in low_bound.items():
+                if sp_id != b_lo_id and lb >= 0x10000000:
+                    _add_pair(b_lo_id, 0, ro_len, sp_id, -0x08000000, 0)
+    return const_eqs, pairs
+
+
+def _fast_interval_disjoint(
+    a1: z3.BitVecRef, l1: int, a2: z3.BitVecRef, l2: int, idx: _DisjIndex
+) -> bool:
+    const_eqs, pairs = idx
+    if not pairs:
+        return False
+    s1 = _split_base_off(a1, const_eqs)
+    s2 = _split_base_off(a2, const_eqs)
+    if s1 is None or s2 is None:
+        return False
+    cands = pairs.get((s1[0], s2[0]))
+    if not cands:
+        return False
+    o1, o2 = s1[1], s2[1]
+    for lo1, hi1, lo2, hi2 in cands:
+        if lo1 <= o1 and o1 + l1 <= hi1 and lo2 <= o2 and o2 + l2 <= hi2:
+            return True
+    return False
+
 
 def _ranges_disjoint(
     a1: z3.BitVecRef,
@@ -80,11 +224,30 @@ def _ranges_disjoint(
         return l2 <= d <= ((1 << 64) - l1)
     if not bv_conds:
         return False
-    s = z3.SolverFor("QF_BV")
-    s.add(*bv_conds)
+    bvc_key = tuple(c.get_id() for c in bv_conds)
+    entry = _DISJOINT_SOLVER_CACHE.get(bvc_key)
+    if entry is None:
+        if len(_DISJOINT_SOLVER_CACHE) >= 32:
+            _DISJOINT_SOLVER_CACHE.clear()
+        s = z3.SolverFor("QF_BV")
+        s.add(*bv_conds)
+        entry = (s, {}, _build_disjoint_index(bv_conds))
+        _DISJOINT_SOLVER_CACHE[bvc_key] = entry
+    s, res_memo, disj_idx = entry
+    q_key = (a1.get_id(), l1, a2.get_id(), l2)
+    cached = res_memo.get(q_key)
+    if cached is not None:
+        return cached
+    if _fast_interval_disjoint(a1, l1, a2, l2, disj_idx):
+        res_memo[q_key] = True
+        return True
     overlap = z3.Or(z3.ULT(a1 - a2, bv64(l2)), z3.ULT(a2 - a1, bv64(l1)))
+    s.push()
     s.add(overlap)
-    return s.check() == z3.unsat
+    disj = s.check() == z3.unsat
+    s.pop()
+    res_memo[q_key] = disj
+    return disj
 
 
 @dataclasses.dataclass(frozen=True)
@@ -353,6 +516,30 @@ def _add_with_carry(
     return res, n_flag, z_flag, c_flag, v_flag
 
 
+def _add_flags(
+    a: z3.BitVecRef, b: z3.BitVecRef, width: int
+) -> Tuple[z3.BitVecRef, z3.BoolRef, z3.BoolRef, z3.BoolRef, z3.BoolRef]:
+    """Bit-exact simplified ARMv8 ADD/ADDS flags (proven identical to AddWithCarry(a, b, 0))."""
+    res = a + b
+    n_flag = z3.Extract(width - 1, width - 1, res) == z3.BitVecVal(1, 1)
+    z_flag = res == z3.BitVecVal(0, width)
+    c_flag = z3.ULT(res, a)
+    v_flag = z3.Extract(width - 1, width - 1, (~(a ^ b)) & (a ^ res)) == z3.BitVecVal(1, 1)
+    return res, n_flag, z_flag, c_flag, v_flag
+
+
+def _sub_flags(
+    a: z3.BitVecRef, b: z3.BitVecRef, width: int
+) -> Tuple[z3.BitVecRef, z3.BoolRef, z3.BoolRef, z3.BoolRef, z3.BoolRef]:
+    """Bit-exact simplified ARMv8 SUB/SUBS flags (proven identical to AddWithCarry(a, ~b, 1))."""
+    res = a - b
+    n_flag = z3.Extract(width - 1, width - 1, res) == z3.BitVecVal(1, 1)
+    z_flag = a == b
+    c_flag = z3.UGE(a, b)
+    v_flag = z3.Extract(width - 1, width - 1, (a ^ b) & (a ^ res)) == z3.BitVecVal(1, 1)
+    return res, n_flag, z_flag, c_flag, v_flag
+
+
 def _clz_bv(val: z3.BitVecRef, width: int) -> z3.BitVecRef:
     res = z3.BitVecVal(width, width)
     for bit in range(width):
@@ -586,7 +773,8 @@ def step_insn(
         taken.sync_mem_conds()
         fall = st.clone()
         fall.pc = next_pc
-        fall.path_conds.append(z3.Not(cond_expr))
+        neg_cond = cond_expr.children()[0] if z3.is_not(cond_expr) else z3.Not(cond_expr)
+        fall.path_conds.append(neg_cond)
         fall.sync_mem_conds()
         return [("branch", taken), ("branch", fall)]
 
@@ -651,9 +839,9 @@ def step_insn(
         a = st.read_reg(insn.rn, insn.sf, sp_ok=True)
         b = z3.BitVecVal(insn.imm, width)
         if op == "SUB_IMM":
-            res, nf, zf, cf, vf = _add_with_carry(a, ~b, z3.BoolVal(True), width)
+            res, nf, zf, cf, vf = _sub_flags(a, b, width)
         else:
-            res, nf, zf, cf, vf = _add_with_carry(a, b, z3.BoolVal(False), width)
+            res, nf, zf, cf, vf = _add_flags(a, b, width)
         st.write_reg(insn.rd, res, insn.sf, sp_ok=(not insn.set_flags))
         if insn.set_flags:
             st.n, st.z, st.c, st.v = nf, zf, cf, vf
@@ -750,9 +938,9 @@ def step_insn(
         else:
             b = _apply_shift(st.read_reg(insn.rm, insn.sf), insn.shift_type, insn.shift_amt, width)
         if op.startswith("SUB"):
-            res, nf, zf, cf, vf = _add_with_carry(a, ~b, z3.BoolVal(True), width)
+            res, nf, zf, cf, vf = _sub_flags(a, b, width)
         else:
-            res, nf, zf, cf, vf = _add_with_carry(a, b, z3.BoolVal(False), width)
+            res, nf, zf, cf, vf = _add_flags(a, b, width)
         st.write_reg(insn.rd, res, insn.sf, sp_ok=(sp_rn and not insn.set_flags))
         if insn.set_flags:
             st.n, st.z, st.c, st.v = nf, zf, cf, vf
@@ -780,9 +968,9 @@ def step_insn(
             else z3.BitVecVal(insn.imm, width)
         )
         if op.startswith("CCMP"):
-            _, nf, zf, cf, vf = _add_with_carry(a, ~b, z3.BoolVal(True), width)
+            _, nf, zf, cf, vf = _sub_flags(a, b, width)
         else:
-            _, nf, zf, cf, vf = _add_with_carry(a, b, z3.BoolVal(False), width)
+            _, nf, zf, cf, vf = _add_flags(a, b, width)
         nzcv = insn.extra
         st.n = z3.If(cond_expr, nf, z3.BoolVal(bool((nzcv >> 3) & 1)))
         st.z = z3.If(cond_expr, zf, z3.BoolVal(bool((nzcv >> 2) & 1)))
