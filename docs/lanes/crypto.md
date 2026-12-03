@@ -18,7 +18,7 @@ verified cryptographic primitives for Ethereum & Base L2.
 - [x] SHA-256 (`src/common/crypto/sha256.S`) + HMAC-SHA256 (`mako_hmac_sha256`, needed by JWT Engine API auth) + NIST FIPS 180-4 vectors + Z3 proofs
 - [x] RIPEMD-160 (`src/common/crypto/ripemd160.S`, EVM precompile `0x03`) + vectors + Z3 proofs
 - [x] BLAKE2b F compression (`src/common/crypto/blake2f.S`, EIP-152 EVM precompile `0x09`) + EIP-152 vectors + Z3 proofs
-- [ ] `secp256k1` prime field $F_p$ ($p = 2^{256} - 2^{32} - 977$) arithmetic (`add`, `sub`, `mul`, `sqr`, `inv`, `sqrt`) in constant-time 4-limb AArch64 + Z3 modular proofs
+- [x] `secp256k1` prime field $F_p$ ($p = 2^{256} - 2^{32} - 977$) arithmetic (`add`, `sub`, `mul`, `sqr`, `inv`, `sqrt`) in constant-time 4-limb AArch64 + Z3 modular proofs
 - [ ] `secp256k1` scalar field $F_n$ + Jacobian/affine point ops + ECDSA `ecrecover` (precompile `0x01`, EIP-2 low-s check) & signing (for devnet/tx signer) + Wycheproof/Ethereum vectors
 - [ ] Arbitrary-precision modular exponentiation (`src/common/crypto/modexp.S`, EIP-198/2565/7883 precompile `0x05`) + Montgomery multiplication + Z3 proofs
 - [ ] BN254 (`alt_bn128`) field $F_p$, $F_{p^2}$, $F_{p^{12}}$, $G_1$ add/mul (`0x06`, `0x07`), optimal Ate pairing (`0x08`) + Ethereum vectors + Z3 proofs
@@ -31,3 +31,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-02: Shipped SHA-256 and HMAC-SHA256 (`src/common/crypto/sha256.S`, 17 verified fns, 427 SMT obligations UNSAT, FIPS 180-4 + RFC 4231 vectors + streaming fuzz).
 - 2026-12-02: Shipped RIPEMD-160 and EVM precompile `0x03` (`src/common/crypto/ripemd160.S`, 10 verified fns, 359 SMT obligations UNSAT, ISO 10118-3 vectors + streaming fuzz).
 - 2026-12-02: Shipped BLAKE2b F compression and EIP-152 precompile `0x09` (`src/common/crypto/blake2f.S`, 7 verified fns, 190 SMT obligations UNSAT, RFC 7693 + EIP-152 vectors + fuzz).
+- 2026-12-02: Shipped constant-time `secp256k1` prime field $F_p$ (`src/common/crypto/secp256k1_fp.S`, 13 verified fns, 244 SMT obligations UNSAT, vectors + field-axiom fuzz).
