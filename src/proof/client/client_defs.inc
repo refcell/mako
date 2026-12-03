@@ -95,4 +95,26 @@
 #define SCHED_MAX_UPGRADES    32
 #define IR_MAX_BATCH          64
 
+/* MakoL1BlockRef (128 bytes, stride << 7): L1 head / ancestor block commitment.
+ *  [0..31]  hash[32]
+ *  [32..63] parent_hash[32]
+ *  [64]     number (u64)
+ *  [72]     timestamp (u64)
+ *  [80]     blob_count (u64)
+ *  [88]     max_blobs (u64)
+ *  [96..127] beacon_root[32] (EIP-4788 parent beacon block root) */
+#define L1REF_SIZE            128
+#define L1REF_HASH            0
+#define L1REF_PARENT_HASH     32
+#define L1REF_NUMBER          64
+#define L1REF_TIMESTAMP       72
+#define L1REF_BLOB_COUNT      80
+#define L1REF_MAX_BLOBS       88
+#define L1REF_BEACON_ROOT     96
+#define L1_MAX_WALK           64
+
+/* Prologue claim triage verdicts (base-proof-client prologue.rs). */
+#define PROL_PROCEED          0     /* claimed > safe_head: run derivation */
+#define PROL_TRACE_EXT        1     /* claimed == safe_head && roots match: trace ext */
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
