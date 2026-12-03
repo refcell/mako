@@ -253,4 +253,74 @@
 #define EVM_DEP_IS_CREATE         96
 #define EVM_DEP_IS_SYSTEM         104
 
+/* Static-arena journaled EVM state layouts (power-of-two entries). */
+#define EVM_STATE_SIZE            128
+#define EVM_ST_ACCTS_PTR          0
+#define EVM_ST_ACCTS_LEN          8
+#define EVM_ST_ACCTS_CAP          16
+#define EVM_ST_SLOTS_PTR          24
+#define EVM_ST_SLOTS_LEN          32
+#define EVM_ST_SLOTS_CAP          40
+#define EVM_ST_TRANS_PTR          48
+#define EVM_ST_TRANS_LEN          56
+#define EVM_ST_TRANS_CAP          64
+#define EVM_ST_JRN_PTR            72
+#define EVM_ST_JRN_LEN            80
+#define EVM_ST_JRN_CAP            88
+#define EVM_ST_LOGS_PTR           96
+#define EVM_ST_LOGS_LEN           104
+#define EVM_ST_LOGS_CAP           112
+
+/* EvmAcctEntry: 128 bytes (lsl #7). */
+#define EVM_AE_SIZE               128
+#define EVM_AE_ADDR               0
+#define EVM_AE_BALANCE            24
+#define EVM_AE_NONCE              56
+#define EVM_AE_CODE_PTR           64
+#define EVM_AE_CODE_LEN           72
+#define EVM_AE_CODE_HASH          80
+#define EVM_AE_FLAGS              112
+#define EVM_AF_EXISTS             1
+#define EVM_AF_WARM               2
+#define EVM_AF_CREATED            4
+#define EVM_AF_SELFDESTRUCT       8
+
+/* EvmSlotEntry: 128 bytes (lsl #7). */
+#define EVM_SE_SIZE               128
+#define EVM_SE_ADDR               0
+#define EVM_SE_FLAGS              24
+#define EVM_SE_KEY                32
+#define EVM_SE_ORIGINAL           64
+#define EVM_SE_CURRENT            96
+#define EVM_SF_WARM               1
+
+/* EvmTransEntry: 128 bytes (lsl #7). */
+#define EVM_TE_SIZE               128
+#define EVM_TE_ADDR               0
+#define EVM_TE_KEY                32
+#define EVM_TE_VAL                64
+
+/* EvmJournalEntry: 64 bytes (lsl #6). */
+#define EVM_JE_SIZE               64
+#define EVM_JE_KIND               0
+#define EVM_JE_INDEX              8
+#define EVM_JE_OLD_U256           16
+#define EVM_JE_AUX                48
+#define EVM_JK_BALANCE            1
+#define EVM_JK_NONCE              2
+#define EVM_JK_ACCT_FLAGS         3
+#define EVM_JK_ACCT_CODE          4
+#define EVM_JK_STORAGE            5
+#define EVM_JK_SLOT_WARM          6
+#define EVM_JK_TSTORAGE           7
+#define EVM_JK_LOG_LEN            8
+
+/* EvmLogEntry: 192 bytes. */
+#define EVM_LE_SIZE               192
+#define EVM_LE_ADDR               0
+#define EVM_LE_NTOPICS            24
+#define EVM_LE_TOPICS             32
+#define EVM_LE_DATA_PTR           160
+#define EVM_LE_DATA_LEN           168
+
 #endif /* MAKO_EVM_LAYOUT_INC */

@@ -24,6 +24,11 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - [x] Precompile dispatcher (`0x01..0x0a`, BLS12-381 `0x0b..0x11`, P256VERIFY RIP-7212 `0x100`) with exact Cancun/Prague/OP-Stack gas formulas
 - [x] EIP-7702 delegation designator (`0xef0100 || address`) resolution + OP-Stack deposit tx / system tx execution hooks
 - [x] Run curated public Ethereum GeneralStateTests vectors directly in `evm_test.S` + differential fuzzing
+- [x] Static-arena journaled EVM state (`EvmState`), EIP-2929 warm/cold access tracking, EIP-1153 transient storage, log buffer, and checkpoint/revert rollback (`src/execution/evm/journal.S`) + Z3 proofs
+- [ ] Multi-frame non-recursive EVM call/create host (`EvmCallStack` depth <= 1024, nested `CALL`/`CALLCODE`/`DELEGATECALL`/`STATICCALL`/`CREATE`/`CREATE2`, EIP-170/3541 code deposit, EIP-6780 selfdestruct, EIP-7702 delegation, and live precompile calls from bytecode) + Z3 proofs
+- [ ] Base/OP-Stack L1 data fee (Ecotone/Fjord/Isthmus/Jovian), operator fee, EIP-1559/7623/3529 tx settlement, and 256-byte receipt LogsBloom (`src/execution/evm/tx_exec.S`) + Z3 proofs
+- [ ] Native pure-assembly `MODEXP` (`0x05`) execution (<=32B fast path + EIP-7823 multi-limb) and wiring `crypto` lane precompiles (`ecrecover` `0x01`, etc.) into `precompiles.S` + Z3 proofs
+- [ ] Multi-contract end-to-end GeneralStateTests (nested `CALL`/`REVERT` rollback, `DELEGATECALL` proxy, `CREATE2` factory, `STATICCALL` enforcement, precompile calls from bytecode) + in-place stack arithmetic optimization
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -39,3 +44,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped verified precompile classifier, exact Cancun/Prague/Base (Granite/Isthmus/Jovian/Azul) gas schedules for 0x01..0x11 & 0x100, U256 powmod, and native SHA256/RIPEMD160/IDENTITY/BLAKE2F dispatcher (`precompiles.S`, `precompiles_test.S`, `evm_precompiles_spec.py`, 14/14 functions UNSAT).
 - 2026-12-02: Shipped verified EIP-7702 delegation encode/parse/single-hop resolution, EIP-7623/7702 intrinsic gas, and OP-Stack deposit tx validation/preparation (`eip7702_op.S`, `eip7702_op_test.S`, `evm_eip7702_op_spec.py`, 8/8 functions UNSAT).
 - 2026-12-02: Shipped full verified Cancun/Prague/Base EVM bytecode interpreter (`interpreter.S`: `mako_evm_step`, `mako_evm_run`, 8/8 functions UNSAT), GeneralStateTests vectors (Fibonacci, Cancun/Osaka MCOPY+CLZ, invalid jump, REVERT, storage/transient/log contract), and 256-program seeded fuzzer (`evm_test.S`). All 10 original backlog items complete!
+- 2026-12-02: Shipped verified static-arena journaled EVM state (`journal.S`: accounts, storage, EIP-2929 warming, EIP-1153 transient storage, LIFO checkpoint/revert rollback, `journal_test.S`, `evm_journal_spec.py`, 23/23 functions UNSAT).
