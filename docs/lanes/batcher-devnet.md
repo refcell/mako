@@ -21,8 +21,14 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - [x] `src/batcher/blob/`: EIP-4844 blob encoder/decoder (4096 field elements x 32 bytes, 31-byte payload packing per field element respecting BLS12-381 modulus `< r` with version byte `0x00`) + Z3 exact bijection & field-bound proofs!
 - [x] `src/batcher/submit/`: Batcher L1 submission state machine (tracks pending L1 txs, handles receipt confirmation, gas-price bump on stall, requeue on L1 reorg, safe-head progression) over `IoVtable`
 - [x] `etc/devnet/genesis.json` & `rollup.json`: clean public-only devnet genesis (chain ID 901 L2, 900 L1, 200 ms L2 block time, well-known test-junk prefunded accounts)
-- [ ] `etc/devnet/devnet.just` + `docs/DEVNET.md`: `just devnet up` launches native `mako` L1 dev node + L2 sequencer EL + L2 sequencer CL (200 ms blocks) + batcher + L2 verifier EL/CL
-- [ ] `just devnet smoke`: verifies L2 produces 200 ms blocks, processes deposits from L1, accepts user txs, batcher submits batches to L1, and verifier derives identical safe L2 block hashes & state roots from L1!
+- [x] `etc/devnet/devnet.just` + `docs/DEVNET.md`: `just devnet up` launches native `mako` L1 dev node + L2 sequencer EL + L2 sequencer CL (200 ms blocks) + batcher + L2 verifier EL/CL
+- [x] `just devnet smoke`: verifies L2 produces 200 ms blocks, processes deposits from L1, accepts user txs, batcher submits batches to L1, and verifier derives identical safe L2 block hashes & state roots from L1!
+
+## Phase 2 Backlog (`base/base` Parity, Economics & Deep Devnet)
+- [ ] `src/batcher/throttle/`: DA backlog throttle controller (matches `base/base/crates/batcher/core/src/throttle.rs`: step, linear, and quadratic DA limit curves + hysteresis bounds) + Z3 monotonicity & bound proofs + seeded fuzz
+- [ ] `src/batcher/encoder/`: Multi-blob EIP-4844 DA egress packer & calldata-vs-blob fee-economic selector (up to 6 blobs/tx, matches `base/base/crates/batcher/encoder/src/egress.rs`) + Z3 fee-comparison & blob-count bound proofs + fuzz
+- [ ] `src/batcher/channel/`: Pure-ASM Delta+ `SpanBatch` (`0x01`) encoder (`rel_timestamp`, `l1_origin_num`, `parent_check[20]`, `l1_origin_check[20]`, bitlists, `tx_counts`, uvarints) cross-verified with `src/consensus/protocol/batch.S` + Z3 proofs
+- [ ] `src/batcher/devnet/`: Upgrade live 200 ms devnet & `just devnet smoke` to use pure-ASM `mako_trie_builder_*` Ethereum MPT state roots, `mako_l1_info_encode` `0x7e` deposit txs, and an L1 reorg + batcher requeue + verifier recovery smoke scenario
 
 ## Log
 - 2026-12-02: Bootstrap landed — initial `etc/devnet/devnet.just` scaffold.
@@ -33,3 +39,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Completed verified EIP-4844 blob codec (`src/batcher/blob/blob.S`, `blob_test.S`, 10 Z3-proved functions in 10.5s incl. exact 24-bit<->4x6-bit bijection & 256-bit BLS12-381 `< r` field proofs, 130,044B max-size & 256-round fuzz).
 - 2026-12-02: Completed verified `BatcherSubmitter` state machine over `IoVtable` (`src/batcher/submit/submit.{inc,S}`, `submit_test.S`, 12 Z3-proved functions in 19.4s covering send, receipt confirm, safe-head advance, stall +12.5% fee bump, L1 reorg requeue, finalized GC).
 - 2026-12-02: Added clean public-only devnet configs (`etc/devnet/l1-genesis.json`, `genesis.json`, `rollup.json`: L1 900 / L2 901, 200 ms blocks / 150 ms seal, test-junk dev accounts).
+- 2026-12-02: Completed live 5-service native 200ms devnet & verified pipeline (`src/batcher/devnet/pipeline.S`, `etc/devnet/{devnet.just,devnet_runtime.py,smoke.py}`, `docs/DEVNET.md`): 3 new Z3-proved functions, live smoke proved ~201ms block cadence, HS256 JWT Engine API, L1 deposit + L2 tx, 43 BLS12-381-checked EIP-4844 blobs, and 81 safe L2 blocks with 100% identical sequencer/verifier hashes & state roots.
