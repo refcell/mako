@@ -59,4 +59,40 @@
 #define SLAB_MAX_SHIFT        16
 #define SLAB_MAX_CAP          64
 
+/* Deterministic IoVtable timer-wheel + bounded fd event loop (src/utilities/io/event_loop.S). */
+#define EVL_MAX_TIMERS        32
+#define EVL_MAX_FDS           32
+
+/* MakoTimerEntry (32 bytes). */
+#define EVL_TMR_ACTIVE        0
+#define EVL_TMR_DEADLINE_NS   8
+#define EVL_TMR_PERIOD_NS     16
+#define EVL_TMR_TAG           24
+#define EVL_TMR_SIZE          32
+
+/* MakoFdEntry (24 bytes). */
+#define EVL_FD_ACTIVE         0
+#define EVL_FD_FD             8
+#define EVL_FD_TAG            16
+#define EVL_FD_SIZE           24
+
+/* MakoEventLoop header (64 bytes). */
+#define EVL_VT_PTR            0
+#define EVL_KQ_FD             8
+#define EVL_TIMERS_PTR        16
+#define EVL_TIMERS_CAP        24
+#define EVL_FDS_PTR           32
+#define EVL_FDS_CAP           40
+#define EVL_FIRED_TIMERS      48
+#define EVL_DISPATCHED_FDS    56
+#define EVL_SIZE              64
+
+/* MakoLoopAction (24 bytes). */
+#define EVL_ACT_KIND          0
+#define EVL_ACT_ID            8
+#define EVL_ACT_AUX           16
+#define EVL_ACT_SIZE          24
+#define EVL_KIND_TIMER        1
+#define EVL_KIND_FD           2
+
 #endif /* MAKO_IO_DEFS_INC */
