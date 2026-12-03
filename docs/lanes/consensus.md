@@ -36,7 +36,7 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - [x] `src/consensus/rpc/`: Full JSON-RPC 2.0 request parser & response router for `optimism_*` and `admin_*Sequencer` methods with RFC 8259 error envelopes + Z3 proofs
 
 ## Phase 3 Backlog (SpanBatch Derivation, Engine API Wire, Upgrades, & Unified CL Node)
-- [ ] `src/consensus/derive/`: `SpanBatch` derivation validator (`Drop`/`Accept`/`Future`/`Undecided` rules, L1 origin checks, drift/overlap checks) & zero-alloc `SpanBatch` -> `SingleBatch` expander + Z3 proofs & fuzz
+- [x] `src/consensus/derive/`: `SpanBatch` derivation validator (`Drop`/`Accept`/`Future`/`Undecided` rules, L1 origin checks, drift/overlap checks) & zero-alloc `SpanBatch` -> `SingleBatch` expander + Z3 proofs & fuzz
 - [ ] `src/consensus/derive/`: Stateful `BatchQueue` / `BatchMux` ring buffer (`FUTURE` buffering, sequencing-window empty-block auto-generation, Holocene strict in-order discard mode) + Z3 proofs
 - [ ] `src/consensus/protocol/`: Hardfork network upgrade activation predicates & upgrade deposit tx builders (Ecotone, Fjord, Isthmus, Jovian) matching `crates/consensus/upgrades/` + Z3 proofs
 - [ ] `src/consensus/engine/`: Engine API JSON-RPC wire codec (`engine_forkchoiceUpdatedV2/V3`, `engine_newPayloadV2/V3/V4`, `engine_getPayloadV2/V3/V4` request builders + `PayloadStatusV1` parser) + Z3 proofs
@@ -59,3 +59,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - 2026-12-02: Shipped verified `protocol/batch_codec.S` (9 functions: branchless canonical RLP u64/hdr encoders, SingleBatch RLP encoder w/ 512-iter encode->decode fuzz, full 7-column SpanBatchTransactions zero-copy decoder).
 - 2026-12-03: Shipped verified `derive/pipeline.S` (9 functions: `mako_ch_assemble` frame payload reassembler + unified 7-stage `DerivePipeline` driver + full cross-lane E2E EIP-4844 blob -> Brotli -> 2 frames -> DerivePipeline -> Stage 6 drop/accept -> 0x7e L1BlockInfo deposit tx + L1 reorg reset test).
 - 2026-12-03: Shipped verified `rpc/server.S` (8 functions, 591 SMT obligations: strict Ethereum hex QUANTITY & B256 param decoders, 1-element array extractor, 7-method `optimism_*` + `admin_*Sequencer` router, admin-gate & unsafe-tip guard, full JSON-RPC 2.0 RFC 8259 request handler + 256-iter hex fuzz); completed all Phase 2 items and opened Phase 3.
+- 2026-12-03: Shipped verified `derive/span_queue.S` (14 functions, 332 SMT obligations: SpanBatch timing/Denim/Holocene/overlap-parent checks, Delta+ prefix validator, per-block origin/drift validator, Isthmus EIP-7702 tx-byte guard, and zero-alloc `SpanBatch` -> `SingleBatch` expander + 128-iter fuzz).
