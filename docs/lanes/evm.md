@@ -30,3 +30,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped canonical EVM layout (`evm_layout.inc`), verified frame/stack/gas primitives (`state.S`), tests (`state_test.S`), and 100% Z3 proofs (`evm_state_spec.py`, 11/11 functions UNSAT).
 - 2026-12-02: Shipped verified EVM memory expansion, quadratic gas cost, overlap-safe copy, and MLOAD/MSTORE/MSTORE8/MCOPY EIP-5656 (`memory.S`, `memory_test.S`, `evm_memory_spec.py`, 9/9 functions UNSAT).
 - 2026-12-02: Shipped verified JUMPDEST bitmap analyzer and query (`jumpdest.S`, `jumpdest_test.S`, `evm_jumpdest_spec.py`, 2/2 functions UNSAT with 2-loop inductive soundness & termination proof).
+- 2026-12-02: Shipped verified 256-bit EVM math kernels (`math256.S`: NEG/CNEG/ABS/CLZ/BYTE/SIGNEXTEND/DIVMOD/SDIVMOD/ADDMOD/MULMOD/EXP, `math256_test.S`, `evm_math256_spec.py`, 14/14 functions UNSAT).
