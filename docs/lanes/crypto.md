@@ -38,3 +38,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-02: Shipped BN254 (`alt_bn128`) $F_p$, $G_1$ Jacobian ops, and EIP-196 precompiles `0x06`/`0x07` (`src/common/crypto/bn254_g1.S`, 20 verified fns, 624 SMT obligations UNSAT in 3.76s).
 - 2026-12-02: Shipped BN254 extension tower ($F_{p^2}/F_{p^6}/F_{p^{12}}$), $G_2$ twist + subgroup check, optimal Ate pairing, and EIP-197 precompile `0x08` (`src/common/crypto/bn254_{tower,pairing}.S`, 40 verified fns, 1264 SMT obligations UNSAT).
 - 2026-12-02: Shipped BLS12-381 381-bit $F_p$, $G_1$ curve, 48B compressed decoder, and EIP-2537 `0x0b`/`0x0c` (`src/common/crypto/bls12_381_{fp,g1}.S`, 32 verified fns, 782 SMT obligations UNSAT).
+- 2026-12-03: Shipped BLS12-381 extension tower ($F_{p^2}/F_{p^6}/F_{p^{12}}$), $G_2$ M-type twist + Scott fast subgroup check, and EIP-2537 `0x0d`/`0x0e` (`src/common/crypto/bls12_381_{tower,g2}.S`, 46 verified fns, 1248 SMT obligations UNSAT).
