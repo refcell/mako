@@ -72,4 +72,58 @@
 #define BSEQ_HEALTH_STATES      56
 #define BSEQ_SIZE               192
 
+
+/* RecentTxSearch (64 bytes, 8-byte aligned) — matches batcher/service/recent_txs.rs */
+#define BRTX_MAX_DEPTH          128
+#define BRTX_ST_NEED_OLDEST     0
+#define BRTX_ST_SEARCHING       1
+#define BRTX_ST_DONE_FOUND      2
+#define BRTX_ST_DONE_NO_RECENT  3
+#define BRTX_ST_DONE_INCONSIST  4
+
+#define BRTX_OLDEST_L1          0
+#define BRTX_CURRENT_L1         8
+#define BRTX_CURRENT_NONCE      16
+#define BRTX_LOW                24
+#define BRTX_HIGH               32
+#define BRTX_RESULT_L1          40
+#define BRTX_STATE              48
+#define BRTX_PROBES             56
+#define BRTX_SIZE               64
+
+/* RecentTxRing (1056 bytes, 32-entry bounded confirmation ring) */
+#define BRTR_CAP                32
+#define BRTE_NONCE              0
+#define BRTE_L1_BLOCK           8
+#define BRTE_DA_BYTES           16
+#define BRTE_FLAGS              24
+#define BRTE_SIZE               32
+
+#define BRTR_HEAD               0
+#define BRTR_COUNT              8
+#define BRTR_MAX_L1             16
+#define BRTR_TOTAL_RECORDED     24
+#define BRTR_ENTRIES            32
+#define BRTR_SIZE               1056
+
+/* BatcherSysCfg (128 bytes, 8-byte aligned) — matches batcher/service/system_config.rs */
+#define BSYC_SEL_B0             0xe8
+#define BSYC_SEL_B1             0x1b
+#define BSYC_SEL_B2             0x2c
+#define BSYC_SEL_B3             0x6d
+
+#define BSYC_BATCHER_ADDR       0
+#define BSYC_SIGNER_ADDR        24
+#define BSYC_GAS_LIMIT          48
+#define BSYC_MAX_DA_TX_SIZE     56
+#define BSYC_MAX_DA_BLOCK_SIZE  64
+#define BSYC_SCALAR_BASE        72
+#define BSYC_SCALAR_BLOB        80
+#define BSYC_L1_EPOCH           88
+#define BSYC_AUTH_OK            96
+#define BSYC_ROTATIONS          104
+#define BSYC_UPDATES            112
+#define BSYC_RESERVED           120
+#define BSYC_SIZE               128
+
 #endif
