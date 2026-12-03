@@ -51,4 +51,11 @@
 #define KECCAK_POS_OFF     200
 #define KECCAK_CTX_SIZE    208
 
+/* SHA-256 context: 8 x u32 state (32B) + buf[64] + u64 total_len (8B) + pad = 112B. */
+#define SHA256_STATE_OFF   0
+#define SHA256_BUF_OFF     32
+#define SHA256_LEN_OFF     96
+#define SHA256_BLOCK_SIZE  64
+#define SHA256_CTX_SIZE    112
+
 #endif /* MAKO_LAYOUT_INC */
