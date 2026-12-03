@@ -11,7 +11,7 @@
 FN_BEGIN mako_evm_frame_init
     tst     x3, #31
     b.ne    .Linit_invalid
-    cmp     x5, #EVM_SPEC_AZUL
+    cmp     x5, #EVM_SPEC_EVEREST
     b.hi    .Linit_invalid
     stp     x1, xzr, [x0, #0]
     stp     x2, xzr, [x0, #16]

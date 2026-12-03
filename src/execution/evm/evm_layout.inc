@@ -39,6 +39,15 @@
 #define EVM_SPEC_ISTHMUS          7
 #define EVM_SPEC_JOVIAN           8
 #define EVM_SPEC_AZUL             9
+#define EVM_SPEC_BERYL            10
+#define EVM_SPEC_COBALT           11
+#define EVM_SPEC_DENIM            12
+#define EVM_SPEC_EVEREST          13
+
+/* Base protocol upgrade constants (EIP-7825, Canyon Create2Deployer, Denim BaseTime). */
+#define EVM_EIP7825_TX_GAS_CAP    16777216
+#define EVM_CREATE2_DEPLOYER_LEN  1584
+#define EVM_BASETIME_IMPL_LEN     878
 
 /* EvmFrame flags bitfield. */
 #define EVM_FLAG_STATIC           1
@@ -458,7 +467,11 @@
 #define EVM_BREQ_TX_COUNT         96
 #define EVM_BREQ_RECEIPTS_PTR     104
 #define EVM_BREQ_L1_FEE_OUT       112
+#define EVM_BREQ_UPGRADE_FLAGS    120
 #define EVM_BREQ_RESERVED         120
+#define EVM_UF_CANYON_ACTIVATE    1
+#define EVM_UF_DENIM_BASETIME     2
+#define EVM_UF_EVEREST_NONCE_MGR  4
 
 /* EvmBlockRes (320B): cumulative block execution outcome and LogsBloom. */
 #define EVM_BRES_SIZE             320

@@ -26,7 +26,7 @@ FN_BEGIN mako_test_evm_stack_bounds
     ADR_PAGE(x20, L_evm_test_stack)
     ADD_PAGEOFF(x20, L_evm_test_stack)
 
-    /* Reject unaligned mem_cap (33) and invalid spec_id (10). */
+    /* Reject unaligned mem_cap (33) and invalid spec_id (14 > EVEREST). */
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, L_evm_test_mem)
@@ -44,7 +44,7 @@ FN_BEGIN mako_test_evm_stack_bounds
     ADD_PAGEOFF(x2, L_evm_test_mem)
     mov     x3, #4096
     mov     x4, #10000
-    mov     x5, #10
+    mov     x5, #(EVM_SPEC_EVEREST + 1)
     bl      SYM(mako_evm_frame_init)
     cmn     x0, #1
     b.ne    .Lsb_fail

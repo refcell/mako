@@ -14,6 +14,7 @@ def z3_true() -> z3.BoolRef:
 MAKO_OK = 0
 MAKO_ERR_INVALID = -1
 MAKO_ERR_BOUNDS = -4
+MAKO_ERR_NOT_FOUND = -13
 MAKO_ERR_OUT_OF_GAS = -7
 MAKO_ERR_FULL = -14
 
@@ -171,6 +172,16 @@ def _sys_call_handler(st, target: str, obligations):
         clobber_caller_saved(st, f"sys_{st.steps}")
         err = z3.BitVec(f"sys_err_{st.steps}", 64)
         st.path_conds.append(z3.Or(err == bv64(MAKO_OK), err == bv64(MAKO_ERR_FULL)))
+        st.regs[0] = err
+        return
+    if target == "mako_evm_apply_upgrade_transitions":
+        check_mem_access(st, st.regs[0], EVM_STATE_SIZE, True, obligations, f"aut_st_0x{st.pc:x}")
+        clobber_caller_saved(st, f"aut_{st.steps}")
+        err = z3.BitVec(f"aut_err_{st.steps}", 64)
+        st.path_conds.append(z3.Or(
+            err == bv64(MAKO_OK), err == bv64(MAKO_ERR_NOT_FOUND),
+            err == bv64(MAKO_ERR_INVALID), err == bv64(MAKO_ERR_FULL),
+        ))
         st.regs[0] = err
         return
     if target == "mako_evm_jovian_da_footprint":
@@ -537,7 +548,10 @@ register_spec(ProofSpec(
         (st.sym_addrs["env_ptr"], EVM_ENV_SIZE),
     ]),
     call_handler=_sys_call_handler,
-    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_FULL)),
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_NOT_FOUND),
+        r.regs[0] == bv64(MAKO_ERR_INVALID), r.regs[0] == bv64(MAKO_ERR_FULL),
+    ),
 ))
 
 

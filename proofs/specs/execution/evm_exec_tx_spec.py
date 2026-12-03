@@ -51,6 +51,9 @@ MAKO_ERR_INVALID = -1
 MAKO_ERR_OVERFLOW = -2
 MAKO_ERR_UNDERFLOW = -3
 MAKO_ERR_FULL = -14
+EVM_SPEC_AZUL = 9
+EVM_TX_TYPE_DEPOSIT = 0x7E
+EVM_EIP7825_TX_GAS_CAP = 16777216
 
 SECP256K1_HALF_N = (
     0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0
@@ -150,6 +153,12 @@ def _etx_call_handler(
         st.path_conds.append(z3.Or(
             z3.And(st.regs[0] == bv64(MAKO_OK), z3.ULT(idx, cap)),
             st.regs[0] == bv64(MAKO_ERR_FULL),
+        ))
+        return
+    if target == "mako_evm_tx_check_gas_limit":
+        clobber_caller_saved(st, tag)
+        st.path_conds.append(z3.Or(
+            st.regs[0] == bv64(MAKO_OK), st.regs[0] == bv64(MAKO_ERR_INVALID),
         ))
         return
     if target == "mako_evm_state_warm_acct":
@@ -844,6 +853,22 @@ register_spec(ProofSpec(
         (st.regs[3], bv64(8)),
     ]),
     call_handler=_etx_call_handler,
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_tx_check_gas_limit",
+    postcond=lambda e, r: r.regs[0] == z3.If(
+        z3.Or(
+            z3.UGT(e.regs[2], e.regs[3]),
+            z3.And(
+                z3.UGE(e.regs[0], bv64(EVM_SPEC_AZUL)),
+                e.regs[1] != bv64(EVM_TX_TYPE_DEPOSIT),
+                z3.UGT(e.regs[2], bv64(EVM_EIP7825_TX_GAS_CAP)),
+            ),
+        ),
+        bv64(MAKO_ERR_INVALID),
+        bv64(MAKO_OK),
+    ),
 ))
 
 register_spec(ProofSpec(

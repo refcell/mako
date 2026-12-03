@@ -566,6 +566,13 @@ FN_BEGIN mako_evm_exec_pre_block
     mov     x23, #0                          // beacon_applied
     mov     x24, #0                          // eip2935_applied
     ldr     x22, [x20, #EVM_BREQ_SPEC_ID]
+    ldr     x2, [x20, #EVM_BREQ_UPGRADE_FLAGS]
+    cbz     x2, .Lepb_4788
+    ldr     x0, [x19, #EVM_H_STATE_PTR]
+    mov     x1, x22
+    bl      SYM(mako_evm_apply_upgrade_transitions)
+    cbnz    x0, .Lepb_err
+.Lepb_4788:
     cmp     x22, #EVM_SPEC_ECOTONE
     b.lo    .Lepb_2935
     ldr     x3, [x20, #EVM_BREQ_HAS_BEACON]

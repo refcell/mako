@@ -787,6 +787,26 @@ FN_BEGIN mako_evm_tx_validate_lists
     ret
 FN_END mako_evm_tx_validate_lists
 
+/* i64 mako_evm_tx_check_gas_limit(u64 spec_id, u64 tx_type, u64 gas_limit, u64 blk_limit).
+ * Validates gas_limit <= blk_limit and EIP-7825 (Azul+ non-deposit gas_limit <= 2^24). */
+FN_BEGIN mako_evm_tx_check_gas_limit
+    cmp     x2, x3
+    b.hi    .Lcgl_inv
+    cmp     x0, #EVM_SPEC_AZUL
+    b.lo    .Lcgl_ok
+    cmp     x1, #EVM_TX_TYPE_DEPOSIT
+    b.eq    .Lcgl_ok
+    movz    x4, #0x0100, lsl #16             // 16,777,216 = 2^24 (EIP-7825)
+    cmp     x2, x4
+    b.hi    .Lcgl_inv
+.Lcgl_ok:
+    mov     x0, #MAKO_OK
+    ret
+.Lcgl_inv:
+    mov     x0, #MAKO_ERR_INVALID
+    ret
+FN_END mako_evm_tx_check_gas_limit
+
 /* i64 mako_evm_tx_prepare(const EvmEnv *env, const EvmTxExecReq *req, EvmTxPrepOut *prep).
  * Full pre-execution validation: deposit rules, gas limit, EIP-2930/7702 lists, intrinsic &
  * EIP-7623 floor gas, and Base L1/operator fees. */
@@ -805,10 +825,12 @@ FN_BEGIN mako_evm_tx_prepare
     ldr     x2, [x20, #EVM_TXR_IS_SYSTEM]
     bl      SYM(mako_evm_op_validate_deposit)
     cbnz    x0, .Lpr_done
-    ldr     x3, [x20, #EVM_TXR_GAS_LIMIT]
-    ldr     x4, [x19, #EVM_ENV_GASLIMIT]
-    cmp     x3, x4
-    b.hi    .Lpr_inv
+    ldr     x0, [x20, #EVM_TXR_SPEC_ID]
+    ldr     x1, [x20, #EVM_TXR_TX_TYPE]
+    ldr     x2, [x20, #EVM_TXR_GAS_LIMIT]
+    ldr     x3, [x19, #EVM_ENV_GASLIMIT]
+    bl      SYM(mako_evm_tx_check_gas_limit)
+    cbnz    x0, .Lpr_done
     mov     x0, x20
     add     x1, sp, #112
     add     x2, sp, #120
@@ -855,9 +877,6 @@ FN_BEGIN mako_evm_tx_prepare
     str     x8, [x1, #EVM_TXP_AUTH_COUNT]
     mov     x0, #MAKO_OK
     ret
-.Lpr_inv:
-    mov     x0, #MAKO_ERR_INVALID
-    b       .Lpr_done
 .Lpr_oog:
     mov     x0, #MAKO_ERR_OUT_OF_GAS
 .Lpr_done:

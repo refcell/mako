@@ -10,6 +10,7 @@ EVM_FRAME_SIZE = 304
 EVM_STACK_MAX = 1024
 EVM_STACK_BYTES = 32768
 EVM_SPEC_AZUL = 9
+EVM_SPEC_EVEREST = 13
 
 EVM_STATUS_CONTINUE = 0
 EVM_STATUS_OUT_OF_GAS = 5
@@ -61,7 +62,7 @@ def _post_frame_init(e: SymState, r: SymState) -> z3.BoolRef:
     )
     bad = z3.Or(
         (mem_cap & bv64(31)) != bv64(0),
-        z3.UGT(spec_id, bv64(EVM_SPEC_AZUL)),
+        z3.UGT(spec_id, bv64(EVM_SPEC_EVEREST)),
     )
     ok_checks = [
         r.regs[0] == bv64(MAKO_OK),
