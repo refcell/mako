@@ -34,8 +34,10 @@ verified cryptographic primitives for Ethereum & Base L2.
 - [x] ARMv8.2 SHA-512 (`SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`) hardware-accelerated compression (`sha512_hw.S`) + dispatch in `sha512.S` + benchmark + exact FIPS 180-4 Z3 proofs
 - [x] HKDF-SHA256 & HKDF-SHA512 (RFC 5869) + `secp256k1` ECDH & RLPx ECIES KDF + RFC 5869 vectors + Z3 proofs
 - [x] Curve25519 / X25519 (RFC 7748 constant-time $F_{2^{255}-19}$ Montgomery ladder + Bernstein `inv` & `pow_22523`) + RFC 7748 vectors (incl. 1000-iter) + Z3 proofs
-- [ ] Ed25519 (RFC 8032 signatures for libp2p/Noise peer identity, reusing `fe25519_*` & `sha512`) + RFC 8032 vectors + Z3 proofs
+- [x] Ed25519 (RFC 8032 signatures for libp2p/Noise peer identity, reusing `fe25519_*` & `sha512`) + RFC 8032 vectors + Z3 proofs
 - [ ] 4-block parallel hardware AES-128/256-CTR & stitched AES-128-GCM fast paths + benchmark + Z3 proofs
+- [ ] 4-block parallel NEON SIMD ChaCha20 fast path + benchmark + Z3 proofs
+- [ ] Ed25519 Shamir double-scalar verification fast path (`[k]A + [s]B` -> ~1.7x verify speedup) + Z3 proofs
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -66,3 +68,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-03: Shipped ARMv8.2 SHA-512 (`SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`) register-resident compression (`src/common/crypto/sha512_hw.S`: 0-byte stack frame, 0 callee-saved spills, exact FIPS 180-4 Z3 proofs for 2-round, 2-word schedule & 80-round compression; 36 new SMT obligations UNSAT in <1s; wired into `mako_sha512_compress`; `sha512_compress` 399.9ns->79.8ns/blk [5.01x, 1.60 GB/s], `sha512_vectors` 1711us->525us [3.26x], `bip39_eth_accounts` 4559us->2557us [1.78x]).
 - 2026-12-03: Shipped RFC 5869 HKDF-SHA256/512 (`extract`/`expand`/one-shot with 255*HashLen bounds & streaming arbitrary-length info), NIST SP 800-56A RLPx ECIES Concat KDF (SHA-256), and constant-time `secp256k1` ECDH (`mako_secp_point_on_curve` + `mako_secp_ecdh` with full on-curve validation & stack secret zeroization; `src/common/crypto/hkdf.S`, 11 verified fns, 589 SMT obligations UNSAT; RFC 5869 TC1/TC3 + ECDH commutativity/off-curve rejection fuzz).
 - 2026-12-03: Shipped Curve25519 prime field $F_{2^{255}-19}$ (branchless `add`/`sub`/`neg`/`cswap`/`cmov`/`from_bytes`, single-pass `reduce512` & `mul_a24`, Bernstein `pow_250_1`/`inv`/`pow_22523`) and RFC 7748 constant-time X25519 Montgomery ladder (`src/common/crypto/x25519.S`, 20 verified fns, 390 SMT obligations UNSAT; ~56 us/op on Apple Silicon; RFC 7748 sec. 5.2/6.1 incl. 1000-iter test + algebraic/DH fuzz).
+- 2026-12-03: Shipped RFC 8032 Ed25519 digital signatures (`src/common/crypto/ed25519.S`: constant-time scalar mod-L reduction/muladd, extended homogeneous Edwards `dbl-2008-hwcd` & complete `add-2008-hwcd-3`, constant-time 256-bit scalar mul, strict RFC 8032 point decode/encode & `pubkey`/`sign`/`verify` with stack secret zeroization, reusing `fe25519_*` & `sha512`; 17 verified fns, 630 SMT obligations UNSAT in 6.44s; RFC 8032 sec. 7.1 TEST 1-3 + canonicality/order/homomorphism fuzz).
