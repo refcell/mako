@@ -156,4 +156,35 @@
 #define SUBM_ACT_RECOVER          3
 #define SUBM_ACT_ABORT            4
 
+/* MakoTeeAttestMeta (64 bytes): NitroValidator M-02 + SignerManager freshness metadata.
+ *  [0]  timestamp_ms (u64)      attestation Unix timestamp in milliseconds (>0)
+ *  [8]  module_id_len (u64)     enclave module_id byte length (1..256)
+ *  [16] cabundle_count (u64)    cert count in cabundle (2..32: root + >=1 CA)
+ *  [24] pcr_count (u64)         PCR count (1..32)
+ *  [32] leaf_cert_len (u64)     leaf DER certificate byte length (1..1024)
+ *  [40] pubkey_len (u64)        public_key byte length (must be 65)
+ *  [48] userdata_len (u64)      optional user_data length (<=512)
+ *  [56] nonce_len (u64)         optional nonce length (<=512) */
+#define TEE_META_SIZE             64
+#define TEE_META_TS_MS            0
+#define TEE_META_MOD_LEN          8
+#define TEE_META_CA_CNT           16
+#define TEE_META_PCR_CNT          24
+#define TEE_META_LEAF_LEN         32
+#define TEE_META_PUB_LEN          40
+#define TEE_META_UDATA_LEN        48
+#define TEE_META_NONCE_LEN        56
+
+#define TEE_PCR_LEN               48
+#define TEE_PUBKEY_LEN            65
+#define TEE_MIN_JOURNAL_LEN       196
+#define TEE_MAX_JOURNAL_LEN       4096
+#define TEE_MAX_DER_LEN           2048
+
+/* AggregateVerifier TEE + ZK dual-proof decision verdicts. */
+#define AV_DUAL_VERIFIED          0     /* both valid and roots match */
+#define AV_DUAL_DISAGREE          1     /* both valid and roots differ (equivocation!) */
+#define AV_DUAL_TEE_ONLY          2     /* TEE valid, ZK pending/absent */
+#define AV_DUAL_ZK_ONLY           3     /* ZK valid, TEE absent/failed */
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
