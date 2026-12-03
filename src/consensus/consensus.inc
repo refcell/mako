@@ -426,4 +426,16 @@
 #define STXV_WIRE_LEN                120
 #define STXV_SIZE                    128
 
+/* DerivePipeline (20656 bytes, 16-byte aligned; zero-alloc 7-stage OP Stack driver). */
+#define DPIPE_CFG                    0
+#define DPIPE_TRAV                   8
+#define DPIPE_RET                    120
+#define DPIPE_FQ                     232
+#define DPIPE_CB                     2816
+#define DPIPE_CURSOR                 20384
+#define DPIPE_L1_WIN                 20400
+#define DPIPE_L1_COUNT               20560
+#define DPIPE_INCL                   20568
+#define DPIPE_SIZE                   20656
+
 #endif /* MAKO_CONSENSUS_INC */
