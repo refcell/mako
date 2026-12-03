@@ -288,4 +288,42 @@
 #define DB_HP_WIN_KLEN         4        /* "HWIN" */
 #define DB_HP_WIN_VLEN         32
 
+/* Base L2 block-start system-contract transitions & fee-vault credits (db/sys_state.S): */
+#define DB_SYS_RING_WINDOW     8191     /* EIP-2935 & EIP-4788 ring buffer modulus */
+
+/* MakoBlockSysInput (96 bytes, 16-byte aligned):
+ *   +0:  u64 flags (DB_SYS_F_*)     +8:  u64 block_number
+ *   +16: u64 timestamp              +24: u64 reserved
+ *   +32: u8  parent_hash[32] (BE)   +64: u8  beacon_root[32] (BE)
+ */
+#define DB_SYS_IN_FLAGS        0
+#define DB_SYS_IN_BLKNUM       8
+#define DB_SYS_IN_TS           16
+#define DB_SYS_IN_PARENT       32
+#define DB_SYS_IN_BEACON       64
+#define DB_SYS_IN_SIZE         96
+
+#define DB_SYS_F_EIP4788       1        /* Apply EIP-4788 beacon root ring update */
+#define DB_SYS_F_EIP2935       2        /* Apply EIP-2935 parent block hash ring update */
+#define DB_SYS_F_END_SYS_TX    4        /* Sync DB_SLOT_ORIG & clear warm bits after sys calls */
+
+/* MakoFeeCredits (128 bytes = 4 x U256 LE, 16-byte aligned):
+ *   +0:  U256 sequencer_fee  (0x4200...0011)   +32: U256 base_fee     (0x4200...0019)
+ *   +64: U256 l1_fee         (0x4200...001a)   +96: U256 operator_fee (0x4200...001b)
+ */
+#define DB_FEE_SEQ             0
+#define DB_FEE_BASE            32
+#define DB_FEE_L1              64
+#define DB_FEE_OP              96
+#define DB_FEE_SIZE            128
+
+/* Canonical system contract & Base L2 fee-vault IDs for mako_db_sys_addr: */
+#define DB_SYS_ADDR_EIP2935    0        /* 0x0000F90827F1C53a10cb7A02335B175320002935 */
+#define DB_SYS_ADDR_EIP4788    1        /* 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02 */
+#define DB_SYS_ADDR_SEQ_VAULT  2        /* 0x4200000000000000000000000000000000000011 */
+#define DB_SYS_ADDR_BASE_VAULT 3        /* 0x4200000000000000000000000000000000000019 */
+#define DB_SYS_ADDR_L1_VAULT   4        /* 0x420000000000000000000000000000000000001a */
+#define DB_SYS_ADDR_OP_VAULT   5        /* 0x420000000000000000000000000000000000001b */
+#define DB_SYS_ADDR_COUNT      6
+
 #endif /* MAKO_DB_INC */
