@@ -35,3 +35,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-02: Shipped constant-time `secp256k1` scalar field $F_n$ (`src/common/crypto/secp256k1_fn.S`, 11 verified fns, 163 SMT obligations UNSAT, EIP-2 high-s + vectors + field-axiom fuzz).
 - 2026-12-02: Shipped constant-time `secp256k1` Jacobian curve ops, ECDSA `ecrecover` (precompile `0x01` + EIP-2), and signing (`src/common/crypto/secp256k1.S`, 16 verified fns, 706 SMT obligations UNSAT).
 - 2026-12-02: Shipped arbitrary-precision ModExp (`src/common/crypto/modexp.S`, EIP-198/2565/7883 precompile `0x05`, CIOS Montgomery + general even path, 22 verified fns, 578 SMT obligations UNSAT).
+- 2026-12-02: Shipped BN254 (`alt_bn128`) $F_p$, $G_1$ Jacobian ops, and EIP-196 precompiles `0x06`/`0x07` (`src/common/crypto/bn254_g1.S`, 20 verified fns, 624 SMT obligations UNSAT in 3.76s).
