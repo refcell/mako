@@ -1273,10 +1273,10 @@ FN_BEGIN mako_evm_host_create
     bl      SYM(mako_evm_host_run_child)
     cbnz    x0, .Lhcr_done
     ldr     x2, [x21, #EVM_CRES_STATUS]
-    cmp     x2, #EVM_STATUS_RETURN
+    cmp     x2, #EVM_STATUS_SELFDESTRUCT
     b.hi    .Lhcr_revert_child
-    cmp     x2, #EVM_STATUS_STOP
-    b.ne    .Lhcr_deploy
+    cmp     x2, #EVM_STATUS_RETURN
+    b.eq    .Lhcr_deploy
     mov     x0, x21
     bl      SYM(mako_evm_call_res_clear_out)
 .Lhcr_deploy:

@@ -388,4 +388,60 @@
 #define EVM_CS_SPEC_ID            152
 #define EVM_CS_TOTAL_SIZE         160
 
+/* Base / OP-Stack fee vault predeploy low bytes (0x42000000000000000000000000000000000000XX). */
+#define EVM_VAULT_BASE_FEE        0x19
+#define EVM_VAULT_L1_FEE          0x1A
+#define EVM_VAULT_OPERATOR        0x1B
+
+/* EvmTxExecReq (256B): canonical transaction execution request for mako_evm_exec_tx. */
+#define EVM_TXR_SIZE              256
+#define EVM_TXR_TX_TYPE           0
+#define EVM_TXR_SPEC_ID           8
+#define EVM_TXR_IS_CREATE         16
+#define EVM_TXR_IS_SYSTEM         24
+#define EVM_TXR_CALLER            32
+#define EVM_TXR_TO                56
+#define EVM_TXR_VALUE             80
+#define EVM_TXR_MINT              112
+#define EVM_TXR_NONCE             144
+#define EVM_TXR_GAS_LIMIT         152
+#define EVM_TXR_MAX_FEE           160
+#define EVM_TXR_MAX_PRIO          168
+#define EVM_TXR_DATA_PTR          176
+#define EVM_TXR_DATA_LEN          184
+#define EVM_TXR_L1_PARAMS         192
+#define EVM_TXR_L1_DATA_OR_FLZ    200
+#define EVM_TXR_AL_PTR            208
+#define EVM_TXR_AL_LEN            216
+#define EVM_TXR_AUTH_PTR          224
+#define EVM_TXR_AUTH_LEN          232
+#define EVM_TXR_OUT_PTR           240
+#define EVM_TXR_OUT_CAP           248
+
+/* EvmTxPrepOut (96B): validated gas & fee precomputation for one transaction. */
+#define EVM_TXP_SIZE              96
+#define EVM_TXP_EFF_PRICE         0
+#define EVM_TXP_INIT_GAS          8
+#define EVM_TXP_FLOOR_GAS         16
+#define EVM_TXP_OP_FEE_LIM        24
+#define EVM_TXP_L1_FEE            32
+#define EVM_TXP_AL_ADDRS          64
+#define EVM_TXP_AL_KEYS           72
+#define EVM_TXP_AUTH_COUNT        80
+
+/* EvmTxExecRes (384B): full transaction execution receipt, gas/fee summary, and LogsBloom. */
+#define EVM_TXO_SIZE              384
+#define EVM_TXO_STATUS            0
+#define EVM_TXO_SUCCESS           8
+#define EVM_TXO_GAS_USED          16
+#define EVM_TXO_GAS_REFUNDED      24
+#define EVM_TXO_EFF_GAS_PRICE     32
+#define EVM_TXO_OUT_LEN           40
+#define EVM_TXO_LOG_START         48
+#define EVM_TXO_LOG_COUNT         56
+#define EVM_TXO_CREATED_ADDR      64
+#define EVM_TXO_L1_FEE_WEI        88
+#define EVM_TXO_OP_FEE_WEI        120
+#define EVM_TXO_BLOOM             128
+
 #endif /* MAKO_EVM_LAYOUT_INC */
