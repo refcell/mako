@@ -322,4 +322,13 @@
 #define MAKO_DEPLOYER_JOVIAN_L1_BLOCK      6
 #define MAKO_DEPLOYER_JOVIAN_GPO           7
 
+/* BaseTime predeploy (0x4200...0030) & Denim 200ms timestamp schedule. */
+#define MAKO_BASETIME_CALLDATA_LEN         36
+#define MAKO_REGOLITH_SYSTEM_TX_GAS        1000000
+#define DENIM_SCHED_SIZE                   32
+#define DENIM_SCHED_GENESIS_NUM            0   /* u64: genesis_block_number */
+#define DENIM_SCHED_GENESIS_TS             8   /* u64: genesis_timestamp (sec) */
+#define DENIM_SCHED_LEGACY_INTERVAL        16  /* u64: legacy_block_interval (sec) */
+#define DENIM_SCHED_ACTIVATION_TS          24  /* u64: denim_activation_ts (sec) */
+
 #endif /* MAKO_LAYOUT_INC */
