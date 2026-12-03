@@ -26,7 +26,13 @@ metrics, and CLI/logging.
 - [x] `src/utilities/rpc/`: JSON-RPC 2.0 envelope parser, method router, error formatter (`-32700..-32603`), batch support
 - [x] `src/utilities/jwt/`: HS256 JWT (RFC 7519) Engine API bearer token generator & verifier (Base64URL codec + HMAC-SHA256 + `iat` ±60 s window check) + Z3 constant-time compare proof
 - [x] `src/utilities/metrics/`: atomic counters/gauges/histograms + Prometheus text exposition formatter
-- [ ] `src/utilities/cli/`: CLI flag/subcommand parser (`node`, `consensus`, `batcher`, `proof`, `replay`, `version`) + structured key=value logger
+- [x] `src/utilities/cli/`: CLI flag/subcommand parser (`node`, `consensus`, `batcher`, `proof`, `replay`, `version`) + structured key=value logger
+- [ ] `src/utilities/retry/`: deterministic exponential backoff + capped jitter retry policy (`mako_retry_init`, `mako_retry_next_delay_ns`, `mako_retry_reset`) mirroring `base/base/crates/utilities/retry` + overflow-safe Z3 proofs
+- [ ] `src/utilities/http/client.S`: zero-alloc HTTP/1.1 client request serializer (`POST`/`GET`, `Host`, `Authorization: Bearer`, `Content-Length`) + Engine API HTTP+JWT+JSON-RPC auth pipeline + Z3 bounds proofs
+- [ ] `src/utilities/health/`: `/healthz`, `/readyz`, and `/metrics` HTTP endpoint router & readiness state machine mirroring `base/base/crates/utilities/health` + Z3 proofs
+- [ ] `src/utilities/io/kqueue.S`: Darwin `kqueue`/`kevent` non-blocking TCP reactor (`mako_kqueue_open`, `mako_kqueue_arm_read`, `mako_kqueue_poll`, `mako_net_tcp_listen_os`) + loopback socket test + Z3 proofs
+- [ ] `src/utilities/json/arr.S`: RFC 8259 JSON string unescaper (`\"`, `\\`, `\n`, `\r`, `\t`, `\uXXXX`) & streaming JSON array iterator (`mako_json_arr_next`) + Z3 bounds/termination proofs
+- [ ] `src/utilities/fmt/u256_fmt.S`: canonical Ethereum `0x` U256 quantity & B256/Address hex encode/decode (`mako_u256_to_hex_qty`, `mako_hex_qty_to_u256`, `mako_b256_to_hex`, `mako_hex_to_b256`) + Z3 proofs
 
 ## Log
 - 2026-12-02: Bootstrap landed — `os_darwin.S`, `os_linux.S`, `hex.S` (100% verified, inductive loop proof on `mako_cstr_len_bounded`).
@@ -39,3 +45,4 @@ metrics, and CLI/logging.
 - 2026-12-02: Landed `src/utilities/rpc/{rpc_defs.inc,rpc,rpc_test}.S` (10 verified JSON-RPC 2.0 routines: envelope parser, bounded route table lookup, result & `-32700..-32603` error formatters, streaming batch iterator) + 100% Z3 proofs (415 obs) & 512-iter fuzz.
 - 2026-12-02: Landed `src/utilities/jwt/{b64url,jwt,jwt_test}.S` (14 verified routines: branchless RFC 4648 §5 Base64URL codec with canonical tail check, constant-time `mako_jwt_ct_eq32`, overflow-safe ±60 s `mako_jwt_check_iat`, `jwt.hex` parser, HS256 JWT sign & verify with `alg=="HS256"` enforcement & MAC zeroization) + 100% Z3 proofs (467 obs) & 256-iter fuzz.
 - 2026-12-02: Landed `src/utilities/metrics/{metrics_defs.inc,metrics,prom,metrics_test}.S` (13 verified routines: saturating monotonic counters, signed-saturating gauges, 8-bucket cumulative histograms, Prometheus 0.0.4 text exposition formatter) + 100% Z3 proofs (364 obs) & 512-sample fuzz.
+- 2026-12-02: Landed `src/utilities/cli/{cli_defs.inc,cli,log,cli_test}.S` (13 verified routines: CLI subcommand/flag parser for `node`/`consensus`/`batcher`/`proof`/`replay`/`version`/`help` + Base L2 defaults + structured `logfmt` key=value logger over `IoVtable`) + 100% Z3 proofs (656 obs). Completed all 10 Phase 1 backlog items; extended Phase 2 backlog.
