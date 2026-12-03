@@ -714,5 +714,22 @@
 #define MAKO_P2P_IGNORE              1
 #define MAKO_P2P_REJECT              2
 
+/* L1 confirmation-depth filter (24 bytes, 8-byte aligned; matches ConfDepthProvider). */
+#define CDEPTH_L1_HEAD               0
+#define CDEPTH_DEPTH                 8
+#define CDEPTH_FILTERED              16
+#define CDEPTH_SIZE                  24
+
+/* EIP-4844 Beacon blob sidecar (112 bytes, 8-byte aligned; zero-copy blob pointer). */
+#define MAKO_BEACON_MAX_BLOBS        64
+#define MAKO_BLOB_COMMIT_LEN         48
+#define MAKO_BLOB_PROOF_LEN          48
+#define MAKO_BLOB_VHASH_LEN          32
+#define BSIDE_BLOB_PTR               0
+#define BSIDE_INDEX                  8
+#define BSIDE_COMMITMENT             16
+#define BSIDE_PROOF                  64
+#define BSIDE_SIZE                   112
+
 
 #endif /* MAKO_CONSENSUS_INC */
