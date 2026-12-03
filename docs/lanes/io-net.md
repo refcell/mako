@@ -22,7 +22,7 @@ metrics, and CLI/logging.
 - [x] `src/utilities/http/`: zero-copy HTTP/1.1 request/response parser & serializer (`Content-Length`, headers, `Authorization: Bearer`, status codes, size bounds) + Z3 bounds proofs + seeded fuzz
 - [x] `src/utilities/json/`: zero-alloc streaming RFC 8259 JSON lexer/parser (objects, arrays, strings, hex quantities, integers, booleans, null) & JSON writer + Z3 termination/bounds proofs + fuzz
 - [x] `src/utilities/rpc/`: JSON-RPC 2.0 envelope parser, method router, error formatter (`-32700..-32603`), batch support
-- [ ] `src/utilities/jwt/`: HS256 JWT (RFC 7519) Engine API bearer token generator & verifier (Base64URL codec + HMAC-SHA256 + `iat` ±60 s window check) + Z3 constant-time compare proof
+- [x] `src/utilities/jwt/`: HS256 JWT (RFC 7519) Engine API bearer token generator & verifier (Base64URL codec + HMAC-SHA256 + `iat` ±60 s window check) + Z3 constant-time compare proof
 - [ ] `src/utilities/metrics/`: atomic counters/gauges/histograms + Prometheus text exposition formatter
 - [ ] `src/utilities/cli/`: CLI flag/subcommand parser (`node`, `consensus`, `batcher`, `proof`, `replay`, `version`) + structured key=value logger
 
@@ -35,3 +35,4 @@ metrics, and CLI/logging.
 - 2026-12-02: Landed `src/utilities/http/{http_defs.inc,parse,resp,http_test}.S` (19 verified zero-copy HTTP/1.1 parser/serializer routines: 8 KiB header / 16 MiB body bounds, duplicate Content-Length smuggling rejection, Bearer auth extraction, response round-trip) + 100% Z3 proofs & 1024-iter fuzz.
 - 2026-12-02: Landed `src/utilities/json/{json_defs.inc,lex,parse,write,json_test}.S` (21 verified RFC 8259 streaming lexer, depth<=32 PDA value validator, zero-copy object lookup, Ethereum hex quantity codec, escaping JSON writer) + 100% Z3 proofs & 2048-iter fuzz.
 - 2026-12-02: Landed `src/utilities/rpc/{rpc_defs.inc,rpc,rpc_test}.S` (10 verified JSON-RPC 2.0 routines: envelope parser, bounded route table lookup, result & `-32700..-32603` error formatters, streaming batch iterator) + 100% Z3 proofs (415 obs) & 512-iter fuzz.
+- 2026-12-02: Landed `src/utilities/jwt/{b64url,jwt,jwt_test}.S` (14 verified routines: branchless RFC 4648 §5 Base64URL codec with canonical tail check, constant-time `mako_jwt_ct_eq32`, overflow-safe ±60 s `mako_jwt_check_iat`, `jwt.hex` parser, HS256 JWT sign & verify with `alg=="HS256"` enforcement & MAC zeroization) + 100% Z3 proofs (467 obs) & 256-iter fuzz.
