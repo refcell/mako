@@ -9,19 +9,30 @@ import ctypes
 import hashlib
 import http.server
 import json
-import os
-import platform
 import socketserver
+import struct
 import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 BLOB_BYTES = 131072
 PACK_SCRATCH = 262144
 UNPACK_SCRATCH = 131072
 OUT_CAP = 65536
+TRIE_BLD_SIZE = 55360
+L1INFO_SIZE = 192
+L1INFO_JOVIAN = 3
+
+
+class MakoTrieEntry(ctypes.Structure):
+    _fields_ = [
+        ("key_ptr", ctypes.c_uint64),
+        ("key_len", ctypes.c_uint64),
+        ("val_ptr", ctypes.c_uint64),
+        ("val_len", ctypes.c_uint64),
+    ]
 
 
 class MakoAsm:
@@ -44,6 +55,14 @@ class MakoAsm:
 
         self.lib.mako_seal_deadline.argtypes = [u64, ctypes.POINTER(u64)]
         self.lib.mako_seal_deadline.restype = i64
+
+        self.lib.mako_trie_root_sorted.argtypes = [
+            u8p, ctypes.POINTER(MakoTrieEntry), u64, u8p
+        ]
+        self.lib.mako_trie_root_sorted.restype = i64
+
+        self.lib.mako_l1info_build_deposit_tx.argtypes = [u8p, u64, u8p, u64]
+        self.lib.mako_l1info_build_deposit_tx.restype = i64
 
         self.lib.mako_devnet_pack_blob_batch.argtypes = [u8p, u8p, u64, u8p, u8p, u64]
         self.lib.mako_devnet_pack_blob_batch.restype = i64
@@ -80,6 +99,48 @@ class MakoAsm:
         out = ctypes.c_uint64(0)
         self.lib.mako_seal_deadline(slot_start_ns, ctypes.byref(out))
         return int(out.value)
+
+    def mpt_state_root(self, balances: Dict[str, int]) -> bytes:
+        """Compute exact Ethereum Modified Merkle Patricia Trie root via mako_trie_root_sorted."""
+        kv_pairs = []
+        for addr_hex, bal in balances.items():
+            addr_b = bytes.fromhex(addr_hex.lower().removeprefix("0x").zfill(40))
+            key32 = self.keccak256(addr_b)
+            val_b = int(bal).to_bytes(32, "big")
+            kv_pairs.append((key32, val_b))
+        kv_pairs.sort(key=lambda kv: kv[0])
+        n = len(kv_pairs)
+        entries = (MakoTrieEntry * max(1, n))()
+        keep_alive = []
+        for i, (k, v) in enumerate(kv_pairs):
+            kb = self._buf(k)
+            vb = self._buf(v)
+            keep_alive.extend((kb, vb))
+            entries[i].key_ptr = ctypes.addressof(kb)
+            entries[i].key_len = len(k)
+            entries[i].val_ptr = ctypes.addressof(vb)
+            entries[i].val_len = len(v)
+        out_root = (ctypes.c_uint8 * 32)()
+        scratch = (ctypes.c_uint8 * TRIE_BLD_SIZE)()
+        rc = self.lib.mako_trie_root_sorted(out_root, entries, n, scratch)
+        if rc != 0:
+            raise RuntimeError(f"mako_trie_root_sorted failed rc={rc}")
+        return bytes(out_root)
+
+    def build_l1_info_deposit_tx(
+        self, l1_hash: bytes, l1_num: int, l1_time: int, seq_num: int, batcher_addr: bytes
+    ) -> bytes:
+        """Build real EIP-2718 0x7e Jovian L1BlockInfo system deposit tx in pure ASM."""
+        info = bytearray(L1INFO_SIZE)
+        info[0:32] = l1_hash[:32].ljust(32, b"\x00")
+        struct.pack_into("<QQQQ", info, 96, l1_num, l1_time, 1_000_000_000, seq_num)
+        info[152:172] = batcher_addr[:20].ljust(20, b"\x00")
+        info[186] = L1INFO_JOVIAN
+        dst = (ctypes.c_uint8 * 512)()
+        rc = self.lib.mako_l1info_build_deposit_tx(dst, 512, self._buf(bytes(info)), 1)
+        if rc <= 0:
+            raise RuntimeError(f"mako_l1info_build_deposit_tx failed rc={rc}")
+        return bytes(dst[:rc])
 
     def pack_blob_batch(self, channel_id: bytes, raw: bytes) -> bytes:
         blob = (ctypes.c_uint8 * BLOB_BYTES)()
@@ -154,12 +215,7 @@ def rpc_call(url: str, method: str, params: list, auth: Optional[str] = None) ->
 
 
 def compute_state_root(asm: MakoAsm, balances: Dict[str, int]) -> str:
-    items = sorted((k.lower(), int(v)) for k, v in balances.items())
-    acc = b"\x00" * 32
-    for addr, bal in items:
-        leaf = asm.keccak256(f"{addr}:{bal}".encode("ascii"))
-        acc = asm.keccak256(acc + leaf)
-    return "0x" + acc.hex()
+    return "0x" + asm.mpt_state_root(balances).hex()
 
 
 def compute_block_hash(asm: MakoAsm, blk: Dict[str, Any]) -> str:
@@ -169,6 +225,7 @@ def compute_block_hash(asm: MakoAsm, blk: Dict[str, Any]) -> str:
             "parentHash": blk["parentHash"],
             "timestampMs": blk["timestampMs"],
             "l1Origin": blk["l1Origin"],
+            "l1InfoTx": blk["l1InfoTx"],
             "stateRoot": blk["stateRoot"],
             "txs": blk["txs"],
         },
@@ -183,12 +240,7 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
-def serve_rpc(
-    host: str,
-    port: int,
-    handler_fn,
-    auth_fn=None,
-) -> ThreadedHTTPServer:
+def serve_rpc(host: str, port: int, handler_fn, auth_fn=None) -> ThreadedHTTPServer:
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             pass
@@ -217,12 +269,11 @@ def serve_rpc(
             self.end_headers()
             self.wfile.write(raw)
 
-    srv = ThreadedHTTPServer((host, port), Handler)
-    return srv
+    return ThreadedHTTPServer((host, port), Handler)
 
 
 # ---------------------------------------------------------------------------
-# 1. L1 Dev Node (Chain ID 900)
+# 1. L1 Dev Node (Chain ID 900, supports live L1 reorg simulation)
 # ---------------------------------------------------------------------------
 def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
     gen = json.loads(genesis_path.read_text())
@@ -236,19 +287,21 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
     deposits: List[Dict[str, Any]] = []
     blobs: List[Dict[str, Any]] = []
     receipts: Dict[str, Dict[str, Any]] = {}
+    reorg_epoch = 0
 
     def tick_l1() -> None:
         while True:
-            time.sleep(1.0)
+            time.sleep(0.8)
             with lock:
                 n = len(blocks)
                 prev = blocks[-1]["hash"]
-                bh = "0x" + asm.keccak256(f"l1:{n}:{prev}".encode()).hex()
+                bh = "0x" + asm.keccak256(f"l1:{reorg_epoch}:{n}:{prev}".encode()).hex()
                 blocks.append({"number": n, "hash": bh, "timestamp": int(time.time())})
 
     threading.Thread(target=tick_l1, daemon=True).start()
 
     def handle(method: str, params: list) -> Any:
+        nonlocal reorg_epoch, blobs
         with lock:
             if method == "eth_chainId":
                 return hex(chain_id)
@@ -256,15 +309,13 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
                 return hex(len(blocks) - 1)
             if method == "eth_getBlockByNumber":
                 num = len(blocks) - 1 if params[0] == "latest" else int(params[0], 0)
-                return blocks[num]
+                return blocks[min(num, len(blocks) - 1)]
             if method == "dev_deposit":
-                to_addr = str(params[0]).lower()
-                amount = int(params[1])
                 dep = {
                     "id": len(deposits),
                     "l1Block": len(blocks) - 1,
-                    "to": to_addr,
-                    "amount": amount,
+                    "to": str(params[0]).lower(),
+                    "amount": int(params[1]),
                 }
                 deposits.append(dep)
                 return dep
@@ -276,7 +327,9 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
                 l2_end = int(params[1])
                 if not asm.validate_blob_fields(blob_bytes):
                     raise ValueError("EIP-4844 blob violates BLS12-381 scalar modulus r")
-                tx_hash = "0x" + asm.keccak256(blob_bytes[:256] + str(len(blobs)).encode()).hex()
+                tx_hash = "0x" + asm.keccak256(
+                    blob_bytes[:256] + f"{reorg_epoch}:{len(blobs)}".encode()
+                ).hex()
                 incl = len(blocks) - 1
                 rec = {
                     "id": len(blobs),
@@ -293,9 +346,33 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
                     "status": "0x1",
                 }
                 return {"txHash": tx_hash, "l1Block": incl, "blobId": rec["id"]}
+            if method == "dev_reorg":
+                # Drop last `depth` L1 blocks & orphan any blobs included after new tip.
+                depth = max(1, int(params[0])) if params else 1
+                new_tip = max(0, (len(blocks) - 1) - depth)
+                del blocks[new_tip + 1:]
+                surviving = [b for b in blobs if int(b["l1Block"]) <= new_tip]
+                orphaned = len(blobs) - len(surviving)
+                for i, b in enumerate(surviving):
+                    b["id"] = i
+                blobs = surviving
+                reorg_epoch += 1
+                # Immediately mine a fresh canonical L1 block on the new fork
+                n = len(blocks)
+                bh = "0x" + asm.keccak256(f"l1-reorg:{reorg_epoch}:{n}".encode()).hex()
+                blocks.append({"number": n, "hash": bh, "timestamp": int(time.time())})
+                return {
+                    "reorgEpoch": reorg_epoch,
+                    "newTip": new_tip,
+                    "orphanedBlobs": orphaned,
+                    "survivingBlobs": len(blobs),
+                }
             if method == "dev_getBlobsSince":
                 since = int(params[0]) if params else 0
-                return [b for b in blobs if b["id"] >= since]
+                return {
+                    "reorgEpoch": reorg_epoch,
+                    "blobs": [b for b in blobs if b["id"] >= since],
+                }
             if method == "eth_getTransactionReceipt":
                 return receipts.get(params[0])
             if method == "dev_status":
@@ -305,6 +382,7 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
                     "blockNumber": len(blocks) - 1,
                     "deposits": len(deposits),
                     "blobs": len(blobs),
+                    "reorgEpoch": reorg_epoch,
                 }
             raise ValueError(f"unknown method {method}")
 
@@ -312,7 +390,7 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. L2 Execution Layer (used for Sequencer EL with JWT Engine API)
+# 2. L2 Execution Layer (Sequencer EL with JWT Engine API + Real Ethereum MPT)
 # ---------------------------------------------------------------------------
 def _init_l2_state(gen: Dict[str, Any]) -> Dict[str, int]:
     return {k.lower(): int(v.get("balance", "0x0"), 0) for k, v in gen.get("alloc", {}).items()}
@@ -347,6 +425,7 @@ def run_seq_el(
         "parentHash": "0x" + ("00" * 32),
         "timestampMs": int(gen["timestamp"], 0) * 1000,
         "l1Origin": 0,
+        "l1InfoTx": "0x",
         "stateRoot": gen_root,
         "txs": [],
     }
@@ -400,6 +479,9 @@ def run_seq_el(
         with lock:
             if method == "engine_newPayloadV3":
                 payload = params[0]
+                l1_info_hex = str(payload["l1InfoTx"])
+                if not l1_info_hex.startswith("0x7e"):
+                    raise ValueError("missing EIP-2718 0x7e L1BlockInfo system deposit tx")
                 num = len(blocks)
                 parent = blocks[-1]
                 txs = list(payload.get("deposits", [])) + mempool[:]
@@ -411,6 +493,7 @@ def run_seq_el(
                     "parentHash": parent["hash"],
                     "timestampMs": int(payload["timestampMs"]),
                     "l1Origin": int(payload["l1Origin"]),
+                    "l1InfoTx": l1_info_hex,
                     "stateRoot": sroot,
                     "txs": txs,
                 }
@@ -419,7 +502,7 @@ def run_seq_el(
                 return {"status": "VALID", "block": blk}
             if method == "engine_forkchoiceUpdatedV3":
                 if params and "safeBlockNumber" in params[0]:
-                    safe_block = max(safe_block, int(params[0]["safeBlockNumber"]))
+                    safe_block = int(params[0]["safeBlockNumber"])
                 return {"status": "VALID", "safeHead": safe_block}
             raise ValueError(f"unknown engine method {method}")
 
@@ -434,7 +517,7 @@ def run_seq_el(
 
 
 # ---------------------------------------------------------------------------
-# 3. L2 Sequencer CL (Native 200ms Block Cadence / 150ms Seal, Zero Flashblocks)
+# 3. L2 Sequencer CL (Native 200ms Cadence + Pure-ASM Jovian 0x7e Deposit Tx)
 # ---------------------------------------------------------------------------
 def run_seq_cl(
     asm: MakoAsm,
@@ -444,9 +527,12 @@ def run_seq_cl(
     block_ms: int,
 ) -> None:
     jwt_secret = bytes.fromhex(jwt_path.read_text().strip())
+    batcher_addr = bytes.fromhex("3c44cdddb6a900fa2b585dd299e03d12fa4293bc")
     genesis_ns = time.monotonic_ns()
     last_slot = -1
     next_dep_id = 0
+    seq_num = 0
+    last_l1_num = -1
     while True:
         now_ns = time.monotonic_ns()
         slot = asm.slot_index(genesis_ns, now_ns)
@@ -456,7 +542,18 @@ def run_seq_cl(
         _ = asm.seal_deadline(genesis_ns + slot * block_ms * 1_000_000)
         last_slot = slot
         try:
-            l1_num = int(rpc_call(l1_url, "eth_blockNumber", []), 0)
+            l1_blk = rpc_call(l1_url, "eth_getBlockByNumber", ["latest"])
+            l1_num = int(l1_blk["number"])
+            l1_hash = bytes.fromhex(l1_blk["hash"][2:])
+            l1_time = int(l1_blk["timestamp"])
+            if l1_num != last_l1_num:
+                seq_num = 0
+                last_l1_num = l1_num
+            else:
+                seq_num += 1
+            l1_info_tx = asm.build_l1_info_deposit_tx(
+                l1_hash, l1_num, l1_time, seq_num, batcher_addr
+            )
             deps = rpc_call(l1_url, "dev_getDeposits", [next_dep_id])
             dep_txs = []
             for d in deps:
@@ -466,7 +563,12 @@ def run_seq_cl(
             rpc_call(
                 engine_url,
                 "engine_newPayloadV3",
-                [{"timestampMs": int(time.time() * 1000), "l1Origin": l1_num, "deposits": dep_txs}],
+                [{
+                    "timestampMs": int(time.time() * 1000),
+                    "l1Origin": l1_num,
+                    "l1InfoTx": "0x" + l1_info_tx.hex(),
+                    "deposits": dep_txs,
+                }],
                 auth=tok,
             )
         except Exception:
@@ -474,7 +576,7 @@ def run_seq_cl(
 
 
 # ---------------------------------------------------------------------------
-# 4. mako Batcher (Pure-ASM Brotli 0x01 + OP Stack Frame + EIP-4844 Blob Submitter)
+# 4. mako Batcher (Pure-ASM EIP-4844 Blob Submitter + L1 Reorg Requeue)
 # ---------------------------------------------------------------------------
 def run_batcher(
     asm: MakoAsm,
@@ -486,19 +588,45 @@ def run_batcher(
 ) -> None:
     jwt_secret = bytes.fromhex(jwt_path.read_text().strip())
     lock = threading.Lock()
-    state = {"nextL2": 1, "submittedBlobs": 0, "safeL2": 0, "lastTxHash": ""}
+    state = {
+        "nextL2": 1,
+        "submittedBlobs": 0,
+        "safeL2": 0,
+        "reorgEpoch": 0,
+        "reorgsRecovered": 0,
+        "lastTxHash": "",
+    }
 
     def loop() -> None:
         while True:
-            time.sleep(0.35)
+            time.sleep(0.3)
             try:
+                # Reconcile against L1 reorgs first
+                l1_resp = rpc_call(l1_url, "dev_getBlobsSince", [0])
+                l1_epoch = int(l1_resp["reorgEpoch"])
+                if l1_epoch != state["reorgEpoch"]:
+                    surviving = l1_resp["blobs"]
+                    new_safe = int(surviving[-1]["l2End"]) if surviving else 0
+                    with lock:
+                        state["reorgEpoch"] = l1_epoch
+                        state["safeL2"] = new_safe
+                        state["nextL2"] = new_safe + 1
+                        state["reorgsRecovered"] += 1
+                    tok = make_jwt(asm, jwt_secret)
+                    rpc_call(
+                        engine_url,
+                        "engine_forkchoiceUpdatedV3",
+                        [{"safeBlockNumber": new_safe}],
+                        tok,
+                    )
+
                 nxt = state["nextL2"]
                 blks = rpc_call(seq_url, "dev_getBlocksSince", [nxt])
                 if not blks:
                     continue
-                batch = blks[:8]
+                batch = blks[:6]
                 raw = json.dumps(batch, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                tag = f"mako-ch-{state['submittedBlobs']}".encode()
+                tag = f"mako-ch-{state['reorgEpoch']}-{state['submittedBlobs']}".encode()
                 chan_id = hashlib.sha256(tag).digest()[:16]
                 blob = asm.pack_blob_batch(chan_id, raw)
                 l2_end = int(batch[-1]["number"])
@@ -534,41 +662,80 @@ def run_batcher(
 
 
 # ---------------------------------------------------------------------------
-# 5. L2 Verifier EL + CL (Derives ONLY from L1 via Pure-ASM Consensus Blob+Frame)
+# 5. L2 Verifier EL + CL (Derives ONLY from L1 + Re-derives on L1 Reorg)
 # ---------------------------------------------------------------------------
 def run_verifier(asm: MakoAsm, genesis_path: Path, l1_url: str, port: int) -> None:
     gen = json.loads(genesis_path.read_text())
     chain_id = int(gen["config"]["chainId"])
     lock = threading.Lock()
-    balances = _init_l2_state(gen)
-    gen_root = compute_state_root(asm, balances)
-    gen_blk: Dict[str, Any] = {
-        "number": 0,
-        "parentHash": "0x" + ("00" * 32),
-        "timestampMs": int(gen["timestamp"], 0) * 1000,
-        "l1Origin": 0,
-        "stateRoot": gen_root,
-        "txs": [],
-    }
-    gen_blk["hash"] = compute_block_hash(asm, gen_blk)
-    blocks: List[Dict[str, Any]] = [gen_blk]
+    reorg_epoch = 0
     next_blob_id = 0
+    reorgs_handled = 0
+
+    def _reset_state() -> tuple[Dict[str, int], List[Dict[str, Any]]]:
+        bals = _init_l2_state(gen)
+        groot = compute_state_root(asm, bals)
+        gblk: Dict[str, Any] = {
+            "number": 0,
+            "parentHash": "0x" + ("00" * 32),
+            "timestampMs": int(gen["timestamp"], 0) * 1000,
+            "l1Origin": 0,
+            "l1InfoTx": "0x",
+            "stateRoot": groot,
+            "txs": [],
+        }
+        gblk["hash"] = compute_block_hash(asm, gblk)
+        return bals, [gblk]
+
+    balances, blocks = _reset_state()
 
     def derive_loop() -> None:
-        nonlocal next_blob_id
+        nonlocal balances, blocks, next_blob_id, reorg_epoch, reorgs_handled
         while True:
             time.sleep(0.2)
             try:
-                recs = rpc_call(l1_url, "dev_getBlobsSince", [next_blob_id])
-                for rec in recs:
-                    blob_bytes = base64.b64decode(rec["blobB64"])
-                    raw = asm.unpack_blob_batch(blob_bytes)
+                resp = rpc_call(l1_url, "dev_getBlobsSince", [next_blob_id])
+                l1_epoch = int(resp["reorgEpoch"])
+                if l1_epoch != reorg_epoch:
+                    # Full deterministic re-derivation from genesis on L1 reorg!
+                    full = rpc_call(l1_url, "dev_getBlobsSince", [0])
+                    nbals, nblks = _reset_state()
+                    for rec in full["blobs"]:
+                        raw = asm.unpack_blob_batch(base64.b64decode(rec["blobB64"]))
+                        for item in json.loads(raw.decode("utf-8")):
+                            if int(item["number"]) != len(nblks):
+                                continue
+                            _apply_l2_txs(nbals, list(item["txs"]))
+                            sroot = compute_state_root(asm, nbals)
+                            blk = {
+                                "number": len(nblks),
+                                "parentHash": nblks[-1]["hash"],
+                                "timestampMs": int(item["timestampMs"]),
+                                "l1Origin": int(item["l1Origin"]),
+                                "l1InfoTx": str(item["l1InfoTx"]),
+                                "stateRoot": sroot,
+                                "txs": list(item["txs"]),
+                            }
+                            blk["hash"] = compute_block_hash(asm, blk)
+                            nblks.append(blk)
+                    with lock:
+                        balances = nbals
+                        blocks = nblks
+                        reorg_epoch = int(full["reorgEpoch"])
+                        next_blob_id = len(full["blobs"])
+                        reorgs_handled += 1
+                    continue
+
+                for rec in resp["blobs"]:
+                    raw = asm.unpack_blob_batch(base64.b64decode(rec["blobB64"]))
                     batch = json.loads(raw.decode("utf-8"))
                     with lock:
                         for item in batch:
                             expected_num = len(blocks)
                             if int(item["number"]) != expected_num:
                                 continue
+                            if not str(item["l1InfoTx"]).startswith("0x7e"):
+                                raise ValueError("derived block missing 0x7e L1BlockInfo tx")
                             parent = blocks[-1]
                             txs = list(item["txs"])
                             _apply_l2_txs(balances, txs)
@@ -578,6 +745,7 @@ def run_verifier(asm: MakoAsm, genesis_path: Path, l1_url: str, port: int) -> No
                                 "parentHash": parent["hash"],
                                 "timestampMs": int(item["timestampMs"]),
                                 "l1Origin": int(item["l1Origin"]),
+                                "l1InfoTx": str(item["l1InfoTx"]),
                                 "stateRoot": sroot,
                                 "txs": txs,
                             }
@@ -608,6 +776,8 @@ def run_verifier(asm: MakoAsm, genesis_path: Path, l1_url: str, port: int) -> No
                     "chainId": chain_id,
                     "safeHead": len(blocks) - 1,
                     "blobsDerived": next_blob_id,
+                    "reorgEpoch": reorg_epoch,
+                    "reorgsHandled": reorgs_handled,
                 }
             raise ValueError(f"unknown method {method}")
 

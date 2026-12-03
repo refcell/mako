@@ -8,10 +8,12 @@ backed directly by the compiled, 100% formally verified AArch64 assembly library
   modulus `r` using `mako_batcher_blob_fe_lt_modulus`.
 - **L2 Sequencer EL** (`127.0.0.1:19545` RPC, `127.0.0.1:19551` JWT Engine API, Chain ID `901`):
   authenticates Engine API calls with HS256 JWT via `mako_hmac_sha256`, executes deposits and user
-  transactions, and computes state roots and block hashes via `mako_keccak256`.
+  transactions, computes real Ethereum Modified Merkle Patricia Trie state roots via
+  `mako_trie_root_sorted`, and computes block hashes via `mako_keccak256`.
 - **L2 Sequencer CL** (native **200 ms** slot clock / **150 ms** seal deadline via
-  `mako_slot_index` and `mako_seal_deadline`): drives full regular L2 blocks every 200 ms with
-  **zero flashblocks**.
+  `mako_slot_index` and `mako_seal_deadline`): builds a real EIP-2718 `0x7e` Jovian L1BlockInfo
+  system deposit transaction (`mako_l1info_build_deposit_tx`) and drives full regular L2 blocks
+  every 200 ms with **zero flashblocks**.
 - **mako Batcher** (`127.0.0.1:19560` status RPC): compresses L2 batches using pure-ASM RFC 7932
   Brotli (`0x01` channel framing), splits OP Stack frames with `DerivationVersion0` (`0x00`),
   encodes 131,072-byte EIP-4844 blobs via `mako_devnet_pack_blob_batch`, submits to L1, and updates
@@ -65,5 +67,8 @@ git-ignored `.devnet/jwt.hex` file (`chmod 600`) on every startup.
 5. The Batcher compresses, frames, EIP-4844 blob-encodes, and submits batches to L1 where every
    field element is validated `< BLS12-381 r`.
 6. The independent L2 Verifier derives safe blocks exclusively from L1 blobs and matches the
-   Sequencer's block hashes, state roots (verified via `mako_devnet_verify_roots`), and final
-   account balances on every block.
+   Sequencer's block hashes, Ethereum MPT state roots (verified via `mako_devnet_verify_roots`),
+   Jovian `0x7e` deposit transactions, and final account balances on every block.
+7. A live L1 reorg (`dev_reorg`) orphans submitted blobs; the Batcher detects the reorg and
+   requeues/resubmits on the new canonical L1 chain, and the Verifier re-derives identical safe
+   MPT roots and block hashes post-reorg.

@@ -28,7 +28,13 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - [x] `src/batcher/throttle/`: DA backlog throttle controller (matches `base/base/crates/batcher/core/src/throttle.rs`: step, linear, and quadratic DA limit curves + hysteresis bounds) + Z3 monotonicity & bound proofs + seeded fuzz
 - [x] `src/batcher/encoder/`: Multi-blob EIP-4844 DA egress packer & calldata-vs-blob fee-economic selector (up to 6 blobs/tx, matches `base/base/crates/batcher/encoder/src/egress.rs`) + Z3 fee-comparison & blob-count bound proofs + fuzz
 - [x] `src/batcher/channel/`: Pure-ASM Delta+ `SpanBatch` (`0x01`) encoder (`rel_timestamp`, `l1_origin_num`, `parent_check[20]`, `l1_origin_check[20]`, bitlists, `tx_counts`, uvarints) cross-verified with `src/consensus/protocol/batch.S` + Z3 proofs
-- [ ] `src/batcher/devnet/`: Upgrade live 200 ms devnet & `just devnet smoke` to use pure-ASM `mako_trie_builder_*` Ethereum MPT state roots, `mako_l1_info_encode` `0x7e` deposit txs, and an L1 reorg + batcher requeue + verifier recovery smoke scenario
+- [x] `src/batcher/devnet/`: Upgrade live 200 ms devnet & `just devnet smoke` to use pure-ASM `mako_trie_builder_*` Ethereum MPT state roots, `mako_l1_info_encode` `0x7e` deposit txs, and an L1 reorg + batcher requeue + verifier recovery smoke scenario
+
+## Phase 3 Backlog (Performance, Composer Parity & External Codec Interop)
+- [ ] `src/batcher/encoder/`: Pure-ASM `BatchComposer` (`SingleBatch 0x00` encoder filtering `0x7e` deposits, matching `base/base/crates/batcher/encoder/src/composer.rs`) cross-verified directly with `src/consensus/protocol/batch.S` `mako_single_batch_decode` + Z3 proofs + fuzz
+- [ ] `src/batcher/compress/`: O(1) 3-byte hash-table LZ77 full-32KiB-window DEFLATE match finder + Z3 bounds & termination proofs + compression-ratio regression tests
+- [ ] `src/batcher/submit/`: EIP-4844 blob base fee `fake_exponential` calculator & replacement fee-floor / nonce-resync policy (matches `base/base/crates/utilities/tx-manager/src/blob_fee_policy.rs`) + Z3 overflow & monotonicity proofs
+- [ ] `etc/devnet/`: External codec interop gate (`brotli -d` + Python `zlib.decompress` on live pure-ASM channel outputs) + multi-blob (`>130KB`) live devnet derivation test in `just devnet smoke`
 
 ## Log
 - 2026-12-02: Bootstrap landed — initial `etc/devnet/devnet.just` scaffold.
@@ -43,3 +49,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Completed verified Q15 fixed-point DA backlog `ThrottleController` (`src/batcher/throttle/throttle.{inc,S}`, `throttle_test.S`, 8 Z3-proved functions in 7.1s covering Off/Step/Linear/Quadratic curves, `quad <= linear`, and `[lower, upper]` limit safety + 256-iter fuzz).
 - 2026-12-02: Completed verified multi-blob EIP-4844 DA egress packer & 128-bit fee-economic selector (`src/batcher/encoder/egress.S`, `egress_test.S`, 7 Z3-proved functions in 40s, 3-blob 270KB cross-lane consensus round-trip + 256-iter ceiling fuzz).
 - 2026-12-02: Completed verified Delta+ `SpanBatch` (`0x01`) encoder (`src/batcher/channel/span_batch.S`, `span_batch_test.S`, 6 Z3-proved functions, cross-verified byte-for-byte against consensus `mako_span_parse_meta` + `mako_span_derive_origins` + `mako_span_decode_tx_counts`).
+- 2026-12-02: Upgraded live 200ms devnet & `just devnet smoke` with pure-ASM Ethereum MPT roots (`mako_trie_root_sorted`), Jovian `0x7e` L1BlockInfo system deposit txs (`mako_l1info_build_deposit_tx`), and live L1 reorg -> batcher requeue -> verifier recovery (91 safe blocks verified + `mako_test_devnet_mpt_and_l1info`).

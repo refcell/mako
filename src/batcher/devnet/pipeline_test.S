@@ -4,6 +4,8 @@
 #include "mako/abi.inc"
 #include "mako/errno.inc"
 #include "mako/layout.inc"
+#include "../../consensus/consensus.inc"
+#include "../../execution/trie/trie.inc"
 
 SECTION_RODATA
 L_dn_chan_id:
@@ -18,6 +20,9 @@ SECTION_BSS
 L_dn_blob:    .space 131072
 L_dn_scratch: .space 262144
 L_dn_out:     .space 1024
+L_dn_trie_b:  .space TRIE_BLD_SIZE
+L_dn_l1info:  .space L1INFO_SIZE
+L_dn_deptx:   .space 512
 
 FN_BEGIN mako_test_devnet_e2e_blob_derivation
     stp     x29, x30, [sp, #-176]!
@@ -135,3 +140,142 @@ FN_BEGIN mako_test_devnet_e2e_blob_derivation
     ldp     x29, x30, [sp], #176
     ret
 FN_END mako_test_devnet_e2e_blob_derivation
+
+/* Test real Ethereum MPT state root (mako_trie_root_sorted) + Jovian 0x7e L1BlockInfo
+ * deposit tx (mako_l1info_build_deposit_tx) packed & derived across EIP-4844 blob! */
+FN_BEGIN mako_test_devnet_mpt_and_l1info
+    stp     x29, x30, [sp, #-224]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* Stack layout:
+     *   sp+48..79   : key0 (32B, 0x01...)
+     *   sp+80..111  : key1 (32B, 0x02...)
+     *   sp+112..175 : MakoTrieEntry[2] (64B)
+     *   sp+176..207 : root_seq (32B)
+     *   sp+208..223 : (unused; root_ver in L_dn_out+512) */
+
+    /* 1. Build real OP Stack Jovian 0x7e L1BlockInfo system deposit tx */
+    ADR_PAGE(x19, L_dn_l1info)
+    ADD_PAGEOFF(x19, L_dn_l1info)
+    mov     x0, x19
+    mov     x1, #L1INFO_SIZE
+    bl      SYM(mako_batcher_memzero)
+    mov     x0, #42
+    str     x0, [x19, #L1INFO_NUMBER]
+    mov     x0, #1700
+    str     x0, [x19, #L1INFO_TIME]
+    mov     x0, #1000
+    str     x0, [x19, #L1INFO_BASE_FEE]
+    mov     w0, #MAKO_L1INFO_JOVIAN
+    strb    w0, [x19, #L1INFO_VARIANT]
+    ADR_PAGE(x0, L_dn_deptx)
+    ADD_PAGEOFF(x0, L_dn_deptx)
+    mov     x1, #512
+    mov     x2, x19
+    mov     x3, #1                      /* is_regolith = 1 */
+    bl      SYM(mako_l1info_build_deposit_tx)
+    cmp     x0, #200
+    b.lt    .Ldml_fail
+    mov     x20, x0                     /* deptx_len */
+    ADR_PAGE(x21, L_dn_deptx)
+    ADD_PAGEOFF(x21, L_dn_deptx)
+    ldrb    w1, [x21, #0]
+    cmp     w1, #MAKO_DEPOSIT_TX_TYPE   /* 0x7e */
+    b.ne    .Ldml_fail
+
+    /* 2. Compute real Ethereum MPT state root over 2 sorted 32-byte keys */
+    add     x0, sp, #48
+    mov     x1, #64
+    bl      SYM(mako_batcher_memzero)
+    mov     w0, #0x01
+    strb    w0, [sp, #48]               /* key0 = 0x0100..00 */
+    mov     w0, #0x02
+    strb    w0, [sp, #80]               /* key1 = 0x0200..00 (> key0) */
+    add     x4, sp, #112                /* entries[0] */
+    add     x0, sp, #48
+    str     x0, [x4, #TRIE_ENT_KEY_PTR]
+    mov     x0, #32
+    str     x0, [x4, #TRIE_ENT_KEY_LEN]
+    str     x21, [x4, #TRIE_ENT_VAL_PTR]
+    str     x20, [x4, #TRIE_ENT_VAL_LEN]
+    add     x4, sp, #144                /* entries[1] */
+    add     x0, sp, #80
+    str     x0, [x4, #TRIE_ENT_KEY_PTR]
+    mov     x0, #32
+    str     x0, [x4, #TRIE_ENT_KEY_LEN]
+    ADR_PAGE(x0, L_dn_batch)
+    ADD_PAGEOFF(x0, L_dn_batch)
+    str     x0, [x4, #TRIE_ENT_VAL_PTR]
+    mov     x0, #(L_dn_batch_end - L_dn_batch)
+    str     x0, [x4, #TRIE_ENT_VAL_LEN]
+
+    add     x0, sp, #176                /* root_seq */
+    add     x1, sp, #112
+    mov     x2, #2
+    ADR_PAGE(x3, L_dn_trie_b)
+    ADD_PAGEOFF(x3, L_dn_trie_b)
+    bl      SYM(mako_trie_root_sorted)
+    cbnz    x0, .Ldml_fail
+
+    /* 3. Pack the 0x7e deposit tx into an EIP-4844 blob and derive via consensus! */
+    ADR_PAGE(x0, L_dn_chan_id)
+    ADD_PAGEOFF(x0, L_dn_chan_id)
+    mov     x1, x21
+    mov     x2, x20
+    ADR_PAGE(x3, L_dn_blob)
+    ADD_PAGEOFF(x3, L_dn_blob)
+    ADR_PAGE(x4, L_dn_scratch)
+    ADD_PAGEOFF(x4, L_dn_scratch)
+    movz    x5, #0x0004, lsl #16
+    bl      SYM(mako_devnet_pack_blob_batch)
+    movz    x6, #0x0002, lsl #16
+    cmp     x0, x6
+    b.ne    .Ldml_fail
+
+    ADR_PAGE(x0, L_dn_blob)
+    ADD_PAGEOFF(x0, L_dn_blob)
+    ADR_PAGE(x1, L_dn_out)
+    ADD_PAGEOFF(x1, L_dn_out)
+    mov     x2, #512
+    ADR_PAGE(x3, L_dn_scratch)
+    ADD_PAGEOFF(x3, L_dn_scratch)
+    movz    x4, #0x0002, lsl #16
+    bl      SYM(mako_devnet_unpack_blob_batch)
+    cmp     x0, x20
+    b.ne    .Ldml_fail
+
+    /* 4. Recompute MPT state root using verifier-derived 0x7e deposit tx & verify equal! */
+    add     x4, sp, #112
+    ADR_PAGE(x0, L_dn_out)
+    ADD_PAGEOFF(x0, L_dn_out)
+    str     x0, [x4, #TRIE_ENT_VAL_PTR]
+    ADR_PAGE(x22, L_dn_out)
+    ADD_PAGEOFF(x22, L_dn_out)
+    add     x22, x22, #512              /* root_ver */
+    mov     x0, x22
+    add     x1, sp, #112
+    mov     x2, #2
+    ADR_PAGE(x3, L_dn_trie_b)
+    ADD_PAGEOFF(x3, L_dn_trie_b)
+    bl      SYM(mako_trie_root_sorted)
+    cbnz    x0, .Ldml_fail
+
+    add     x0, sp, #176
+    mov     x1, x22
+    add     x2, sp, #176
+    mov     x3, x22
+    bl      SYM(mako_devnet_verify_roots)
+    cmp     x0, #1
+    b.ne    .Ldml_fail
+
+    mov     x0, #0
+    b       .Ldml_end
+.Ldml_fail:
+    mov     x0, #1
+.Ldml_end:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #224
+    ret
+FN_END mako_test_devnet_mpt_and_l1info
