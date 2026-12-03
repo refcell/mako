@@ -316,6 +316,7 @@
 #define MAKO_ENG_STATUS_INVALID      1
 #define MAKO_ENG_STATUS_SYNCING      2
 #define MAKO_ENG_STATUS_ACCEPTED     3
+#define MAKO_ENG_STATUS_INVALID_HASH 4
 
 /* ForkchoiceState (96 bytes, 8-byte aligned). */
 #define FCU_HEAD_HASH                0
@@ -518,5 +519,75 @@
 #define UPG_DESC_INPUT_LEN           96
 #define UPG_DESC_DATA_INLINE         104
 #define UPG_DESC_SIZE                144
+
+/* Engine API JSON-RPC wire codec (V2/V3/V4 requests & PayloadStatusV1/FCU responses). */
+#define MAKO_ENG_API_V2              2
+#define MAKO_ENG_API_V3              3
+#define MAKO_ENG_API_V4              4
+#define MAKO_ENG_MAX_TXS             4096
+#define MAKO_ENG_MAX_DATA_LEN        1048576
+
+/* EngineTxSlice (16 bytes, 8-byte aligned; zero-copy raw EIP-2718 tx bytes). */
+#define ENGTX_PTR                    0
+#define ENGTX_LEN                    8
+#define ENGTX_SIZE                   16
+
+/* EnginePayloadAttrs flags bitmask. */
+#define MAKO_ATTR_HAS_TXS            1
+#define MAKO_ATTR_HAS_NO_TX_POOL     2
+#define MAKO_ATTR_NO_TX_POOL_VAL     4
+#define MAKO_ATTR_HAS_GAS_LIMIT      8
+#define MAKO_ATTR_HAS_EIP1559        16
+#define MAKO_ATTR_HAS_MIN_BASE_FEE   32
+
+/* EnginePayloadAttrs (144 bytes, 8-byte aligned; OP Stack BasePayloadAttributes). */
+#define ENGATTR_TIMESTAMP            0
+#define ENGATTR_PREV_RANDAO          8
+#define ENGATTR_FEE_RECIPIENT        40
+#define ENGATTR_BEACON_ROOT          64
+#define ENGATTR_TXS_PTR              96
+#define ENGATTR_TX_COUNT             104
+#define ENGATTR_GAS_LIMIT            112
+#define ENGATTR_EIP1559_PARAMS       120
+#define ENGATTR_MIN_BASE_FEE         128
+#define ENGATTR_FLAGS                136
+#define ENGATTR_SIZE                 144
+
+/* EngineExecPayload (624 bytes, 8-byte aligned; ExecutionPayloadV2/V3/V4 + beacon root). */
+#define ENGP_PARENT_HASH             0
+#define ENGP_FEE_RECIPIENT           32
+#define ENGP_STATE_ROOT              56
+#define ENGP_RECEIPTS_ROOT           88
+#define ENGP_LOGS_BLOOM              120
+#define ENGP_PREV_RANDAO             376
+#define ENGP_BASE_FEE                408
+#define ENGP_BLOCK_HASH              440
+#define ENGP_WITHDRAWALS_ROOT        472
+#define ENGP_BEACON_ROOT             504
+#define ENGP_BLOCK_NUMBER            536
+#define ENGP_GAS_LIMIT               544
+#define ENGP_GAS_USED                552
+#define ENGP_TIMESTAMP               560
+#define ENGP_BLOB_GAS_USED           568
+#define ENGP_EXCESS_BLOB_GAS         576
+#define ENGP_EXTRA_PTR               584
+#define ENGP_EXTRA_LEN               592
+#define ENGP_TXS_PTR                 600
+#define ENGP_TX_COUNT                608
+#define ENGP_SIZE                    624
+
+/* EnginePayloadStatus (64 bytes, 8-byte aligned; parsed Engine API PayloadStatusV1). */
+#define ENGST_STATUS                 0
+#define ENGST_HAS_VALID_HASH         8
+#define ENGST_LATEST_VALID_HASH      16
+#define ENGST_VAL_ERR_OFF            48
+#define ENGST_VAL_ERR_LEN            56
+#define ENGST_SIZE                   64
+
+/* EngineFcuResult (80 bytes, 8-byte aligned; parsed Engine API ForkchoiceUpdatedV1). */
+#define ENGF_STATUS                  0
+#define ENGF_HAS_PAYLOAD_ID          64
+#define ENGF_PAYLOAD_ID              72
+#define ENGF_SIZE                    80
 
 #endif /* MAKO_CONSENSUS_INC */
