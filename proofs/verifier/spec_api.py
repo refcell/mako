@@ -620,9 +620,9 @@ def _select_indices(exprs: List[z3.ExprRef], arr_id: int) -> List[z3.ExprRef]:
 
 
 def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
-    """Sound over-approximation: replace each (arr, simplify(idx)) Select with a fresh BV."""
+    """Sound over-approximation: abstract Select & array-taking UFs to fresh BV/Bool."""
     cache: Dict[int, z3.ExprRef] = {}
-    sel_map: Dict[Tuple[int, int], z3.BitVecRef] = {}
+    sel_map: Dict[Tuple[object, ...], z3.ExprRef] = {}
 
     def _rec(n: z3.ExprRef) -> z3.ExprRef:
         nid = n.get_id()
@@ -630,10 +630,11 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
         if hit is not None:
             return hit
         if z3.is_app(n):
-            if n.decl().kind() == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
+            dk = n.decl().kind()
+            if dk == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
                 arr = _rec(n.arg(0))
                 idx = z3.simplify(_rec(n.arg(1)))
-                skey = (arr.get_id(), idx.get_id())
+                skey: Tuple[object, ...] = ("sel", arr.get_id(), idx.get_id())
                 vf = sel_map.get(skey)
                 if vf is None:
                     vf = z3.BitVec(f"__mako_sel_{len(sel_map)}", n.sort().size())
@@ -641,6 +642,25 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
                 cache[nid] = vf
                 return vf
             ch = n.children()
+            if (
+                dk == z3.Z3_OP_UNINTERPRETED
+                and ch
+                and any(z3.is_array(c) for c in ch)
+                and (z3.is_bv_sort(n.sort()) or z3.is_bool(n))
+            ):
+                norm_ids = tuple(
+                    (_rec(c) if z3.is_array(c) else z3.simplify(_rec(c))).get_id() for c in ch
+                )
+                ukey: Tuple[object, ...] = ("uf", n.decl().get_id(), norm_ids)
+                uv = sel_map.get(ukey)
+                if uv is None:
+                    if z3.is_bool(n):
+                        uv = z3.Bool(f"__mako_uf_{len(sel_map)}")
+                    else:
+                        uv = z3.BitVec(f"__mako_uf_{len(sel_map)}", n.sort().size())
+                    sel_map[ukey] = uv
+                cache[nid] = uv
+                return uv
             nch = [_rec(c) for c in ch]
             if any(a.get_id() != b.get_id() for a, b in zip(ch, nch)):
                 res = n.decl()(*nch)
@@ -658,10 +678,11 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
     """Sound mod-2^w QF_LIA abstraction for unsigned pointer/interval obligations."""
     if _has_quantifier(prop):
         return False
-    p = z3.simplify(prop)
-    if z3.is_true(p):
+    if z3.is_true(prop):
         return True
-    vars_map: Dict[Tuple[object, ...], z3.ArithRef] = {}
+    vars_map: Dict[Tuple[object, ...], z3.ExprRef] = {}
+    divrem_map: Dict[Tuple[int, int, int], Tuple[z3.ArithRef, z3.ArithRef]] = {}
+    uf_decls: Dict[int, z3.FuncDeclRef] = {}
     bounds: List[z3.BoolRef] = []
     cache: Dict[int, z3.ExprRef] = {}
 
@@ -701,6 +722,46 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
         if k == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
             skey = ("sel", ch[0].get_id(), z3.simplify(ch[1]).get_id())
             res = _fresh_int(skey, n.sort().size())
+        elif (
+            k == z3.Z3_OP_UNINTERPRETED
+            and ch
+            and (z3.is_bv_sort(n.sort()) or z3.is_bool(n))
+        ):
+            if any(z3.is_array(c) for c in ch):
+                norm = tuple((c if z3.is_array(c) else z3.simplify(c)).get_id() for c in ch)
+                ukey: Tuple[object, ...] = ("ufa", n.decl().get_id(), norm)
+                if z3.is_bool(n):
+                    bv = vars_map.get(ukey)
+                    if bv is None:
+                        bv = z3.Bool(f"__mako_liab_{len(vars_map)}")
+                        vars_map[ukey] = bv
+                    res = bv
+                else:
+                    res = _fresh_int(ukey, n.sort().size())
+            else:
+                rc = [_rec(c) for c in ch]
+                if any(x is None for x in rc):
+                    return None
+                did = n.decl().get_id()
+                fd = uf_decls.get(did)
+                if fd is None:
+                    doms = [z3.BoolSort() if z3.is_bool(c) else z3.IntSort() for c in ch]
+                    rng = z3.BoolSort() if z3.is_bool(n) else z3.IntSort()
+                    fd = z3.Function(f"__mako_liaf_{len(uf_decls)}", *doms, rng)
+                    uf_decls[did] = fd
+                res = fd(*rc)
+                if z3.is_bv_sort(n.sort()):
+                    bounds.append(z3.And(res >= 0, res < (1 << n.sort().size())))
+        elif k == z3.Z3_OP_EXTRACT and len(ch) == 1:
+            hi, lo = n.params()
+            sw = ch[0].sort().size()
+            if hi == lo == sw - 1:
+                a = _rec(ch[0])
+                if a is None:
+                    return None
+                res = z3.If(a >= (1 << (sw - 1)), z3.IntVal(1), z3.IntVal(0))
+            else:
+                res = _fresh_int(("op", nid), n.sort().size())
         elif k in (z3.Z3_OP_AND, z3.Z3_OP_OR, z3.Z3_OP_NOT, z3.Z3_OP_IMPLIES):
             rc = [_rec(c) for c in ch]
             if any(x is None for x in rc):
@@ -754,16 +815,48 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
             if a is None or b is None:
                 return None
             res = z3.If(a >= b, a - b, a - b + mod)
-        elif k == z3.Z3_OP_BMUL and len(ch) == 2 and z3.is_bv_value(ch[0]):
+        elif k == z3.Z3_OP_BMUL and len(ch) == 2 and (
+            z3.is_bv_value(ch[0]) or z3.is_bv_value(ch[1])
+        ):
             w = n.sort().size()
             mod = 1 << w
-            if ch[0].as_long() == mod - 1:
-                a = _rec(ch[1])
-                if a is None:
-                    return None
+            kv = ch[0].as_long() if z3.is_bv_value(ch[0]) else ch[1].as_long()
+            var_arg = ch[1] if z3.is_bv_value(ch[0]) else ch[0]
+            a = _rec(var_arg)
+            if a is None:
+                return None
+            if kv == 0:
+                res = z3.IntVal(0)
+            elif kv == 1:
+                res = a
+            elif kv == mod - 1:
                 res = z3.If(a == 0, z3.IntVal(0), mod - a)
             else:
-                res = _fresh_int(("op", nid), w)
+                m = _fresh_int(("mulm", a.get_id(), kv, w), w)
+                q = z3.Int(f"__mako_liamq_{len(vars_map)}_{len(bounds)}")
+                bounds.append(z3.And(q >= 0, q < kv, a * kv == mod * q + m))
+                res = m
+        elif (
+            k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I, z3.Z3_OP_BUREM, z3.Z3_OP_BUREM_I)
+            and len(ch) == 2
+            and z3.is_bv_value(ch[1])
+            and ch[1].as_long() > 0
+        ):
+            w = n.sort().size()
+            mod = 1 << w
+            kv = ch[1].as_long()
+            a = _rec(ch[0])
+            if a is None:
+                return None
+            dr_key = (a.get_id(), kv, w)
+            qr = divrem_map.get(dr_key)
+            if qr is None:
+                qv = z3.Int(f"__mako_liadq_{len(divrem_map)}")
+                rv = z3.Int(f"__mako_liadr_{len(divrem_map)}")
+                bounds.append(z3.And(qv >= 0, qv < mod, rv >= 0, rv < kv, a == kv * qv + rv))
+                qr = (qv, rv)
+                divrem_map[dr_key] = qr
+            res = qr[0] if k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I) else qr[1]
         elif z3.is_bv_sort(n.sort()):
             res = _fresh_int(("op", nid), n.sort().size())
         elif z3.is_bool(n):
@@ -773,10 +866,10 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
         cache[nid] = res
         return res
 
-    out = _rec(p)
+    out = _rec(prop)
     if out is None:
         return False
-    s = z3.SolverFor("QF_LIA")
+    s = z3.SolverFor("QF_UFLIA" if uf_decls else "QF_LIA")
     s.set("timeout", timeout_ms)
     s.add(*bounds, z3.Not(out))
     return s.check() == z3.unsat
@@ -831,6 +924,9 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
                     if s.check() == z3.unsat:
                         return True
         return False
+    # 2b. Fast exact mod-2^w QF_LIA / QF_UFLIA abstraction (pointer/interval/const-div).
+    if logic in ("QF_BV", "QF_AUFBV") and _try_qflia_unsat(prop, timeout_ms=40):
+        return True
     # 3. Drop nonlinear mul/div/rem hypotheses for a linear goal (entailment monotonicity).
     if not _has_nonlinear(goal):
         lin = [h for h in hyps if not _has_nonlinear(h)]
@@ -840,15 +936,26 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
             s.add(*lin, z3.Not(goal))
             if s.check() == z3.unsat:
                 return True
-    # 4. Drop array hypotheses when the goal itself is pure QF_BV (entailment monotonicity).
-    if logic == "QF_AUFBV" and not _has_array(goal):
-        bv_hyps = [h for h in hyps if not _has_array(h)]
-        if len(bv_hyps) < len(hyps):
-            s = z3.SolverFor("QF_BV")
-            s.set("timeout", 250)
-            s.add(*bv_hyps, z3.Not(goal))
-            if s.check() == z3.unsat:
-                return True
+    # 4. Drop array hypotheses when the goal (or a non-array Or-disjunct) is pure QF_BV.
+    if logic == "QF_AUFBV":
+        bv_hyps: Optional[List[z3.BoolRef]] = None
+        if not _has_array(goal):
+            bv_hyps = [h for h in hyps if not _has_array(h)]
+            if len(bv_hyps) < len(hyps):
+                s = z3.SolverFor("QF_BV")
+                s.set("timeout", 250)
+                s.add(*bv_hyps, z3.Not(goal))
+                if s.check() == z3.unsat:
+                    return True
+        elif z3.is_or(goal):
+            bv_disjs = [d for d in goal.children() if not _has_array(d)]
+            if bv_disjs:
+                bv_hyps = [h for h in hyps if not _has_array(h)]
+                s = z3.SolverFor("QF_BV")
+                s.set("timeout", 100)
+                s.add(*bv_hyps, z3.Not(z3.Or(*bv_disjs)))
+                if s.check() == z3.unsat:
+                    return True
     # 5. Normalized-index Select abstraction into pure QF_BV (over-approximation).
     if logic == "QF_AUFBV":
         abs_p = _abstract_selects_norm(prop)
@@ -858,9 +965,6 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
             s.add(z3.Not(abs_p))
             if s.check() == z3.unsat:
                 return True
-    # 6. Exact mod-2^w QF_LIA abstraction for unsigned pointer/interval obligations.
-    if logic in ("QF_BV", "QF_AUFBV") and _try_qflia_unsat(prop, timeout_ms=50):
-        return True
     return False
 
 
@@ -877,7 +981,7 @@ def _split_quantified_goal(prop: z3.BoolRef) -> List[z3.BoolRef]:
     return parts
 
 
-def _prove_single(
+def _prove_atom(
     name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int
 ) -> None:
     logic = _logic_for([prop])
@@ -901,6 +1005,56 @@ def _prove_single(
         if res == z3.sat:
             model_info = f" counterexample={s.model()}"
         raise AssertionError(f"[{fn_name}] proof obligation '{name}' FAILED ({res}){model_info}")
+
+
+def _prove_single(
+    name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int
+) -> None:
+    if emit_dir is not None:
+        _prove_atom(name, prop, emit_dir, fn_name, idx)
+        return
+    logic = _logic_for([prop])
+    if _try_monotone_fastpath(prop, logic):
+        return
+    if z3.is_implies(prop) and z3.is_and(prop.arg(1)) and (
+        logic == "QF_AUFBV" or _has_nonlinear(prop)
+    ):
+        lhs = prop.arg(0)
+        conjs = [
+            c
+            for c in _flatten_and(prop.arg(1))
+            if not z3.is_true(c)
+            and not (z3.is_eq(c) and c.arg(0).get_id() == c.arg(1).get_id())
+        ]
+        if not conjs:
+            return
+        if len(conjs) > 1:
+            s = z3.SolverFor(logic)
+            s.set("timeout", 250)
+            s.add(z3.Not(prop))
+            res = s.check()
+            if res == z3.unsat:
+                return
+            if res == z3.sat:
+                raise AssertionError(
+                    f"[{fn_name}] proof obligation '{name}' FAILED (sat)"
+                    f" counterexample={s.model()}"
+                )
+            rem: List[Tuple[int, z3.BoolRef]] = []
+            for ci, c in enumerate(conjs):
+                sub = z3.Implies(lhs, c)
+                if not _try_monotone_fastpath(sub, _logic_for([sub])):
+                    rem.append((ci, sub))
+            if not rem:
+                return
+            if len(rem) == len(conjs) and len(conjs) <= 2:
+                _prove_atom(name, prop, None, fn_name, idx)
+                return
+            for ci, sub in rem:
+                _prove_atom(f"{name}_c{ci}", sub, None, fn_name, idx)
+            return
+        prop = z3.Implies(lhs, conjs[0])
+    _prove_atom(name, prop, None, fn_name, idx)
 
 
 def _prove_obligation(

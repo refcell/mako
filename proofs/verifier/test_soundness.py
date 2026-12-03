@@ -784,6 +784,77 @@ def run_soundness_suite(td: Path | None = None) -> int:
     )
     n += 1
 
+    # 51. QF_LIA constant-divisor & MSB fast-path must fail closed on off-by-one UREM.
+    rem_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_rem288_bad\n"
+        "    mov     x1, #288\n"
+        "    udiv    x2, x0, x1\n"
+        "    msub    x0, x2, x1, x0\n"
+        "    ret\n"
+        "FN_END snd_rem288_bad\n"
+    )
+    rem_s = td / "snd_rem.S"
+    rem_o = td / "snd_rem.o"
+    rem_s.write_text(rem_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(rem_s), "-o", str(rem_o)],
+        check=True,
+    )
+    rem_fn = load_object(rem_o)["snd_rem288_bad"]
+    _expect_fail(
+        "qflia_const_div_off_by_one",
+        lambda: verify_function(
+            rem_fn,
+            ProofSpec(
+                name="snd_rem288_bad",
+                postcond=lambda e, r: z3.And(
+                    r.regs[0] == z3.URem(e.regs[0], bv64(288)) + bv64(1),
+                    z3.Extract(63, 63, r.regs[0]) == z3.BitVecVal(0, 1),
+                ),
+            ),
+        ),
+    )
+    n += 1
+
+    # 52. Base-memory Select EUF->BV abstraction must fail closed when regions may overlap.
+    ov_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_bsel_alias\n"
+        "    ldr     x2, [x0]\n"
+        "    str     x1, [x2]\n"
+        "    ldr     x0, [x3]\n"
+        "    ret\n"
+        "FN_END snd_bsel_alias\n"
+    )
+    ov_s = td / "snd_bsel.S"
+    ov_o = td / "snd_bsel.o"
+    ov_s.write_text(ov_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(ov_s), "-o", str(ov_o)],
+        check=True,
+    )
+    ov_fn = load_object(ov_o)["snd_bsel_alias"]
+    _expect_fail(
+        "base_sel_missing_disjoint_fails_closed",
+        lambda: verify_function(
+            ov_fn,
+            ProofSpec(
+                name="snd_bsel_alias",
+                setup=lambda st: st.regions.extend([
+                    MemRegion("hdr", st.regs[0], 8, writable=False),
+                    MemRegion("dst", st.mem.load(st.regs[0], 8), 8, writable=True),
+                    MemRegion("other", st.regs[3], 8, writable=False),
+                ]),
+                # Intentionally omit disjointness between dst and other!
+                postcond=lambda e, r: r.regs[0] == e.mem.load(e.regs[3], 8),
+            ),
+        ),
+    )
+    n += 1
+
     return n
 
 

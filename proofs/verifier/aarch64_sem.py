@@ -79,6 +79,7 @@ _Span = Tuple[int, int, int]  # (base_expr_id, signed_lo, signed_hi), non-wrappi
 _DisjPair = Tuple[int, _HiBound, int, _HiBound]
 _DisjIndex = Tuple[
     Dict[int, int],
+    Dict[int, Tuple[int, int]],
     Dict[Tuple[int, int], List[_DisjPair]],
     Dict[int, z3.BitVecRef],
     z3.Solver,
@@ -86,6 +87,8 @@ _DisjIndex = Tuple[
 ]
 _DisjEntry = Tuple[z3.Solver, Dict[Tuple[int, int, int, int], bool], _DisjIndex]
 _DISJOINT_SOLVER_CACHE: Dict[Tuple[int, ...], _DisjEntry] = {}
+_BASE_SEL_BV: Dict[Tuple[int, int], Tuple[z3.ExprRef, z3.ExprRef, z3.BitVecRef]] = {}
+_BASE_SEL_SEQ = 0
 
 
 def _as_s64(val: int) -> int:
@@ -199,10 +202,104 @@ def _split_base_bound(
     return None
 
 
+def _resolve_affine(
+    bid: int, off: int, affine_eqs: Dict[int, Tuple[int, int]]
+) -> Tuple[int, int]:
+    seen: set[int] = set()
+    while bid in affine_eqs and bid not in seen:
+        seen.add(bid)
+        nb, delta = affine_eqs[bid]
+        bid = nb
+        off = _as_s64(off + delta)
+    return bid, off
+
+
+def _abstract_base_selects(expr: z3.ExprRef) -> Optional[z3.ExprRef]:
+    """Sound EUF->BV abstraction of Select(base_arr, idx); rejects Store/quantifier/array-UF."""
+    global _BASE_SEL_SEQ
+    cache: Dict[int, z3.ExprRef] = {}
+
+    def _rec(n: z3.ExprRef) -> Optional[z3.ExprRef]:
+        global _BASE_SEL_SEQ
+        nid = n.get_id()
+        hit = cache.get(nid)
+        if hit is not None:
+            return hit
+        if z3.is_quantifier(n):
+            return None
+        if z3.is_app(n):
+            dk = n.decl().kind()
+            if dk == z3.Z3_OP_STORE:
+                return None
+            if dk == z3.Z3_OP_SELECT:
+                arr = n.arg(0)
+                if not (z3.is_const(arr) and z3.is_bv_sort(n.sort())):
+                    return None
+                idx_r = _rec(n.arg(1))
+                if idx_r is None:
+                    return None
+                idx_s = z3.simplify(idx_r)
+                skey = (arr.get_id(), idx_s.get_id())
+                ent = _BASE_SEL_BV.get(skey)
+                if ent is None:
+                    if len(_BASE_SEL_BV) >= 8192:
+                        _BASE_SEL_BV.clear()
+                        _DISJOINT_SOLVER_CACHE.clear()
+                    _BASE_SEL_SEQ += 1
+                    bv = z3.BitVec(f"__mako_bsel_{_BASE_SEL_SEQ}", n.sort().size())
+                    _BASE_SEL_BV[skey] = (arr, idx_s, bv)
+                else:
+                    bv = ent[2]
+                cache[nid] = bv
+                return bv
+            ch = n.children()
+            if any(z3.is_array(c) for c in ch) or (
+                z3.is_bv_sort(n.sort()) and n.sort().size() > 64
+            ):
+                return None
+            nch: List[z3.ExprRef] = []
+            changed = False
+            for c in ch:
+                nc = _rec(c)
+                if nc is None:
+                    return None
+                if nc.get_id() != c.get_id():
+                    changed = True
+                nch.append(nc)
+            if dk == z3.Z3_OP_DISTINCT and len(nch) == 2:
+                res = z3.Not(nch[0] == nch[1])
+            elif dk == z3.Z3_OP_DISTINCT:
+                return None
+            else:
+                res = n.decl()(*nch) if changed else n
+            cache[nid] = res
+            return res
+        if z3.is_array(n):
+            return None
+        cache[nid] = n
+        return n
+
+    return _rec(expr)
+
+
+def _conds_to_bv(conds: List[z3.BoolRef]) -> Tuple[z3.BoolRef, ...]:
+    out: List[z3.BoolRef] = []
+    for c in _flatten_and(tuple(conds)):
+        if not _has_array(c):
+            out.append(c)
+        else:
+            ac = _abstract_base_selects(c)
+            if ac is not None:
+                out.append(ac)  # type: ignore[arg-type]
+    return tuple(out)
+
+
 def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
     """Extract sound certified non-wrapping disjoint interval pairs (const & symbolic lengths)."""
     flat = _flatten_and(bv_conds)
     const_eqs: Dict[int, int] = {}
+    affine_eqs: Dict[int, Tuple[int, int]] = {}
+    base_exprs: Dict[int, z3.BitVecRef] = {}
     for c in flat:
         if z3.is_eq(c):
             a, b = c.arg(0), c.arg(1)
@@ -210,11 +307,34 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
                 const_eqs[a.get_id()] = b.as_long()
             elif z3.is_bv_value(a) and not z3.is_bv_value(b):
                 const_eqs[b.get_id()] = a.as_long()
+    for c in flat:
+        if z3.is_eq(c):
+            a, b = c.arg(0), c.arg(1)
+            if not (z3.is_bv_sort(a.sort()) and a.sort().size() == 64):
+                continue
+            if z3.is_const(a) and not z3.is_bv_value(a) and a.get_id() not in const_eqs:
+                sp = _split_base_off(b, const_eqs)
+                if sp is not None and sp[0] != a.get_id():
+                    affine_eqs.setdefault(a.get_id(), sp)
+                    if sp[0] not in base_exprs:
+                        for t in _collect_add_terms(b):
+                            if t.get_id() == sp[0]:
+                                base_exprs[sp[0]] = t
+                                break
+                    continue
+            if z3.is_const(b) and not z3.is_bv_value(b) and b.get_id() not in const_eqs:
+                sp = _split_base_off(a, const_eqs)
+                if sp is not None and sp[0] != b.get_id():
+                    affine_eqs.setdefault(b.get_id(), sp)
+                    if sp[0] not in base_exprs:
+                        for t in _collect_add_terms(a):
+                            if t.get_id() == sp[0]:
+                                base_exprs[sp[0]] = t
+                                break
     nonwrap: set[_Span] = set()
     nonwrap_sym: set[Tuple[int, int]] = set()  # (base_id, sym_len_id) for [base, base+sym_len)
     low_bound: Dict[int, int] = {}
     high_bound: Dict[int, int] = {}
-    base_exprs: Dict[int, z3.BitVecRef] = {}
     # Pass 1: collect non-wrapping constant and symbolic spans + scalar bounds.
     for c in flat:
         ule = _as_ule_pair(c)
@@ -291,16 +411,23 @@ def _build_disjoint_index(bv_conds: Tuple[z3.BoolRef, ...]) -> _DisjIndex:
     for c in flat:
         if not z3.is_or(c) and not _mentions_any_id(c, ptr_ids):
             s_idx.add(c)
-    return const_eqs, pairs, base_exprs, s_idx, {}
+    return const_eqs, affine_eqs, pairs, base_exprs, s_idx, {}
 
 
 def _find_base_and_off(
-    expr: z3.BitVecRef, const_eqs: Dict[int, int], base_exprs: Dict[int, z3.BitVecRef]
+    expr: z3.BitVecRef,
+    const_eqs: Dict[int, int],
+    affine_eqs: Dict[int, Tuple[int, int]],
+    base_exprs: Dict[int, z3.BitVecRef],
 ) -> Optional[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]:
     """Return (base_id, const_offset_or_None, sym_offset_or_None) if expr is base + offset."""
     lin = _split_base_off(expr, const_eqs)
-    if lin is not None and lin[0] in base_exprs:
-        return lin[0], lin[1], None
+    if lin is not None:
+        rid, roff = _resolve_affine(lin[0], lin[1], affine_eqs)
+        if rid in base_exprs:
+            return rid, roff, None
+        if lin[0] in base_exprs:
+            return lin[0], lin[1], None
     for term in _collect_add_terms(expr):
         tid = term.get_id()
         if tid in base_exprs:
@@ -308,6 +435,13 @@ def _find_base_and_off(
             if z3.is_bv_value(off):
                 return tid, _as_s64(off.as_long()), None
             return tid, None, off
+        if tid in affine_eqs:
+            rid, delta = _resolve_affine(tid, 0, affine_eqs)
+            if rid in base_exprs:
+                off = z3.simplify(expr - term + bv64(delta))
+                if z3.is_bv_value(off):
+                    return rid, _as_s64(off.as_long()), None
+                return rid, None, off
     return None
 
 
@@ -357,11 +491,20 @@ def _in_span_offset(
 def _fast_interval_disjoint(
     a1: z3.BitVecRef, l1: int, a2: z3.BitVecRef, l2: int, idx: _DisjIndex
 ) -> bool:
-    const_eqs, pairs, base_exprs, s_idx, span_memo = idx
+    const_eqs, affine_eqs, pairs, base_exprs, s_idx, span_memo = idx
+    lin1 = _split_base_off(a1, const_eqs)
+    lin2 = _split_base_off(a2, const_eqs)
+    if lin1 is not None and lin2 is not None:
+        r1_id, r1_off = _resolve_affine(lin1[0], lin1[1], affine_eqs)
+        r2_id, r2_off = _resolve_affine(lin2[0], lin2[1], affine_eqs)
+        if r1_id == r2_id:
+            d = (r1_off - r2_off) & ((1 << 64) - 1)
+            if l2 <= d <= ((1 << 64) - l1):
+                return True
     if not pairs:
         return False
-    r1 = _find_base_and_off(a1, const_eqs, base_exprs)
-    r2 = _find_base_and_off(a2, const_eqs, base_exprs)
+    r1 = _find_base_and_off(a1, const_eqs, affine_eqs, base_exprs)
+    r2 = _find_base_and_off(a2, const_eqs, affine_eqs, base_exprs)
     if r1 is None or r2 is None:
         return False
     cands = pairs.get((r1[0], r2[0]))
@@ -404,11 +547,23 @@ def _ranges_disjoint(
     cached = res_memo.get(q_key)
     if cached is not None:
         return cached
-    if _fast_interval_disjoint(a1, l1, a2, l2, disj_idx):
+    qa1 = _abstract_base_selects(a1) if _has_array(a1) else a1
+    qa2 = _abstract_base_selects(a2) if _has_array(a2) else a2
+    if qa1 is None or qa2 is None:
+        res_memo[q_key] = False
+        return False
+    qa1_bv: z3.BitVecRef = qa1  # type: ignore[assignment]
+    qa2_bv: z3.BitVecRef = qa2  # type: ignore[assignment]
+    if _fast_interval_disjoint(qa1_bv, l1, qa2_bv, l2, disj_idx):
         res_memo[q_key] = True
         return True
-    overlap = z3.Or(z3.ULT(diff, bv64(l2)), z3.ULT(-diff, bv64(l1)))
-    s_idx = disj_idx[3]
+    q_diff = (
+        z3.simplify(qa1_bv - qa2_bv)
+        if (qa1_bv.get_id() != a1.get_id() or qa2_bv.get_id() != a2.get_id())
+        else diff
+    )
+    overlap = z3.Or(z3.ULT(q_diff, bv64(l2)), z3.ULT(-q_diff, bv64(l1)))
+    s_idx = disj_idx[4]
     s_idx.push()
     s_idx.add(overlap)
     disj = s_idx.check() == z3.unsat
@@ -432,8 +587,7 @@ class SymMem:
     rodata: Tuple[Tuple[z3.BitVecRef, bytes], ...] = ()
 
     def with_conds(self, conds: List[z3.BoolRef]) -> "SymMem":
-        bvc = tuple(c for c in conds if not _has_array(c))
-        return SymMem(self.base, self.writes, bvc, self.rodata)
+        return SymMem(self.base, self.writes, _conds_to_bv(conds), self.rodata)
 
     def store(self, addr: z3.BitVecRef, val: z3.BitVecRef, nbytes: int) -> "SymMem":
         return SymMem(
@@ -452,7 +606,7 @@ class SymMem:
         addr_s = z3.simplify(addr)
         bvc = self.bv_conds
         if extra_conds:
-            bvc = bvc + tuple(c for c in extra_conds if not _has_array(c))
+            bvc = bvc + _conds_to_bv(extra_conds)
         maybe_ro: List[Tuple[z3.BitVecRef, bytes]] = []
         for ro_base, ro_bytes in self.rodata:
             diff = z3.simplify(addr_s - ro_base)
@@ -464,12 +618,15 @@ class SymMem:
                 continue
             if _ranges_disjoint(addr_s, nbytes, ro_base, len(ro_bytes), bvc):
                 continue
-            s_in = z3.SolverFor("QF_BV")
-            s_in.add(*bvc)
-            s_in.add(z3.Not(_in_region(addr_s, nbytes, ro_base, bv64(len(ro_bytes)))))
-            if s_in.check() == z3.unsat:
-                ro_arr = _rodata_z3_array(ro_bytes)
-                return _raw_load_le(ro_arr, z3.simplify(addr_s - ro_base), nbytes)
+            qa = _abstract_base_selects(addr_s) if _has_array(addr_s) else addr_s
+            if qa is not None:
+                s_in = z3.SolverFor("QF_BV")
+                s_in.add(*bvc)
+                qa_bv: z3.BitVecRef = qa  # type: ignore[assignment]
+                s_in.add(z3.Not(_in_region(qa_bv, nbytes, ro_base, bv64(len(ro_bytes)))))
+                if s_in.check() == z3.unsat:
+                    ro_arr = _rodata_z3_array(ro_bytes)
+                    return _raw_load_le(ro_arr, z3.simplify(addr_s - ro_base), nbytes)
             maybe_ro.append((ro_base, ro_bytes))
         res: Optional[z3.BitVecRef] = None
         for idx in range(len(self.writes) - 1, -1, -1):
