@@ -122,4 +122,58 @@
 #define DB_SR_STOR_MAX         40
 #define DB_SR_SIZE             48
 
+/* Persistent checksummed WAL flat KV store (all disk I/O via IoVtable):
+ * On-disk WAL record (32B header + key[klen] + val[vlen]):
+ *   +0:  u64 checksum  (low 64b of keccak256(record[8 .. 32+klen+vlen)))
+ *   +8:  u32 magic     (0x4D4B5631 = "MKV1")
+ *   +12: u32 op        (1 = PUT, 2 = DEL)
+ *   +16: u32 klen      (1..64)
+ *   +20: u32 vlen      (0..4096)
+ *   +24: u64 seq       (monotonic 1, 2, ...)
+ *   +32: u8  key[klen] || u8 val[vlen]
+ */
+#define KV_REC_CSUM            0
+#define KV_REC_MAGIC           8
+#define KV_REC_OP              12
+#define KV_REC_KLEN            16
+#define KV_REC_VLEN            20
+#define KV_REC_SEQ             24
+#define KV_REC_HDR_SIZE        32
+#define KV_MAGIC_LO            0x5631
+#define KV_MAGIC_HI            0x4d4b
+#define KV_OP_PUT              1
+#define KV_OP_DEL              2
+#define KV_MAX_KEY             64
+#define KV_MAX_VAL             4096
+#define KV_IO_BUF_CAP          4352
+
+/* In-memory KV index entry (128 bytes = 1 << 7):
+ *   +0:  u64 klen      +8:  u64 val_off    +16: u64 val_len    +24: u64 flags (1=LIVE)
+ *   +32: u64 rec_off   +40: u64 seq        +64: u8  key[64]
+ */
+#define KV_IDX_KLEN            0
+#define KV_IDX_VAL_OFF         8
+#define KV_IDX_VAL_LEN         16
+#define KV_IDX_FLAGS           24
+#define KV_IDX_REC_OFF         32
+#define KV_IDX_SEQ             40
+#define KV_IDX_KEY             64
+#define KV_IDX_SIZE            128
+#define KV_IDX_SHIFT           7
+#define KV_IDX_F_LIVE          1
+
+/* MakoKvStore header + inline 4352B WAL staging buffer (4416 bytes, 16-byte aligned):
+ *   +0:  const IoVtable *vt    +8:  MakoKvIdxEntry *idx_ptr   +16: u64 idx_cap
+ *   +24: u64 idx_len           +32: u64 wal_off               +40: u64 seq
+ *   +48: u64 pad0              +56: u64 pad1                  +64: u8  io_buf[4352]
+ */
+#define KV_VT                  0
+#define KV_IDX_PTR             8
+#define KV_IDX_CAP             16
+#define KV_IDX_LEN             24
+#define KV_WAL_OFF             32
+#define KV_SEQ                 40
+#define KV_IO_BUF              64
+#define KV_STORE_SIZE          4416
+
 #endif /* MAKO_DB_INC */
