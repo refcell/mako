@@ -47,4 +47,15 @@
 #define CLI_CFG_FLAGS         80
 #define CLI_CFG_SIZE          96
 
+/* Zero-alloc KEY=VALUE env/config file parser bounds & MakoEnvEntry (32 bytes). */
+#define ENV_MAX_KEY_LEN       64
+#define ENV_MAX_VAL_LEN       256
+#define ENV_MAX_LINES         256
+
+#define ENV_KEY_OFF           0
+#define ENV_KEY_LEN           8
+#define ENV_VAL_OFF           16
+#define ENV_VAL_LEN           24
+#define ENV_ENTRY_SIZE        32
+
 #endif /* MAKO_CLI_DEFS_INC */
