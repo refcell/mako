@@ -18,7 +18,7 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - [x] MPT node types (Empty, Leaf, Extension, Branch-16+value) RLP node hashing (`>= 32` bytes hashed via Keccak-256, `< 32` bytes inlined) (`src/execution/trie/node.S`) + Z3 proofs
 - [x] Ordered MPT root builder from sorted `(key, value)` pairs (`mako_trie_root_sorted`) — computes exact tx root, receipt root, withdrawal root, storage root, and state root + Ethereum trie test vectors
 - [x] Dynamic mutable MPT (`insert`, `get`, `delete`, `root`) over fixed node arena (`src/execution/trie/mpt_{core,mut}.S`) + Z3 structural & bounds proofs + seeded fuzzing against naive sorted-root oracle
-- [ ] MPT Merkle inclusion & exclusion proof verification (`mako_trie_verify_proof`) and proof generation (`src/execution/trie/proof.S`) — shared with `proof` lane
+- [x] MPT Merkle inclusion & exclusion proof verification (`mako_trie_verify_proof`) and proof generation (`src/execution/trie/proof.S`) — shared with `proof` lane
 - [ ] Static-arena journaled `StateDB` (`src/execution/db/statedb.S`): accounts (nonce, balance, storage_root, code_hash), contract bytecode store, storage slots, warm/cold access lists (EIP-2929), transient storage (EIP-1153)
 - [ ] `StateDB` nested `snapshot()` / `revert(snap_id)` / `commit()` journal ring buffer + Z3 snapshot-rollback exact restoration proofs!
 - [ ] `StateDB` state-root computation (updates dirty storage tries -> account RLP -> account state trie root) matching Ethereum & Base mainnet rules (EIP-161 empty-account pruning)
@@ -30,3 +30,4 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - 2026-12-02: Shipped `src/execution/trie/node.S` + `trie.inc` (15 functions, 326 Z3 obligations for RLP codec, Empty/Leaf/Ext/Branch-16+val encoders, `<32` inline vs `>=32` Keccak ref rule, Ethereum vectors + 512-iter fuzz).
 - 2026-12-02: Shipped `src/execution/trie/root_sorted.S` (16 functions, 453 Z3 obligations for zero-recursion depth-indexed HashBuilder + `mako_trie_root_sorted`, official Ethereum `trietest.json` vectors + 128-trial fuzz).
 - 2026-12-02: Shipped `src/execution/trie/mpt_{core,mut}.S` (41 functions, 100% Z3 structural/bounds/termination proofs over 512B slab arena with O(1) freelist, incremental dirty-bit hashing, unordered Ethereum vectors + 256-op differential fuzz matching `mako_trie_root_sorted` bit-for-bit).
+- 2026-12-02: Shipped `src/execution/trie/proof.S` (17 functions, 674 Z3 obligations for EIP-1186 Merkle inclusion/exclusion proof verification + generation over inline/hashed nodes, tamper rejection vectors + 2048-proof fuzz).

@@ -108,4 +108,35 @@
 #define MPT_WALK_NIBS          5480
 #define MPT_SIZE               5552
 
+/* Decoded RLP item view (32 bytes, zero-copy):
+ *   +0:  u64 payload_ptr   +8:  u64 payload_len
+ *   +16: u64 total_len     +24: u64 is_list (0=string, 1=list)
+ */
+#define RLP_ITEM_PTR           0
+#define RLP_ITEM_PLEN          8
+#define RLP_ITEM_TLEN          16
+#define RLP_ITEM_IS_LIST       24
+#define RLP_ITEM_SIZE          32
+
+/* Proof verifier step status codes (internal):
+ *   0 = exclusion proven, 1 = inclusion (val_ptr/val_len set),
+ *   2 = continue hashed (exp_hash updated), 3 = continue inline (cur_rlp/cur_len updated),
+ *  -1 = MAKO_ERR_INVALID.
+ * MakoProofCtx (96 bytes on stack):
+ *   +0:  u64 depth         +8:  u64 is_inline
+ *   +16: u64 cur_rlp       +24: u64 cur_len
+ *   +32: u64 val_ptr       +40: u64 val_len
+ *   +48: u8  exp_hash[32]  +80: u64 nibs_ptr   +88: u64 nib_len
+ */
+#define PCTX_DEPTH             0
+#define PCTX_IS_INLINE         8
+#define PCTX_CUR_RLP           16
+#define PCTX_CUR_LEN           24
+#define PCTX_VAL_PTR           32
+#define PCTX_VAL_LEN           40
+#define PCTX_EXP_HASH          48
+#define PCTX_NIBS_PTR          80
+#define PCTX_NIB_LEN           88
+#define PCTX_SIZE              96
+
 #endif /* MAKO_TRIE_INC */
