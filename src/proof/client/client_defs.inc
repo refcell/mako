@@ -48,4 +48,21 @@
 #define SAMP_ROOTS_CAP 24
 #define SAMP_ROOTS_LEN 32
 
+/* MakoTransitionRun (128 bytes): end-to-end multi-block fault-proof bridge descriptor. */
+#define TRRUN_SIZE            128
+#define TRRUN_ORACLE_VT       0
+#define TRRUN_CB              8
+#define TRRUN_BOOT            16
+#define TRRUN_SCHEDULE_ID     24
+#define TRRUN_PROPOSER        32
+#define TRRUN_INTERM_ROOTS    40
+#define TRRUN_INTERM_CAP      48
+#define TRRUN_INTERM_INTERVAL 56
+#define TRRUN_SAFE_BLOCK      64
+#define TRRUN_SAFE_TIMESTAMP  72
+#define TRRUN_SAFE_L1_ORIGIN  80
+#define TRRUN_MAX_BLOCKS      88
+#define TRRUN_BLOCK_TIME_S    96
+#define TRRUN_GAS_LIMIT       104
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
