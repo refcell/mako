@@ -1409,6 +1409,43 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ProofSpec(name="selftest_popcnt64", postcond=_post_pop64),
     )
     checks += 1
+    # 8. Symbolic Z3 IEEE-754 proof: FABS(FNEG(x)) == FABS(x) + FCVTZS/FCVTZU NaN saturation!
+    fp_src = td / "p4_1_fp.S"
+    fp_obj = td / "p4_1_fp.o"
+    fp_src.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_fp_abs_neg\n"
+        "    fmov    d0, x0\n"
+        "    fneg    d1, d0\n"
+        "    fabs    d0, d0\n"
+        "    fabs    d1, d1\n"
+        "    fmov    x0, d0\n"
+        "    fmov    x1, d1\n"
+        "    ret\nFN_END selftest_fp_abs_neg\n"
+        "FN_BEGIN selftest_fp_fcvt_sat\n"
+        "    fmov    d0, x0\n"
+        "    fcvtzs  x0, d0\n"
+        "    fcvtzu  x1, d0\n"
+        "    ret\nFN_END selftest_fp_fcvt_sat\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(fp_src), "-o", str(fp_obj),
+    ])
+    fp_fns = load_object(fp_obj)
+    verify_function(
+        fp_fns["selftest_fp_abs_neg"],
+        ProofSpec(name="selftest_fp_abs_neg", postcond=lambda e, r: r.regs[0] == r.regs[1]),
+    )
+    verify_function(
+        fp_fns["selftest_fp_fcvt_sat"],
+        ProofSpec(
+            name="selftest_fp_fcvt_sat",
+            precond=lambda st: st.regs[0] == bv64(0x7FF8000000000000),
+            postcond=lambda e, r: z3.And(r.regs[0] == bv64(0), r.regs[1] == bv64(0)),
+        ),
+    )
+    checks += 2
     checks += 1
     return checks
 

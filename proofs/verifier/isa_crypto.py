@@ -66,8 +66,8 @@ def _sub_byte(b: z3.BitVecRef, key: str, table: Tuple[int, ...]) -> z3.BitVecRef
 
 
 def _xtime(b: z3.BitVecRef) -> z3.BitVecRef:
-    hi = z3.Extract(7, 7, b) == z3.BitVecVal(1, 1)
-    return (b << z3.BitVecVal(1, 8)) ^ z3.If(hi, z3.BitVecVal(0x1B, 8), z3.BitVecVal(0, 8))
+    mask = z3.SignExt(7, z3.Extract(7, 7, b)) & z3.BitVecVal(0x1B, 8)
+    return (b << z3.BitVecVal(1, 8)) ^ mask
 
 
 def _xtime_int(x: int) -> int:

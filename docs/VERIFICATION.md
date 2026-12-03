@@ -35,8 +35,10 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    `VCNT`, `VCLZ`, `VRBIT`, `VABS`, `VNEG`, `S/UMAX`/`S/UMIN`, `SDOT`/`UDOT`, `LD1`/`ST1`;
    `isa_atomics.py`: `DMB`/`DSB`/`ISB`/`CLREX`, `BTI`/`HINT`, `PACIASP`/`AUTIASP`/`XPACLRI`,
    `LDAR`/`STLR`, `LDXR`/`LDAXR`/`STXR`/`STLXR`, `CAS*`, `SWP*`, `LDADD*`/`LDCLR*`/`LDEOR*`/
-   `LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`), and byte-addressed little-endian memory
-   (`SymMem`) with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
+   `LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`; `isa_fp.py`: IEEE-754 scalar `FADD`/`FSUB`/
+   `FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FABS`/`FNEG`/`FSQRT`/`FMOV`/`FCVT`/`FCMP`/
+   `FCSEL`/`SCVTF`/`UCVTF`/`FCVTZS`/`FCVTZU`), and byte-addressed little-endian memory (`SymMem`)
+   with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
    - **Memory safety:** every `LDR`/`STR`/`LDP`/`STP` address lies within the stack frame
@@ -87,8 +89,8 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (186 opcodes,
-GPRs, NZCV flags, memory modes, jump-table `BR`, rodata, NEON/SIMD, Crypto, LSE, LL/SC, PAC/BTI).
+across randomized + boundary inputs covering 100% of executable decoded opcodes (206 opcodes,
+GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, Crypto, LSE, LL/SC, PAC/BTI, IEEE-754 FP).
 In addition, `proofs/verifier/test_soundness.py` (invoked automatically by `just verify-selftest`)
 runs 24 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack
 overflow, callee-saved GPR/SIMD clobbers, misaligned `SP` at `BL`, reachable `BRK`, broken loop

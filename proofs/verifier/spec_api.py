@@ -518,8 +518,155 @@ def _is_sat(conds: List[z3.BoolRef]) -> bool:
     s = z3.SolverFor(logic)
     if logic == "AUFBV":
         s.set("expand_select_store", True)
+    if any(_has_nonlinear(c) for c in conds):
+        s.set("timeout", 500)
     s.add(*conds)
-    return s.check() == z3.sat
+    return s.check() != z3.unsat
+
+
+def _flatten_and(expr: z3.BoolRef) -> List[z3.BoolRef]:
+    out: List[z3.BoolRef] = []
+    stack: List[z3.BoolRef] = [expr]
+    while stack:
+        e = stack.pop()
+        if z3.is_and(e):
+            stack.extend(reversed(e.children()))
+        elif not z3.is_true(e):
+            out.append(e)
+    return out
+
+
+_NONLINEAR_OPS = frozenset((
+    z3.Z3_OP_BMUL, z3.Z3_OP_BUDIV, z3.Z3_OP_BSDIV,
+    z3.Z3_OP_BUREM, z3.Z3_OP_BSREM, z3.Z3_OP_BUDIV_I, z3.Z3_OP_BSDIV_I,
+))
+
+
+def _has_nonlinear(expr: z3.ExprRef) -> bool:
+    seen: set = set()
+    stack: List[z3.ExprRef] = [expr]
+    while stack:
+        n = stack.pop()
+        nid = n.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if z3.is_app(n):
+            if n.decl().kind() in _NONLINEAR_OPS and not any(
+                z3.is_bv_value(c) for c in n.children()
+            ):
+                return True
+            stack.extend(n.children())
+    return False
+
+
+def _collect_var_names(exprs: List[z3.ExprRef]) -> set:
+    names: set = set()
+    seen: set = set()
+    stack: List[z3.ExprRef] = list(exprs)
+    while stack:
+        n = stack.pop()
+        nid = n.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if z3.is_const(n) and n.decl().kind() == z3.Z3_OP_UNINTERPRETED:
+            names.add(n.decl().name())
+        if z3.is_quantifier(n):
+            stack.append(n.body())
+        elif z3.is_app(n):
+            stack.extend(n.children())
+    return names
+
+
+def _is_unary_lambda(expr: z3.ExprRef) -> bool:
+    return z3.is_quantifier(expr) and expr.is_lambda() and expr.num_vars() == 1
+
+
+def _sel_beta(arr: z3.ExprRef, idx: z3.BitVecRef) -> z3.ExprRef:
+    if _is_unary_lambda(arr):
+        return z3.substitute_vars(arr.body(), idx)
+    if z3.is_app(arr) and arr.decl().kind() == z3.Z3_OP_STORE:
+        return z3.If(idx == arr.arg(1), arr.arg(2), _sel_beta(arr.arg(0), idx))
+    return z3.Select(arr, idx)
+
+
+def _select_indices(exprs: List[z3.ExprRef], arr_id: int) -> List[z3.ExprRef]:
+    idxs: List[z3.ExprRef] = []
+    seen: set = set()
+    stack: List[z3.ExprRef] = list(exprs)
+    while stack:
+        n = stack.pop()
+        nid = n.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if z3.is_app(n):
+            if n.decl().kind() == z3.Z3_OP_SELECT and n.arg(0).get_id() == arr_id:
+                idxs.append(n.arg(1))
+            stack.extend(n.children())
+    return idxs
+
+
+def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
+    """Sound monotonicity / array-extensionality fast-paths (only returns True on Z3 UNSAT)."""
+    if not z3.is_implies(prop):
+        return False
+    hyps = _flatten_and(prop.arg(0))
+    goal = prop.arg(1)
+    if logic == "AUFBV":
+        goal_q = _has_quantifier(goal)
+        # 1. Drop quantified hypotheses for a quantifier-free goal (entailment monotonicity).
+        if not goal_q:
+            qf = [h for h in hyps if not _has_quantifier(h)]
+            if len(qf) < len(hyps):
+                s = z3.SolverFor(_logic_for(qf + [goal]))
+                s.set("timeout", 500)
+                s.add(*qf, z3.Not(goal))
+                if s.check() == z3.unsat:
+                    return True
+        # 2. Array-extensionality Skolemization + unary Lambda beta-reduction into QF_AUFBV.
+        if z3.is_eq(goal) and z3.is_array(goal.arg(0)):
+            lhs, rhs = goal.arg(0), goal.arg(1)
+            dom = lhs.sort().domain()
+            if z3.is_bv_sort(dom):
+                used = _collect_var_names(hyps + [goal])
+                kname = "__mako_ext_k"
+                n = 0
+                while kname in used:
+                    n += 1
+                    kname = f"__mako_ext_k_{n}"
+                k = z3.BitVec(kname, dom.size())
+                neg_goal = _sel_beta(lhs, k) != _sel_beta(rhs, k)
+                qf_hyps = [h for h in hyps if not _has_quantifier(h)]
+                inst: List[z3.BoolRef] = []
+                for h in hyps:
+                    if _has_quantifier(h) and z3.is_eq(h) and z3.is_array(h.arg(0)):
+                        a, b = h.arg(0), h.arg(1)
+                        if a.sort() == lhs.sort():
+                            inst.append(_sel_beta(a, k) == _sel_beta(b, k))
+                            for arr in (a, b):
+                                if not _is_unary_lambda(arr):
+                                    for idx in _select_indices(qf_hyps + [neg_goal], arr.get_id()):
+                                        inst.append(_sel_beta(a, idx) == _sel_beta(b, idx))
+                all_c = qf_hyps + inst + [neg_goal]
+                if not any(_has_quantifier(c) for c in all_c):
+                    s = z3.SolverFor(_logic_for(all_c))
+                    s.set("timeout", 2000)
+                    s.add(*all_c)
+                    if s.check() == z3.unsat:
+                        return True
+        return False
+    # 3. Drop nonlinear mul/div/rem hypotheses for a linear goal (entailment monotonicity).
+    if not _has_nonlinear(goal):
+        lin = [h for h in hyps if not _has_nonlinear(h)]
+        if len(lin) < len(hyps):
+            s = z3.SolverFor(_logic_for(lin + [goal]))
+            s.set("timeout", 500)
+            s.add(*lin, z3.Not(goal))
+            if s.check() == z3.unsat:
+                return True
+    return False
 
 
 def _split_quantified_goal(prop: z3.BoolRef) -> List[z3.BoolRef]:
@@ -539,6 +686,8 @@ def _prove_single(
     name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int
 ) -> None:
     logic = _logic_for([prop])
+    if emit_dir is None and _try_monotone_fastpath(prop, logic):
+        return
     s = z3.SolverFor(logic)
     if logic == "AUFBV":
         s.set("expand_select_store", True)
