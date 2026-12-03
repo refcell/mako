@@ -544,4 +544,33 @@
 #define SIG_Y_PARITY                   64   /* u64 (0 or 1) */
 #define SIG_SIZE                       72
 
+/* Base FeeConfig (24 bytes): EIP-1559 elasticity & pre/post-Canyon denominators. */
+#define FEECFG_ELASTICITY              0    /* u64 (Base default: 6) */
+#define FEECFG_DENOM                   8    /* u64 (Base pre-Canyon: 50) */
+#define FEECFG_DENOM_CANYON            16   /* u64 (Base post-Canyon: 250) */
+#define FEECFG_SIZE                    24
+
+/* Genesis SystemConfig state (160 bytes, matches base_common_genesis::SystemConfig). */
+#define GSYSCFG_OVERHEAD               0    /* u8[32]: B256 BE fee overhead */
+#define GSYSCFG_SCALAR                 32   /* u8[32]: B256 BE fee scalar */
+#define GSYSCFG_BATCHER_ADDR           64   /* u8[20]: L1 batcher address */
+#define GSYSCFG_FLAGS                  84   /* u32: presence bitmask (MAKO_GSYSCFG_HAS_*) */
+#define GSYSCFG_GAS_LIMIT              88   /* u64: L2 block gas limit */
+#define GSYSCFG_EIP1559_DENOM          96   /* u32: Holocene EIP-1559 denominator */
+#define GSYSCFG_EIP1559_ELASTIC        100  /* u32: Holocene EIP-1559 elasticity */
+#define GSYSCFG_OP_FEE_SCALAR          104  /* u32: Isthmus operator fee scalar */
+#define GSYSCFG_DA_FOOTPRINT           108  /* u16: Jovian DA footprint gas scalar */
+#define GSYSCFG_OP_FEE_CONST           112  /* u64: Isthmus operator fee constant */
+#define GSYSCFG_MIN_BASE_FEE           120  /* u64: Jovian min base fee */
+#define GSYSCFG_BASE_FEE_SCALAR        128  /* u64: optional base fee scalar */
+#define GSYSCFG_BLOB_FEE_SCALAR        136  /* u64: optional blob base fee scalar */
+#define GSYSCFG_SIZE                   160
+
+#define MAKO_GSYSCFG_HAS_EIP1559       1
+#define MAKO_GSYSCFG_HAS_OP_FEE        2
+#define MAKO_GSYSCFG_HAS_MIN_BASE_FEE  4
+#define MAKO_GSYSCFG_HAS_DA_FOOTPRINT  8
+#define MAKO_GSYSCFG_HAS_BASE_SCALAR   16
+#define MAKO_GSYSCFG_HAS_BLOB_SCALAR   32
+
 #endif /* MAKO_LAYOUT_INC */
