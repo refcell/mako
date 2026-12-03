@@ -33,7 +33,7 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 ## Phase 3 Backlog (Performance, Composer Parity & External Codec Interop)
 - [x] `src/batcher/encoder/`: Pure-ASM `BatchComposer` (`SingleBatch 0x00` encoder filtering `0x7e` deposits, matching `base/base/crates/batcher/encoder/src/composer.rs`) cross-verified directly with `src/consensus/protocol/batch.S` `mako_single_batch_decode` + Z3 proofs + fuzz
 - [x] `src/batcher/compress/`: O(1) 3-byte hash-table LZ77 full-32KiB-window DEFLATE match finder + Z3 bounds & termination proofs + compression-ratio regression tests
-- [ ] `src/batcher/submit/`: EIP-4844 blob base fee `fake_exponential` calculator & replacement fee-floor / nonce-resync policy (matches `base/base/crates/utilities/tx-manager/src/blob_fee_policy.rs`) + Z3 overflow & monotonicity proofs
+- [x] `src/batcher/submit/`: EIP-4844 blob base fee `fake_exponential` calculator & replacement fee-floor / nonce-resync policy (matches `base/base/crates/utilities/tx-manager/src/blob_fee_policy.rs`) + Z3 overflow & monotonicity proofs
 - [ ] `etc/devnet/`: External codec interop gate (`brotli -d` + Python `zlib.decompress` on live pure-ASM channel outputs) + multi-blob (`>130KB`) live devnet derivation test in `just devnet smoke`
 
 ## Log
@@ -52,3 +52,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Upgraded live 200ms devnet & `just devnet smoke` with pure-ASM Ethereum MPT roots (`mako_trie_root_sorted`), Jovian `0x7e` L1BlockInfo system deposit txs (`mako_l1info_build_deposit_tx`), and live L1 reorg -> batcher requeue -> verifier recovery (91 safe blocks verified + `mako_test_devnet_mpt_and_l1info`).
 - 2026-12-02: Completed verified `BatchComposer` (`src/batcher/encoder/composer.S`, `composer_test.S`, 3 Z3-proved functions in 16.9s filtering `0x7e` deposits and encoding canonical `SingleBatch 0x00` cross-verified with consensus `mako_single_batch_decode`).
 - 2026-12-02: Completed verified O(1) 16384-bucket hash-table full-32KiB-window LZ77 DEFLATE encoder (`src/batcher/compress/lz77_ht.S`, `lz77_ht_test.S`, 5 Z3-proved functions, 16KB 8192B-distance compress+decode round-trip in 200 us).
+- 2026-12-02: Completed verified EIP-4844 `fake_exponential` & Base `BlobFeePolicy` (`src/batcher/submit/fee_policy.S`, `fee_policy_test.S`, 9 Z3-proved functions covering overflow-free Taylor series, 2x replacement floors, 90% landed decay, `[lower, upper]` clamping, and nonce resync).
