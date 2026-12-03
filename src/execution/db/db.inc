@@ -234,4 +234,16 @@
 #define DB_P_META_KLEN         4
 #define DB_P_META_VLEN         40
 
+/* EIP-170 chunked bytecode WAL persistence (up to 24576B = 6 x 4096B chunks):
+ *   Header (written LAST as atomic commit marker): 'H' || code_hash[32] (33B) -> len(8)||cnt(8)
+ *   Chunk idx (0..5): 'K' || code_hash[32] || idx(u16 LE) (35B) -> chunk[1..4096B]
+ */
+#define DB_CC_TAG_HDR          0x48
+#define DB_CC_TAG_DATA         0x4b
+#define DB_CC_HDR_KLEN         33
+#define DB_CC_HDR_VLEN         16
+#define DB_CC_DATA_KLEN        35
+#define DB_CC_CHUNK_SHIFT      12
+#define DB_CC_MAX_CHUNKS       6
+
 #endif /* MAKO_DB_INC */
