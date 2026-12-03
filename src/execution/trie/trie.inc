@@ -179,4 +179,67 @@
 #define EP_STOR_SHIFT          7
 #define EP_STOR_SIZE           128
 
+/* Reth / Base BranchNodeCompact layout (576 bytes, 16-byte aligned):
+ *   +0:   u16 state_mask        (bit i = child i present)
+ *   +2:   u16 tree_mask         (bit i = child i has subtree branch; subset of state_mask)
+ *   +4:   u16 hash_mask         (bit i = child i Keccak hash stored; subset of state_mask)
+ *   +6:   u8  has_root_hash     (0 or 1)
+ *   +7:   u8  hash_count        (0..16, == popcount(hash_mask))
+ *   +8:   u64 reserved          (0)
+ *   +16:  u8  root_hash[32]     (valid when has_root_hash == 1)
+ *   +48:  u8  hashes[16][32]    (512 bytes; ends at 560, padded to 576)
+ */
+#define BNODE_STATE_MASK       0
+#define BNODE_TREE_MASK        2
+#define BNODE_HASH_MASK        4
+#define BNODE_HAS_ROOT         6
+#define BNODE_HASH_COUNT       7
+#define BNODE_ROOT_HASH        16
+#define BNODE_HASHES           48
+#define BNODE_SIZE             576
+#define BNODE_HDR_WIRE         6
+#define BNODE_MAX_WIRE         550
+
+/* Sorted BranchNodeCompact cache entry (1024 bytes = 1 << 10, 16-byte aligned):
+ *   +0:   u64 path_len          (0..64 nibbles)
+ *   +8:   u64 flags             (bit 0: LIVE=1, bit 1: STORAGE=2)
+ *   +16:  u8  addr_hash[32]     (zero for AccountTrie, keccak(addr) for StorageTrie)
+ *   +48:  u8  path[64]          (unpacked nibbles 0..15, StoredNibbles canonical order)
+ *   +128: MakoBranchCompact node (576 bytes -> ends at 704, padded to 1024)
+ */
+#define BC_ENT_PLEN            0
+#define BC_ENT_FLAGS           8
+#define BC_ENT_ADDR            16
+#define BC_ENT_PATH            48
+#define BC_ENT_NODE            128
+#define BC_ENT_FLAG_LIVE       1
+#define BC_ENT_FLAG_STORAGE    2
+#define BC_ENT_SHIFT           10
+#define BC_ENT_SIZE            1024
+
+/* Sorted BranchNodeCompact cache header (32 bytes, 16-byte aligned):
+ *   +0:  MakoBranchCacheEntry *entries
+ *   +8:  u64 cap
+ *   +16: u64 len
+ *   +24: u64 reserved
+ */
+#define BC_ENTRIES             0
+#define BC_CAP                 8
+#define BC_LEN                 16
+#define BC_SIZE                32
+
+/* Sorted nibble prefix cursor (64 bytes, 16-byte aligned):
+ *   +0:  const MakoBranchCache *cache
+ *   +8:  u64 pos                (next entry index 0..cache->len)
+ *   +16: u64 is_storage         (0 = AccountTrie, 1 = StorageTrie scoped to addr_hash)
+ *   +24: u64 reserved
+ *   +32: u8  addr_hash[32]
+ */
+#define TCUR_CACHE             0
+#define TCUR_POS               8
+#define TCUR_IS_STORAGE        16
+#define TCUR_ADDR              32
+#define TCUR_SIZE              64
+
+
 #endif /* MAKO_TRIE_INC */
