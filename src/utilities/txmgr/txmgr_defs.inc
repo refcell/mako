@@ -35,4 +35,17 @@
 #define TXM_SS_MINED            72  /* B256[8]: 256 bytes */
 #define TXM_SS_SIZE             328
 
+/* MakoBlobFeePolicy (32 bytes): carried per-blob priority fee policy */
+#define TXM_BFP_LOWER_BOUND     0   /* u64: lowest tip/blob (wei) */
+#define TXM_BFP_UPPER_BOUND     8   /* u64: highest tip/blob (wei) */
+#define TXM_BFP_DECAY_PCT       16  /* u64: decay percent on land [0..100] */
+#define TXM_BFP_CUR_PER_BLOB    24  /* u64: carried p (wei per blob) */
+#define TXM_BFP_SIZE            32
+
+/* MakoBlobFees (24 bytes): EIP-4844 FeeOverride triple */
+#define TXM_BF_TIP_CAP          0   /* u64: max_priority_fee_per_gas */
+#define TXM_BF_FEE_CAP          8   /* u64: max_fee_per_gas */
+#define TXM_BF_BLOB_CAP         16  /* u64: max_fee_per_blob_gas */
+#define TXM_BF_SIZE             24
+
 #endif /* MAKO_TXMGR_DEFS_INC */
