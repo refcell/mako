@@ -176,4 +176,35 @@
 #define KV_IO_BUF              64
 #define KV_STORE_SIZE          4416
 
+/* Base Proof History versioned store (matches base/base execution/trie/src/db/schema.md):
+ * MakoHistEntry (256 bytes = 1 << 8, 16-byte aligned):
+ *   +0:  u64 block_number    +8:  u64 key_len (1..64)
+ *   +16: u64 val_len (0=MaybeDeleted::None tombstone, 1..128=Some)
+ *   +24: u64 flags           +32: u8  key[64]     +96: u8 val[128]
+ */
+#define HIST_ENT_BLOCK         0
+#define HIST_ENT_KLEN          8
+#define HIST_ENT_VLEN          16
+#define HIST_ENT_FLAGS         24
+#define HIST_ENT_KEY           32
+#define HIST_ENT_VAL           96
+#define HIST_ENT_MAX_KEY       64
+#define HIST_ENT_MAX_VAL       128
+#define HIST_ENT_SIZE          256
+#define HIST_ENT_SHIFT         8
+
+/* MakoProofHistory header (64 bytes, 16-byte aligned):
+ *   +0:  MakoHistEntry *entries   +8:  u64 cap            +16: u64 len
+ *   +24: u64 earliest_block       +32: u64 latest_block   +40: u64 has_window
+ *   +48: u64 total_pruned         +56: u64 pad
+ */
+#define HIST_ENTRIES           0
+#define HIST_CAP               8
+#define HIST_LEN               16
+#define HIST_EARLIEST          24
+#define HIST_LATEST            32
+#define HIST_HAS_WIN           40
+#define HIST_PRUNED            48
+#define HIST_STORE_SIZE        64
+
 #endif /* MAKO_DB_INC */
