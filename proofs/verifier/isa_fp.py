@@ -10,9 +10,10 @@ from aarch64_sem import SymState, bv32, bv64, eval_cond
 from obj_loader import FuncImage, Reloc
 
 FP_EXT_OPS = frozenset({
-    "FADD", "FSUB", "FMUL", "FDIV",
+    "FADD", "FSUB", "FMUL", "FDIV", "FMAX", "FMIN", "FMAXNM", "FMINNM",
     "FMADD", "FMSUB", "FNMADD", "FNMSUB",
     "FMOV_V", "FABS", "FNEG", "FSQRT", "FCVT",
+    "FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA",
     "FCMP", "FCMP_Z", "FCSEL",
     "SCVTF", "UCVTF", "FCVTZS", "FCVTZU",
     # Vector FP SIMD (.2S / .4S / .2D)
@@ -22,9 +23,15 @@ FP_EXT_OPS = frozenset({
     "VSCVTF", "VUCVTF", "VFCVTZS", "VFCVTZU",
 })
 
-_FP2_OPCODES = {0: "FMUL", 1: "FDIV", 2: "FADD", 3: "FSUB"}
+_FP2_OPCODES = {
+    0: "FMUL", 1: "FDIV", 2: "FADD", 3: "FSUB",
+    4: "FMAX", 5: "FMIN", 6: "FMAXNM", 7: "FMINNM",
+}
 _FP3_OPCODES = {(0, 0): "FMADD", (0, 1): "FMSUB", (1, 0): "FNMADD", (1, 1): "FNMSUB"}
-_FP1_OPCODES = {0: "FMOV_V", 1: "FABS", 2: "FNEG", 3: "FSQRT"}
+_FP1_OPCODES = {
+    0: "FMOV_V", 1: "FABS", 2: "FNEG", 3: "FSQRT",
+    8: "FRINTN", 9: "FRINTP", 10: "FRINTM", 11: "FRINTZ", 12: "FRINTA",
+}
 _VFP3_OPCODES = {
     (0, 0, 0x1A): "VFADD",
     (0, 1, 0x1A): "VFSUB",
@@ -286,6 +293,16 @@ def step_fp_ext(
         st.write_vreg(insn.rd, _canon_fp_bits(z3.fpSqrt(rne, a), nb))
         st.pc = next_pc
         return [("next", st)]
+    if op in ("FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA"):
+        rm_map = {
+            "FRINTN": z3.RNE(), "FRINTP": z3.RTP(), "FRINTM": z3.RTN(),
+            "FRINTZ": z3.RTZ(), "FRINTA": z3.RNA(),
+        }
+        a = z3.fpBVToFP(st.read_vreg(insn.rn, nbits), sort)
+        st.write_vreg(insn.rd, _canon_fp_bits(z3.fpRoundToIntegral(rm_map[op], a), nb))
+        st.pc = next_pc
+        return [("next", st)]
+
 
     if op == "FCVT":
         a = z3.fpBVToFP(st.read_vreg(insn.rn, nbits), sort)
@@ -309,6 +326,34 @@ def step_fp_ext(
         st.write_vreg(insn.rd, _canon_fp_bits(r, nb))
         st.pc = next_pc
         return [("next", st)]
+    if op in ("FMAX", "FMIN", "FMAXNM", "FMINNM"):
+        a_b = st.read_vreg(insn.rn, nbits)
+        b_b = st.read_vreg(insn.rm, nbits)
+        a = z3.fpBVToFP(a_b, sort)
+        b = z3.fpBVToFP(b_b, sort)
+        qnan = bv64(0x7FF8000000000000) if nb == 8 else bv32(0x7FC00000)
+        pos0 = z3.fpToIEEEBV(z3.fpZero(sort, False))
+        neg0 = z3.fpToIEEEBV(z3.fpZero(sort, True))
+        both_zero = z3.And(z3.fpIsZero(a), z3.fpIsZero(b))
+        is_max = op in ("FMAX", "FMAXNM")
+        z_res = (
+            z3.If(z3.Or(z3.Not(z3.fpIsNegative(a)), z3.Not(z3.fpIsNegative(b))), pos0, neg0)
+            if is_max
+            else z3.If(z3.Or(z3.fpIsNegative(a), z3.fpIsNegative(b)), neg0, pos0)
+        )
+        cmp_sel = z3.If(z3.fpGT(a, b) if is_max else z3.fpLT(a, b), a_b, b_b)
+        core = z3.If(both_zero, z_res, cmp_sel)
+        if op in ("FMAXNM", "FMINNM"):
+            res = z3.If(
+                z3.And(z3.fpIsNaN(a), z3.fpIsNaN(b)), qnan,
+                z3.If(z3.fpIsNaN(a), b_b, z3.If(z3.fpIsNaN(b), a_b, core)),
+            )
+        else:
+            res = z3.If(z3.Or(z3.fpIsNaN(a), z3.fpIsNaN(b)), qnan, core)
+        st.write_vreg(insn.rd, z3.simplify(res))
+        st.pc = next_pc
+        return [("next", st)]
+
 
     if op in ("FMADD", "FMSUB", "FNMADD", "FNMSUB"):
         a = z3.fpBVToFP(st.read_vreg(insn.rn, nbits), sort)

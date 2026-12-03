@@ -1438,9 +1438,23 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         "    umov    x1, v0.d[1]\n"
         "    orr     x0, x0, x1\n"
         "    ret\nFN_END selftest_vfp_abs_neg_2d\n"
+        "FN_BEGIN selftest_v85_flags_casp\n"
+        "    cmp     x0, x1\n"
+        "    cfinv\n"
+        "    cfinv\n"
+        "    cset    x2, hs\n"
+        "    sub     sp, sp, #32\n"
+        "    stp     x0, x1, [sp]\n"
+        "    mov     x4, sp\n"
+        "    mov     x6, x0\n"
+        "    mov     x7, x1\n"
+        "    caspal  x6, x7, x2, x3, [x4]\n"
+        "    ldp     x0, x1, [sp]\n"
+        "    add     sp, sp, #32\n"
+        "    ret\nFN_END selftest_v85_flags_casp\n"
     )
     subprocess.check_call([
-        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}",
+        "clang", "-arch", "arm64", "-march=armv8.5-a+lse", f"-I{REPO_ROOT / 'include'}",
         "-c", str(fp_src), "-o", str(fp_obj),
     ])
     fp_fns = load_object(fp_obj)
@@ -1460,7 +1474,17 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         fp_fns["selftest_vfp_abs_neg_2d"],
         ProofSpec(name="selftest_vfp_abs_neg_2d", postcond=lambda e, r: r.regs[0] == bv64(0)),
     )
-    checks += 3
+    verify_function(
+        fp_fns["selftest_v85_flags_casp"],
+        ProofSpec(
+            name="selftest_v85_flags_casp",
+            postcond=lambda e, r: z3.And(
+                r.regs[0] == z3.If(z3.UGE(e.regs[0], e.regs[1]), bv64(1), bv64(0)),
+                r.regs[1] == e.regs[3],
+            ),
+        ),
+    )
+    checks += 4
     checks += 1
     return checks
 
