@@ -30,4 +30,20 @@
 #define HTTP_REQ_FLAGS        72
 #define HTTP_REQ_SIZE         80
 
+/* MakoHttpClientReq: 72 bytes (zero-copy HTTP/1.1 client request descriptor). */
+#define HTTP_CREQ_METHOD      0
+#define HTTP_CREQ_PATH_PTR    8
+#define HTTP_CREQ_PATH_LEN    16
+#define HTTP_CREQ_HOST_PTR    24
+#define HTTP_CREQ_HOST_LEN    32
+#define HTTP_CREQ_BEARER_PTR  40
+#define HTTP_CREQ_BEARER_LEN  48
+#define HTTP_CREQ_BODY_PTR    56
+#define HTTP_CREQ_BODY_LEN    64
+#define HTTP_CREQ_SIZE        72
+
+#define HTTP_MAX_PATH_LEN     2048
+#define HTTP_MAX_HOST_LEN     256
+#define HTTP_MAX_BEARER_LEN   512
+
 #endif /* MAKO_HTTP_DEFS_INC */
