@@ -34,6 +34,29 @@ L_pc_modexp_big:
     .fill 32, 1, 0x00                        // exp_len = 0
     .fill 31, 1, 0x00
     .byte 0x01                               // mod_len = 1
+/* ModExp 0x05 vector: base_len=1, exp_len=1, mod_len=1, base=3, exp=13, mod=100 -> 23 (0x17). */
+L_pc_modexp_3_13_100:
+    .fill 31, 1, 0x00
+    .byte 0x01                               // base_len = 1
+    .fill 31, 1, 0x00
+    .byte 0x01                               // exp_len = 1
+    .fill 31, 1, 0x00
+    .byte 0x01                               // mod_len = 1
+    .byte 0x03, 0x0D, 0x64                   // base=3, exp=13, mod=100
+/* secp256k1 privkey=1, msg hash=0x01..01, nonce k=2 for ECRECOVER 0x01 roundtrip. */
+L_pc_ec_priv1:
+    .fill 31, 1, 0x00
+    .byte 0x01
+L_pc_ec_k2:
+    .fill 31, 1, 0x00
+    .byte 0x02
+L_pc_ec_hash:
+    .fill 32, 1, 0x42
+/* Expected Ethereum address for secp256k1 privkey == 1:
+ * 0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf */
+L_pc_ec_addr1:
+    .byte 0x7e, 0x5f, 0x45, 0x52, 0x09, 0x1a, 0x69, 0x12, 0x5d, 0x5d
+    .byte 0xfc, 0xb7, 0xb8, 0xc2, 0x65, 0x90, 0x29, 0x39, 0x5b, 0xdf
 
 SECTION_BSS
 .p2align 4
@@ -321,3 +344,105 @@ FN_BEGIN mako_test_evm_powmod_vectors
     ldp     x29, x30, [sp], #144
     ret
 FN_END mako_test_evm_powmod_vectors
+
+/* Test 4: Native precompile 0x01 (ECRECOVER) and 0x05 (MODEXP256) end-to-end execution. */
+FN_BEGIN mako_test_evm_precompile_ecrecover_modexp
+    stp     x29, x30, [sp, #-320]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* sig65=[sp,#32..96], in128=[sp,#112..239], req=[sp,#240..303], res=[sp,#304..319] */
+    ADR_PAGE(x19, L_pc_out)
+    ADD_PAGEOFF(x19, L_pc_out)
+
+    /* Sign L_pc_ec_hash with privkey=1, k=2 -> sig65 = r[32]||s[32]||v[1]. */
+    add     x0, sp, #32
+    ADR_PAGE(x1, L_pc_ec_hash)
+    ADD_PAGEOFF(x1, L_pc_ec_hash)
+    ADR_PAGE(x2, L_pc_ec_priv1)
+    ADD_PAGEOFF(x2, L_pc_ec_priv1)
+    ADR_PAGE(x3, L_pc_ec_k2)
+    ADD_PAGEOFF(x3, L_pc_ec_k2)
+    bl      SYM(mako_secp_ecdsa_sign)
+    cmp     x0, #1
+    b.ne    .Lpem_fail
+
+    /* Build 128-byte ECRECOVER input: hash(32) || 0x00..00||v(1) || r(32) || s(32). */
+    add     x0, sp, #112
+    mov     x1, #128
+    bl      SYM(mako_bytes_zero)
+    add     x0, sp, #112
+    ADR_PAGE(x1, L_pc_ec_hash)
+    ADD_PAGEOFF(x1, L_pc_ec_hash)
+    mov     x2, #32
+    bl      SYM(mako_bytes_copy)
+    ldrb    w2, [sp, #96]                    // v in {27, 28}
+    strb    w2, [sp, #175]                   // in128[63] = v
+    add     x0, sp, #176                     // in128[64..127] = r || s
+    add     x1, sp, #32
+    mov     x2, #64
+    bl      SYM(mako_bytes_copy)
+
+    /* Execute precompile 0x01 via mako_evm_precompile_exec! */
+    mov     x2, #0x01
+    str     x2, [sp, #(240 + EVM_PC_ID)]
+    mov     x2, #EVM_SPEC_ISTHMUS
+    str     x2, [sp, #(240 + EVM_PC_SPEC_ID)]
+    add     x2, sp, #112
+    str     x2, [sp, #(240 + EVM_PC_IN_PTR)]
+    mov     x2, #128
+    str     x2, [sp, #(240 + EVM_PC_IN_LEN)]
+    mov     x2, #5000
+    str     x2, [sp, #(240 + EVM_PC_GAS_LIMIT)]
+    str     x19, [sp, #(240 + EVM_PC_OUT_PTR)]
+    mov     x2, #128
+    str     x2, [sp, #(240 + EVM_PC_OUT_CAP)]
+    str     xzr, [sp, #(240 + EVM_PC_EXT_FN)]
+    add     x0, sp, #240
+    add     x1, sp, #304
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_GAS_USED)]
+    mov     x3, #3000
+    cmp     x2, x3
+    b.ne    .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #32
+    b.ne    .Lpem_fail
+    add     x0, x19, #12                     // recovered 20B address == 0x7E5F..5Bdf!
+    ADR_PAGE(x1, L_pc_ec_addr1)
+    ADD_PAGEOFF(x1, L_pc_ec_addr1)
+    bl      SYM(mako_addr_eq)
+    cmp     x0, #1
+    b.ne    .Lpem_fail
+
+    /* Execute precompile 0x05 (MODEXP 3^13 mod 100 == 23 = 0x17), Isthmus gas=200. */
+    mov     x2, #0x05
+    str     x2, [sp, #(240 + EVM_PC_ID)]
+    ADR_PAGE(x2, L_pc_modexp_3_13_100)
+    ADD_PAGEOFF(x2, L_pc_modexp_3_13_100)
+    str     x2, [sp, #(240 + EVM_PC_IN_PTR)]
+    mov     x2, #99
+    str     x2, [sp, #(240 + EVM_PC_IN_LEN)]
+    add     x0, sp, #240
+    add     x1, sp, #304
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_GAS_USED)]
+    cmp     x2, #200
+    b.ne    .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #1
+    b.ne    .Lpem_fail
+    ldrb    w2, [x19, #0]
+    cmp     w2, #23
+    b.ne    .Lpem_fail
+
+    mov     x0, #0
+    b       .Lpem_done
+.Lpem_fail:
+    mov     x0, #1
+.Lpem_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #320
+    ret
+FN_END mako_test_evm_precompile_ecrecover_modexp
