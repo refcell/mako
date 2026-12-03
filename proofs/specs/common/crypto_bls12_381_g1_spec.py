@@ -71,10 +71,10 @@ def _bls_handler(
         check_mem_access(st, st.regs[2], sz, False, obligations, f"bl3b_0x{st.pc:x}")
         clobber_caller_saved(st, f"bl3_{st.steps}")
         return
-    if target == "mako_mont_mul":
+    if target == "mako_mont6_mul":
         obligations.append((
             f"blmm_0x{st.pc:x}",
-            z3.Implies(pcond, z3.And(st.regs[4] == bv64(6), st.regs[5] == bv64(BLS_N0INV))),
+            z3.Implies(pcond, st.regs[4] == bv64(BLS_N0INV)),
         ))
         check_mem_access(st, st.regs[0], 48, True, obligations, f"blmmd_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 48, False, obligations, f"blmma_0x{st.pc:x}")

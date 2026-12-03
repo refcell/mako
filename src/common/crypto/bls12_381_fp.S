@@ -261,12 +261,11 @@ FN_BEGIN mako_bls_fp_mul
     mov     x29, sp
     ADR_PAGE(x3, SYM(mako_bls_p))
     ADD_PAGEOFF(x3, SYM(mako_bls_p))
-    mov     x4, #6
-    movz    x5, #0xfffd
-    movk    x5, #0xfffc, lsl #16
-    movk    x5, #0xfffc, lsl #32
-    movk    x5, #0x89f3, lsl #48       /* BLS_N0INV = 0x89f3fffcfffcfffd */
-    bl      SYM(mako_mont_mul)
+    movz    x4, #0xfffd
+    movk    x4, #0xfffc, lsl #16
+    movk    x4, #0xfffc, lsl #32
+    movk    x4, #0x89f3, lsl #48       /* BLS_N0INV = 0x89f3fffcfffcfffd */
+    bl      SYM(mako_mont6_mul)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_bls_fp_mul
