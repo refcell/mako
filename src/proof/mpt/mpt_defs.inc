@@ -56,4 +56,12 @@
 #define MPT_WALK_VAL_PTR   64
 #define MPT_WALK_VAL_LEN   72
 
+/* MakoMptAccount (112 bytes): Ethereum Yellow Paper RLP Account state. */
+#define MPT_ACCT_SIZE         112
+#define MPT_ACCT_NONCE        0
+#define MPT_ACCT_BALANCE      8
+#define MPT_ACCT_STORAGE_ROOT 40
+#define MPT_ACCT_CODE_HASH    72
+#define MPT_ACCT_EXISTS       104
+
 #endif /* MAKO_PROOF_MPT_DEFS_INC */
