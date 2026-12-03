@@ -32,9 +32,10 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] OP Stack / Base L2 predeploy address registry (`0x4200...`) and O(1) classifier (`src/common/consensus/predeploys.S`)
 - [x] `BaseTime` 200 ms sub-second metadata deposit & Denim timestamp schedule (`src/common/consensus/base_time.S`)
 - [x] Base transaction intrinsic gas (EIP-2028/3860/7623/7702) & 2D nonce helpers (`src/common/consensus/base_tx.S`)
-- [ ] Base EIP-1559 / Canyon / Holocene / Jovian base-fee & DA footprint calculators (`src/common/genesis/base_fee.S`)
-- [ ] Canonical Block Body RLP codec (`[txs, ommers, withdrawals]`) & empty-root verifiers (`src/common/consensus/block_body.S`)
-- [ ] Base Mainnet/Sepolia L1/L2 contract address book & hardfork feature matrix (`src/common/chains/contracts.S`)
+- [x] Canonical Block Body RLP codec (`[txs, ommers, withdrawals]`) & empty-root verifiers (`src/common/consensus/block_body.S`)
+- [ ] Base Mainnet/Sepolia/Devnet L1 contract address book, rollup timing & `BaseFeature` upgrade matrix (`src/common/chains/contracts.S`)
+- [ ] EIP-4844 / Pectra / Osaka blob fee schedule (`fake_exponential`), excess-blob-gas & KZG versioned hash (`src/common/consensus/eip4844.S`)
+- [ ] EIP-7702 `0xef0100` delegation indicator codec & `BaseTx` (`0x79`) domain signing digests / time-window validator (`src/common/consensus/base_tx_sig.S`)
 
 ## Log
 - 2026-12-02: Bootstrap landed — `u256.S` (7 functions, 100% verified, 1.25 ns/add, 4096-iter fuzz).
@@ -56,3 +57,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-03: Landed `src/common/consensus/predeploys.S` (9 O(1) leaf functions: all 25 Base/OP Stack predeploys in Predeploys::ALL order, 67B LUT O(1) classifier, 2048-slot 0x4200..07ff namespace predicate, alias-safe EIP-1967 0xc0d3.. code-address derivation, 4 fee-vault bitmask predicate, DEPOSITOR_ACCOUNT, and 8 upgrade Deployers 0x4210..0000..0007; 102 SMT obligations UNSAT in 2.6s + exhaustive sweep & fuzz). Completed Phase 2 backlog; extended Phase 3.
 - 2026-12-03: Landed `src/common/consensus/base_time.S` (11 functions: `mako_sat_mul_u64`, branchless 200 ms slot predicate, BaseTime storage slot & strict 36B `setTimestampMillisPart(uint16)` calldata codec, overflow-checked `timestamp_ms`, full `BaseTimeUpdateTx::validate_deposit` composing depositor/predeploy/domain-3 source_hash/calldata, overflow-free `div_ceil` Denim activation block, subsecond activation predicate, and exact saturating millisecond schedule + `(sec, ms)` split; 153 SMT obligations UNSAT + 128-block monotonicity fuzz).
 - 2026-12-03: Landed `src/common/consensus/base_tx.S` (11 functions matching `base-ref/crates/common/base-tx`: `mako_btx_count_zero_bytes`, EIP-2028/7623 saturating `data_costs`, Base AA 2D `nonce_key_cost`, saturating `sender_intrinsic`/`sender_floor`, checked `exec_gas_available`, EIP-3860 `initcode_gas`, `NonceManagerSlots::ADDRESS`, Solidity `slot_mapping`, ERC-7201 `nonce_slot` & `expiring_nonce_slot`; 111 SMT obligations UNSAT in 7.27s + live ERC-7201 `"base.nonce_manager"` derivation check & 128-iter fuzz).
+- 2026-12-03: Landed `src/common/consensus/block_body.S` (11 functions: `EMPTY_ROOT_HASH`/`EMPTY_OMMERS_HASH`/`EMPTY_REQUESTS_HASH` writers & constant-time predicates, EIP-2718 + Base/OP Stack `mako_envelope_classify`, OP Stack L2 `mako_block_body_validate_l2`, Slice list-payload writer `mako_rlp_w_list_payload`, and canonical RLP `mako_block_body_{decode,encode}`; 259 SMT obligations UNSAT + live keccak256/sha256 derivation checks, full 256-byte envelope sweep & 64-iter roundtrip fuzz).

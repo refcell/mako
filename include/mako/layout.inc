@@ -364,4 +364,16 @@
 #define BTX_GAS_SENDER_AUTH              64
 #define BTX_GAS_PAYER_AUTH               72
 
+/* MakoBlockBody: 64 bytes — zero-copy decoded canonical RLP block body. */
+#define BODY_SIZE                 64
+#define BODY_TXS_PTR              0   /* const u8 *: transactions RLP list payload */
+#define BODY_TXS_LEN              8   /* u64: byte length of transactions payload */
+#define BODY_OMMERS_PTR           16  /* const u8 *: ommers RLP list payload */
+#define BODY_OMMERS_LEN           24  /* u64: byte length of ommers payload */
+#define BODY_WITHDRAWALS_PTR      32  /* const u8 *: withdrawals RLP list payload */
+#define BODY_WITHDRAWALS_LEN      40  /* u64: byte length of withdrawals payload */
+#define BODY_FLAGS                48  /* u64: bit 0 = BODY_FLAG_HAS_WITHDRAWALS */
+#define BODY_TX_COUNT             56  /* u64: validated transaction item count */
+#define BODY_FLAG_HAS_WITHDRAWALS 1
+
 #endif /* MAKO_LAYOUT_INC */
