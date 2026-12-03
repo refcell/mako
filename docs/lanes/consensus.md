@@ -26,7 +26,14 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - [x] `src/consensus/engine/`: Engine driver state machine (unsafe/safe/finalized head tracking, `forkchoiceUpdated` + `newPayload` + `getPayload` orchestration, L1 reorg reset & recovery) + Z3 head-monotonicity (`finalized <= safe <= unsafe`) invariant proofs!
 - [x] `src/consensus/sequencer/`: 200 ms subsecond sequencer loop (150 ms seal timer, L1 origin drift bounds `max_sequencer_drift`, unsafe head publishing, clean handover to Engine driver)
 - [x] `src/consensus/p2p/`: P2P unsafe L2 block envelope signing/verification (secp256k1 domain `0x00..0x00` + chain_id + payload_hash), snappy framing, bounded peer table & scoring
-- [ ] `src/consensus/rpc/`: `optimism_syncStatus`, `optimism_rollupConfig`, `optimism_outputAtBlock`, `optimism_safeHeadAtL1Block`
+- [x] `src/consensus/rpc/`: `optimism_syncStatus`, `optimism_rollupConfig`, `optimism_outputAtBlock`, `optimism_safeHeadAtL1Block`
+
+## Phase 2 Backlog (Full Parity, Crypto Wiring, & E2E Pipeline)
+- [ ] `src/consensus/p2p/`: Real constant-time secp256k1 ECDSA P2P envelope signing & ecrecover verification (`src/common/crypto/secp256k1`) + bounded seen-hash LRU anti-replay cache (max 5 blocks/height) + Z3 proofs
+- [ ] `src/consensus/protocol/`: `SystemConfig` L1 `ConfigUpdate` log decoder & updater (batcher, gasConfig, gasLimit, EIP-1559 Holocene, operatorFee Isthmus, minBaseFee/DAFootprint Jovian) + Holocene/Jovian `extra_data` codec + Z3 proofs
+- [ ] `src/consensus/protocol/`: `SingleBatch` canonical RLP encoder + `SpanBatch` full `SpanBatchTransactions` column decoder (contract creation bits, sigs, `to` addresses, tx_data, nonces, gases, protected bits) + Z3 proofs & fuzz
+- [ ] `src/consensus/derive/`: Unified 7-stage `DerivePipeline` driver + `mako_ch_assemble` zero-alloc channel byte reassembler + full E2E L1-to-L2 derivation & reorg recovery DST tests + Z3 proofs
+- [ ] `src/consensus/rpc/`: Full JSON-RPC 2.0 request parser & response router for `optimism_*` and `admin_*Sequencer` methods with RFC 8259 error envelopes + Z3 proofs
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -39,3 +46,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - 2026-12-02: Shipped verified `engine/driver.S` (11 functions: EngineDriver head state machine, FCU/newPayload/getPayload lifecycle, V2/V3/V4 version selection, L1 reorg reset + Z3 finalized<=safe<=local_safe<=unsafe proofs + 1024-step fuzz).
 - 2026-12-02: Shipped verified `sequencer/sequencer.S` (8 functions: native 200ms slot / 150ms seal sequencer over IoVtable, Denim same-second origin pinning & max_sequencer_drift bounds, clean Engine handover + DST tests).
 - 2026-12-02: Shipped verified `p2p/gossip.S` (15 functions: OP Stack P2P signing hash via sha256+keccak256, secp256k1 canonical low-S check, Snappy raw codec w/ 10MiB zip-bomb guard, 32-peer fixed-point scoring + fuzz).
+- 2026-12-02: Shipped verified `rpc/optimism_rpc.S` (14 functions: OutputRoot V0 w/ golden vector, 64-entry SafeDB, method router, and RFC 8259 JSON encoders for all 4 `optimism_*` endpoints); completed all 10 original backlog items and opened Phase 2.

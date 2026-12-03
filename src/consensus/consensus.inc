@@ -378,4 +378,21 @@
 #define PT_ENTRIES                   16
 #define PT_SIZE                      1552
 
+/* SafeDB (64 entries x 80B + 16B header = 5136 bytes) and optimism_* RPC constants. */
+#define MAKO_SAFEDB_CAP              64
+#define SDBE_L1_EPOCH                0
+#define SDBE_SAFE_EPOCH              40
+#define SDBE_SIZE                    80
+
+#define SDB_COUNT                    0
+#define SDB_PAD                      8
+#define SDB_ENTRIES                  16
+#define SDB_SIZE                     5136
+
+#define MAKO_OPRPC_SYNC_STATUS       1
+#define MAKO_OPRPC_ROLLUP_CONFIG     2
+#define MAKO_OPRPC_OUTPUT_AT_BLOCK   3
+#define MAKO_OPRPC_SAFE_HEAD_AT_L1   4
+#define MAKO_OPRPC_JSON_W_SIZE       24
+
 #endif /* MAKO_CONSENSUS_INC */
