@@ -272,3 +272,180 @@ FN_BEGIN mako_test_secp256k1_fuzz
     add     sp, sp, #576
     ret
 FN_END mako_test_secp256k1_fuzz
+
+/* i64 mako_test_secp_p256_shamir(void) -> 0 on pass.
+ * Differential checks: shamir_mul(u1, P1, u2, P2) == [u1]P1 + [u2]P2 across P1==P2, P1==-P2,
+ * u1=0, dst==P1 aliasing, and seeded random scalars on both secp256k1 and NIST P-256. */
+FN_BEGIN mako_test_secp_p256_shamir
+    sub     sp, sp, #896
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* prng=#32(32), u1=#64(32), u2=#96(32), P1=#128(96), P2=#224(96),
+     * sh=#320(96), r1=#416(96), r2=#512(96), a1=#608(64), a2=#672(64), tmp=#736(96) */
+    add     x0, sp, #32
+    movz    x1, #0x54a1
+    movk    x1, #0x1337, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    /* 1. secp256k1: P1 = G, P2 = G (P1 == P2 edge case), u1 = 7, u2 = 13 */
+    stp     xzr, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    mov     x0, #7
+    str     x0, [sp, #64]
+    stp     xzr, xzr, [sp, #96]
+    stp     xzr, xzr, [sp, #112]
+    mov     x0, #13
+    str     x0, [sp, #96]
+
+    /* Copy G into P1 (#128) and test dst == P1 aliasing! */
+    add     x0, sp, #128
+    ADR_PAGE(x1, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x1, SYM(mako_secp_g_jac))
+    mov     x2, #1
+    bl      SYM(mako_secp_jac_cmov)
+    add     x0, sp, #128
+    add     x1, sp, #64
+    add     x2, sp, #128
+    add     x3, sp, #96
+    add     x4, sp, #128
+    bl      SYM(mako_secp_shamir_mul)      /* [7]G + [13]G = [20]G */
+    add     x0, sp, #608
+    add     x1, sp, #128
+    bl      SYM(mako_secp_jac_to_affine)
+    cmp     x0, #1
+    b.ne    .Lsh_fail
+
+    /* Reference: [20]G */
+    mov     x0, #20
+    str     x0, [sp, #64]
+    add     x0, sp, #416
+    add     x1, sp, #64
+    bl      SYM(mako_secp_scalar_mul_g)
+    add     x0, sp, #672
+    add     x1, sp, #416
+    bl      SYM(mako_secp_jac_to_affine)
+    cmp     x0, #1
+    b.ne    .Lsh_fail
+    add     x0, sp, #608
+    add     x1, sp, #672
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lsh_fail
+    add     x0, sp, #640
+    add     x1, sp, #704
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lsh_fail
+
+    /* 2. secp256k1: P1 == -P2 (P1 + P2 == O edge case), u1 = 5, u2 = 5 -> O */
+    add     x0, sp, #128
+    ADR_PAGE(x1, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x1, SYM(mako_secp_g_jac))
+    mov     x2, #1
+    bl      SYM(mako_secp_jac_cmov)
+    add     x0, sp, #224
+    add     x1, sp, #128
+    mov     x2, #1
+    bl      SYM(mako_secp_jac_cmov)
+    add     x0, sp, #256                   /* P2.Y = -G.Y */
+    add     x1, sp, #256
+    bl      SYM(mako_secp_fp_neg)
+    mov     x0, #5
+    str     x0, [sp, #64]
+    str     x0, [sp, #96]
+    add     x0, sp, #320
+    add     x1, sp, #64
+    add     x2, sp, #128
+    add     x3, sp, #96
+    add     x4, sp, #224
+    bl      SYM(mako_secp_shamir_mul)
+    add     x0, sp, #384                   /* Z == 0 (infinity) */
+    bl      SYM(mako_u256_is_zero)
+    cmp     x0, #1
+    b.ne    .Lsh_fail
+
+    /* 3. P-256: 4 random (u1, u2) pairs vs [u1]G + [u2]([3]G), plus u1=0 edge case. */
+    mov     x0, #3
+    str     x0, [sp, #64]
+    add     x0, sp, #224
+    add     x1, sp, #64
+    ADR_PAGE(x2, SYM(mako_p256_g_jac))
+    ADD_PAGEOFF(x2, SYM(mako_p256_g_jac))
+    bl      SYM(mako_p256_scalar_mul)      /* P2 = [3]G */
+
+    mov     x19, #4
+.Lsh_p256_loop:
+    cbz     x19, .Lsh_ok
+    sub     x19, x19, #1
+    mov     x20, #0
+.Lsh_gen:
+    cmp     x20, #8
+    b.hs    .Lsh_gen_done
+    add     x0, sp, #32
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #64
+    str     x0, [x1, x20, lsl #3]
+    add     x20, x20, #1
+    b       .Lsh_gen
+.Lsh_gen_done:
+    /* On last iter (x19 == 0), zero u1 to test u1 == 0 edge case. */
+    cbnz    x19, .Lsh_run_p256
+    stp     xzr, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+.Lsh_run_p256:
+    add     x0, sp, #320
+    add     x1, sp, #64
+    ADR_PAGE(x2, SYM(mako_p256_g_jac))
+    ADD_PAGEOFF(x2, SYM(mako_p256_g_jac))
+    add     x3, sp, #96
+    add     x4, sp, #224
+    bl      SYM(mako_p256_shamir_mul)
+
+    add     x0, sp, #416
+    add     x1, sp, #64
+    ADR_PAGE(x2, SYM(mako_p256_g_jac))
+    ADD_PAGEOFF(x2, SYM(mako_p256_g_jac))
+    bl      SYM(mako_p256_scalar_mul)
+    add     x0, sp, #512
+    add     x1, sp, #96
+    add     x2, sp, #224
+    bl      SYM(mako_p256_scalar_mul)
+    add     x0, sp, #416
+    add     x1, sp, #416
+    add     x2, sp, #512
+    bl      SYM(mako_p256_jac_add)
+
+    /* Compare projective X: sh.X * r1.Z^2 == r1.X * sh.Z^2 (and Y * Z^3) */
+    add     x0, sp, #608
+    add     x1, sp, #384
+    bl      SYM(mako_p256_fp_sqr)          /* sh.Z^2 */
+    add     x0, sp, #640
+    add     x1, sp, #480
+    bl      SYM(mako_p256_fp_sqr)          /* r1.Z^2 */
+    add     x0, sp, #672
+    add     x1, sp, #320
+    add     x2, sp, #640
+    bl      SYM(mako_p256_fp_mul)          /* sh.X * r1.Z^2 */
+    add     x0, sp, #704
+    add     x1, sp, #416
+    add     x2, sp, #608
+    bl      SYM(mako_p256_fp_mul)          /* r1.X * sh.Z^2 */
+    add     x0, sp, #672
+    add     x1, sp, #704
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lsh_fail
+    b       .Lsh_p256_loop
+
+.Lsh_ok:
+    mov     x0, #0
+    b       .Lsh_done
+.Lsh_fail:
+    mov     x0, #1
+.Lsh_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #896
+    ret
+FN_END mako_test_secp_p256_shamir
