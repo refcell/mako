@@ -476,4 +476,30 @@
 #define MAKO_BTX_PAYER_OPEN            1
 #define MAKO_BTX_PAYER_NAMED           2
 
+/* Ethereum L1 chain IDs, hardfork indices, and MakoEthL1Config (96B). */
+#define MAKO_ETH_L1_MAINNET_ID         1
+#define MAKO_ETH_L1_SEPOLIA_ID         11155111
+#define MAKO_ETH_L1_HOLESKY_ID         17000
+#define MAKO_ETH_L1_HOODI_ID           560048
+#define MAKO_ETH_L1_DEVNET_ID          1337
+#define MAKO_ETH_L1_COUNT              5
+
+#define MAKO_ETH_FORK_SHANGHAI         0
+#define MAKO_ETH_FORK_CANCUN           1
+#define MAKO_ETH_FORK_PRAGUE           2
+#define MAKO_ETH_FORK_OSAKA            3
+#define MAKO_ETH_FORK_BPO1             4
+#define MAKO_ETH_FORK_BPO2             5
+#define MAKO_ETH_FORK_COUNT            6
+
+#define ETHL1_SIZE                     96
+#define ETHL1_CHAIN_ID                 0   /* u64 */
+#define ETHL1_MERGE_NETSPLIT_BLK       8   /* u64 (0 = none) */
+#define ETHL1_FORK_TIMES               16  /* u64[6]: Shanghai..BPO2 (48B) */
+#define ETHL1_FLAGS                    64  /* bit0=dao, bit1=ethash, bit2=deposit */
+#define ETHL1_DEPOSIT_CONTRACT         72  /* Address (20B) + 4B pad */
+#define MAKO_ETH_L1_FLAG_DAO           1
+#define MAKO_ETH_L1_FLAG_ETHASH        2
+#define MAKO_ETH_L1_FLAG_DEPOSIT       4
+
 #endif /* MAKO_LAYOUT_INC */
