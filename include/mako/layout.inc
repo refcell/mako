@@ -225,4 +225,17 @@
 #define GEN_SCALAR               96
 #define GEN_BATCHER_ADDR         104
 
+/* MakoL1FeeParams: 80 bytes — OP Stack L1 data & operator fee parameters. */
+#define L1FEE_SIZE               80
+#define L1FEE_L1_BASE_FEE        0
+#define L1FEE_OVERHEAD           8
+#define L1FEE_BASE_SCALAR        16
+#define L1FEE_BLOB_BASE_FEE      24
+#define L1FEE_BLOB_SCALAR        32
+#define L1FEE_OP_SCALAR          40
+#define L1FEE_OP_CONSTANT        48
+#define L1FEE_DA_SCALAR          56
+#define L1FEE_FLAGS              64
+#define L1FEE_FLAG_EMPTY_ECOTONE 1
+
 #endif /* MAKO_LAYOUT_INC */
