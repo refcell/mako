@@ -205,7 +205,7 @@ def _apply_subst(expr: z3.ExprRef, pairs: List[Tuple[z3.ExprRef, z3.ExprRef]]) -
 
 def _mem_to_array(mem: SymMem) -> z3.ArrayRef:
     arr = mem.base
-    for addr, nbytes, val in mem.writes:
+    for addr, val, nbytes in mem.writes:
         for i in range(nbytes):
             arr = z3.Store(arr, addr + bv64(i), z3.Extract(i * 8 + 7, i * 8, val))
     return arr
@@ -336,7 +336,7 @@ def check_contract_soundness(
     for idx, pc in enumerate(st_c.path_conds[base_pc_len:]):
         post_claims.append((f"post_pc_{idx}", _apply_subst(pc, subst_pairs)))
 
-    for idx, (addr, nbytes, val) in enumerate(st_c.mem.writes):
+    for idx, (addr, val, nbytes) in enumerate(st_c.mem.writes):
         s_addr = _apply_subst(addr, subst_pairs)
         s_val = _apply_subst(val, subst_pairs)
         got = r_real.mem.load(s_addr, nbytes)

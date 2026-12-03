@@ -35,11 +35,12 @@ from spec_api import (
 
 _LOAD_OPS = frozenset((
     "LDR", "LDRB", "LDRH", "LDRSB", "LDRSH", "LDRSW", "LDP", "LDNP",
-    "LDR_V", "LDP_V", "LDAR", "LDXR", "LDAXR", "LD1", "LD1R",
+    "LDR_V", "LDP_V", "LDAR", "LDXR", "LDAXR", "LD1", "VLD1", "VLD2", "VLD3", "VLD4",
+    "VLD1R", "VLD2R", "VLD3R", "VLD4R",
 ))
 _STORE_OPS = frozenset((
     "STR", "STRB", "STRH", "STP", "STNP", "STR_V", "STP_V",
-    "STLR", "STXR", "STLXR", "ST1", "CAS", "SWP",
+    "STLR", "STXR", "STLXR", "ST1", "VST1", "VST2", "VST3", "VST4", "CAS", "SWP",
     "LDADD", "LDCLR", "LDEOR", "LDSET", "LDSMAX", "LDSMIN", "LDUMAX", "LDUMIN",
 ))
 _LSE_RMW_OPS = frozenset((
@@ -129,7 +130,10 @@ def _insn_reads_writes(insn: Insn) -> Tuple[List[int], List[int]]:
             reads.append(insn.rn)
         if insn.rm is not None and insn.rm < 31:
             reads.append(insn.rm)
-        if op not in ("LDR_V", "LDP_V", "LD1", "LD1R"):
+        if op not in (
+            "LDR_V", "LDP_V", "LD1", "VLD1", "VLD2", "VLD3", "VLD4",
+            "VLD1R", "VLD2R", "VLD3R", "VLD4R",
+        ):
             if insn.rd is not None and insn.rd < 31:
                 writes.append(insn.rd)
             if insn.rt2 is not None and insn.rt2 < 31:

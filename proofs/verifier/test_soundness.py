@@ -630,12 +630,53 @@ def run_soundness_suite(td: Path | None = None) -> int:
     )
     def _cc_valid_mem(st, obs):
         ptr, val = st.regs[0], st.regs[1]
-        st.mem = st.mem.store(ptr, 8, val)
+        st.mem = st.mem.store(ptr, val, 8)
         contract_return(st, "cc_valid_mem", x0=bv64(0))
 
     res_mem = check_contract_soundness(
         "snd_cc_store", cc_fns["snd_cc_store"], sp_store, _cc_valid_mem
     )
+
+    # 45. NEON structure LD2/ST2 OOB memory safety must fail closed.
+    ns_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_ld2_oob\n"
+        "    ld2     {v0.2d, v1.2d}, [x0]\n"
+        "    ret\n"
+        "FN_END snd_ld2_oob\n"
+    )
+    ns_s = td / "snd_ld2_oob.S"
+    ns_o = td / "snd_ld2_oob.o"
+    ns_s.write_text(ns_asm)
+    subprocess.run(
+        [
+            "clang", "-arch", "arm64",
+            f"-I{Path(__file__).resolve().parents[2] / 'include'}",
+            "-c", str(ns_s), "-o", str(ns_o),
+        ],
+        check=True,
+    )
+    ns_fn = load_object(ns_o)["snd_ld2_oob"]
+    # LD2 {v0.2d, v1.2d} reads 32 bytes; a 16-byte region MUST be rejected!
+    _expect_fail(
+        "ld2_oob_16b",
+        lambda: verify_function(
+            ns_fn,
+            ProofSpec(
+                name="snd_ld2_oob_16",
+                setup=lambda st: st.regions.append(MemRegion("buf", st.regs[0], bv64(16))),
+            ),
+        ),
+    )
+    # With a 32-byte readable region, LD2 succeeds cleanly.
+    verify_function(
+        ns_fn,
+        ProofSpec(
+            name="snd_ld2_ok_32",
+            setup=lambda st: st.regions.append(MemRegion("buf", st.regs[0], bv64(32))),
+        ),
+    )
+    n += 1
     assert res_mem.post_checked and not res_mem.frame_checked
     n += 6
 

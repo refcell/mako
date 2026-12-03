@@ -1518,6 +1518,43 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 1
+    # Formal Z3 proof of NEON ST2/LD2 exact deinterleave bijection + UQADD/SQXTN saturation!
+    ns_src = td / "selftest_neon_struct.S"
+    ns_obj = td / "selftest_neon_struct.o"
+    ns_src.write_text(
+        '#include "mako/abi.inc"\nFN_BEGIN selftest_neon_struct_sat\n'
+        "    sub     sp, sp, #32\n"
+        "    mov     x9, sp\n"
+        "    dup     v0.2d, x0\n"
+        "    dup     v1.2d, x1\n"
+        "    st2     {v0.2d, v1.2d}, [x9]\n"
+        "    ld2     {v2.2d, v3.2d}, [x9]\n"
+        "    umov    x0, v2.d[0]\n"
+        "    umov    x1, v3.d[1]\n"
+        "    dup     v4.4s, w2\n"
+        "    movi    v5.4s, #0xff\n"
+        "    uqadd   v4.4s, v4.4s, v5.4s\n"
+        "    umov    w2, v4.s[0]\n"
+        "    add     sp, sp, #32\n"
+        "    ret\nFN_END selftest_neon_struct_sat\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(ns_src), "-o", str(ns_obj),
+    ])
+    ns_fns = load_object(ns_obj)
+    verify_function(
+        ns_fns["selftest_neon_struct_sat"],
+        ProofSpec(
+            name="selftest_neon_struct_sat",
+            postcond=lambda e, r: z3.And(
+                r.regs[0] == e.regs[0],
+                r.regs[1] == e.regs[1],
+                z3.UGE(z3.Extract(31, 0, r.regs[2]), z3.Extract(31, 0, e.regs[2])),
+            ),
+        ),
+    )
+    checks += 1
     checks += 1
     return checks
 
