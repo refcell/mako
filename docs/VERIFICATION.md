@@ -71,6 +71,10 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    stdio pipe-worker fallback for restricted sandboxes) using Longest-Processing-Time (LPT)
    scheduling and a sound SHA-256 incremental proof cache (`.cache/verify/cache.json`) keyed
    on the verifier source, Z3 version, `.o` binary, and spec files (`--no-cache` / `-j N`).
+   Passing `--profile` prints the top 15 slowest functions, `--profile-fn <name>` runs a detailed
+   per-obligation Z3 & `SymMem` diagnostic profile, and `--cross-elf` cross-assembles all `src/`
+   and `bin/` sources to Linux AArch64 ELF64 objects (`-Wa,-L`) and verifies them under the same
+   100% coverage gate.
 
 ## Trusted Computing Base (TCB) & Hardware Self-Test
 

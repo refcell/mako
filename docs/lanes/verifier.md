@@ -31,8 +31,11 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [x] Phase 2: ARMv8.1 LSE atomics & memory barriers (`DMB`/`DSB`/`ISB`, `LDAR`/`STLR`, `CAS`/`LDADD`/`SWP`/`LDCLR`/`LDSET`) for lock-free ring buffers and concurrent RPC/sequencer state
 - [x] Phase 3: ARMv8.0 Exclusive load/store (`LDXR`/`STXR`/`LDAXR`/`STLXR`/`CLREX`) + `BTI` / PAC hints (`PACIASP`/`AUTIASP`/`XPACI`) for ARMv8.0 Linux & hardened ABI compatibility
 - [x] Phase 3: Vector population-count & integer math plugin (`CNT`/`VCNT`, `VCLZ`, `VRBIT`, `VABS`, `VNEG`, `VUMAX`/`VUMIN`/`VSMAX`/`VSMIN`, `USHL`/`SSHL` reg-shift, `SDOT`/`UDOT`) + hardware fuzzer coverage
-- [ ] Phase 3: Cross-architecture full-repo Linux ELF formal verification mode (`verify.py --cross-elf`) assembling and verifying every `src/**/*.S` and `bin/**/*.S` as Linux AArch64 ELF64 objects
-- [ ] Phase 3: Per-obligation Z3 solver diagnostic profiler (`verify.py --profile-fn <name>`) printing per-obligation logic, AST size, solve latency, and `SymMem` disjointness hit rate
+- [x] Phase 3: Cross-architecture full-repo Linux ELF formal verification mode (`verify.py --cross-elf`) assembling and verifying every `src/**/*.S` and `bin/**/*.S` as Linux AArch64 ELF64 objects
+- [x] Phase 3: Per-obligation Z3 solver diagnostic profiler (`verify.py --profile-fn <name>`) printing per-obligation logic, AST size, solve latency, and `SymMem` disjointness hit rate
+- [ ] Phase 4: ARMv8.2 Scalar/Vector FP (`FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FCMP`/`SCVTF`/`UCVTF`/`FCVTZS`/`FCVTZU`) + hardware differential fuzzing
+- [ ] Phase 4: Multi-function call-graph contract soundness checker & auto-generated `@contract` templates (`proofs/verifier/gen_contract.py`)
+- [ ] Phase 4: Full-repo Linux ELF64 formal verification sweep + Mach-O vs ELF64 obligation-count parity check in CI
 - [x] Phase 2: Dedicated fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`) covering every safety, ABI, loop, frame, contract, relocation, and SMT2 tamper vector
 
 ## Log
@@ -55,3 +58,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - 2026-12-02: Added `isa_atomics.py` plugin with 15 barrier/acquire-release/LSE atomic opcodes (`DMB`/`DSB`/`ISB`, `LDAR`/`STLR`, `CAS*`, `SWP*`, `LDADD*`/`LDCLR*`/`LDEOR*`/`LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`), symbolic CAS+LDADD proof, and 163-opcode Apple Silicon differential fuzzing. Extended Phase 3 backlog.
 - 2026-12-02: Added ARMv8.0 LL/SC (`LDXR`/`LDAXR`/`STXR`/`STLXR`/`CLREX`, branching nondeterministically on success/spurious-fail), `BTI`, `HINT`, and `PACIASP`/`AUTIASP`/`XPACLRI` (enforcing paired `SP`-matched `X30` auth) to `isa_atomics.py` (selftest: 365 checks, 173 opcodes fuzzed on hardware).
 - 2026-12-02: Added 13 NEON math/bit/dot-product opcodes (`VCNT`, `VCLZ`, `VRBIT`, `VABS`, `VNEG`, `VSMAX`/`VSMIN`/`VUMAX`/`VUMIN`, `VUSHL`/`VSSHL`, `SDOT`/`UDOT`) to `isa_neon_ext.py` with symbolic 64-bit hardware `POPCNT` proof and 186-opcode Apple Silicon differential fuzzing.
+- 2026-12-02: Added symbolic-length `SymMem` disjointness + pointer-free `s_idx` (`mako_ring_push_byte` 125s -> 0.55s, 227x; `mako_ring_push` 165s -> 10.4s, 16x; `mako_evm_stack_swap` 223s -> 38s, 6x), Linux ELF `svc` wrapper formal verification (`mako_os_clock_ns`), `verify.py --cross-elf` (`cross_elf.py`, 108/108 ELF64 objs, 1,068/1,068 100% symbol parity), and `verify.py --profile-fn <name>` (`profile_fn.py`). Extended Phase 4 backlog.

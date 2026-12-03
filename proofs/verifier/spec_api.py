@@ -596,9 +596,56 @@ def check_smt2_file(path: Path) -> Tuple[str, str]:
     return path.name, prf.decl().name()
 
 
+def _verify_elf_svc_wrapper(func: FuncImage, spec: ProofSpec) -> int:
+    """Formally verify a straight-line Linux ELF svc #0 stack wrapper (e.g. mako_os_clock_ns)."""
+    svc_count = 0
+    for addr in sorted(func.insns.keys()):
+        word, _ = func.insns[addr]
+        insn = decode_aarch64(word, addr)
+        if insn.op == "SVC":
+            svc_count += 1
+        elif insn.op in ("B", "BL", "BR", "BLR", "B_COND", "CBZ", "CBNZ", "TBZ", "TBNZ"):
+            raise AssertionError(f"[{func.name}] ELF OS wrapper contains branch {insn.op}")
+    if svc_count != 1:
+        raise AssertionError(f"[{func.name}] ELF OS wrapper must contain exactly 1 SVC")
+    entry = _fresh_state(func, spec.stack_limit)
+    st = entry.clone()
+    obligations: List[Tuple[str, z3.BoolRef]] = []
+    for _ in range(len(func.insns) + 1):
+        word, reloc = func.insns[st.pc]
+        insn = decode_aarch64(word, st.pc)
+        if insn.op == "SVC":
+            pcond = z3.And(*st.path_conds) if st.path_conds else z3.BoolVal(True)
+            obligations.append((
+                f"svc_sp_align_0x{st.pc:x}",
+                z3.Implies(pcond, z3.Extract(3, 0, st.sp) == z3.BitVecVal(0, 4)),
+            ))
+            st.regs[0] = z3.BitVec(f"svc_ret_0x{st.pc:x}", 64)
+            if not st.sp.eq(entry.sp):
+                st.mem = st.mem.store(st.sp, z3.BitVec(f"svc_buf_0x{st.pc:x}", 128), 16)
+            st.pc += 4
+            continue
+        nexts = step_insn(st, insn, reloc, func, None, obligations)
+        if nexts and nexts[0][0] == "ret":
+            ret_st = nexts[0][1]
+            pcond = z3.And(*ret_st.path_conds) if ret_st.path_conds else z3.BoolVal(True)
+            abi_eqs = [ret_st.sp == entry.sp] + [
+                ret_st.regs[r] == entry.regs[r] for r in CALLEE_SAVED
+            ]
+            obligations.append(("abi_preserve_elf_svc", z3.Implies(pcond, z3.And(*abi_eqs))))
+            proved = 0
+            for oidx, (oname, prop) in enumerate(obligations):
+                proved += _prove_obligation(oname, prop, None, spec.name, idx=oidx)
+            return proved
+        st = nexts[0][1]
+    raise AssertionError(f"[{func.name}] ELF OS wrapper did not return")
+
+
 def _verify_os_shim(func: FuncImage, spec: ProofSpec) -> int:
     """Verify thin OS boundary shims contain ONLY direct branch + constant setup."""
     if len(func.insns) > 8:
+        if func.obj_format == "elf" and len(func.insns) <= 16:
+            return _verify_elf_svc_wrapper(func, spec)
         raise AssertionError(f"[{func.name}] OS shim exceeds max 8 instructions")
     seen_targets: List[str] = []
     saw_svc = False

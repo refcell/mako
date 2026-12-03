@@ -89,16 +89,20 @@ def _sha256_file(path: Path, memo: Dict[Path, str]) -> str:
     return memo[resolved]
 
 
+_CORE_ENGINE_FILES = (
+    "obj_loader.py",
+    "aarch64_decode.py",
+    "aarch64_sem.py",
+    "spec_api.py",
+    "isa_ext.py",
+)
+
+
 def _compute_engine_hash(specs_root: Path, memo: Dict[Path, str]) -> str:
     h = hashlib.sha256()
     h.update(f"{CACHE_VERSION}\0{z3.get_version_string()}\0".encode())
-    for py_path in sorted(VERIFIER_DIR.rglob("*.py")):
-        if (
-            py_path.name in ("selftest_cpu.py", "fuzz_isa_cpu.py")
-            or py_path.name.startswith("test_")
-            or (py_path.name.startswith("isa_") and py_path.name != "isa_ext.py")
-        ):
-            continue
+    for fname in _CORE_ENGINE_FILES:
+        py_path = VERIFIER_DIR / fname
         rel = py_path.relative_to(REPO_ROOT).as_posix()
         h.update(f"V:{rel}:{_sha256_file(py_path, memo)}\n".encode())
     for py_path in sorted(specs_root.rglob("*.py")):
@@ -473,6 +477,12 @@ def main() -> int:
     ap.add_argument("--verbose", "-v", action="store_true", help="Per-function details")
     ap.add_argument("--profile", action="store_true", help="Print top 15 slowest functions")
     ap.add_argument(
+        "--profile-fn", default="", help="Profile per-obligation Z3 & SymMem stats for one fn"
+    )
+    ap.add_argument(
+        "--cross-elf", action="store_true", help="Cross-assemble and verify Linux ELF64 objects"
+    )
+    ap.add_argument(
         "--jobs", "-j", type=int, default=0, help="Worker processes (0 = CPU count)"
     )
     ap.add_argument("--no-cache", action="store_true", help="Bypass incremental proof cache")
@@ -484,6 +494,14 @@ def main() -> int:
         return _run_pipe_worker(args.worker)
     if args.smt2_worker:
         return _run_smt2_pipe_worker()
+    if args.profile_fn:
+        from profile_fn import profile_function
+
+        return profile_function(args.profile_fn)
+    if args.cross_elf:
+        from cross_elf import run_cross_elf
+
+        return run_cross_elf(args.filter, args.jobs, args.no_cache, args.verbose)
     smt2_dir = Path(args.smt2_dir) if args.smt2_dir else SMT2_DIR
     if args.check_smt2 and not args.emit_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)
