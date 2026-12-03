@@ -72,4 +72,40 @@
 #define RLP_HDR_PAY_LEN  16
 #define RLP_HDR_PAY_PTR  24
 
+/* EIP-2718 + OP Stack transaction type identifiers. */
+#define MAKO_TX_LEGACY           0x00
+#define MAKO_TX_EIP2930          0x01
+#define MAKO_TX_EIP1559          0x02
+#define MAKO_TX_EIP4844          0x03
+#define MAKO_TX_EIP7702          0x04
+#define MAKO_TX_DEPOSIT          0x7e
+
+/* MakoTx: 384 bytes — unified zero-copy struct for Legacy/2930/1559/4844/7702/Deposit. */
+#define TX_SIZE                  384
+#define TX_TYPE                  0
+#define TX_FLAGS                 8
+#define TX_CHAIN_ID              16
+#define TX_NONCE                 24
+#define TX_GAS_LIMIT             32
+#define TX_MAX_FEE               40
+#define TX_MAX_PRIO_FEE          48
+#define TX_MAX_BLOB_FEE          56
+#define TX_V                     64
+#define TX_MINT_LO               72
+#define TX_MINT_HI               80
+#define TX_TO                    88
+#define TX_FROM                  112
+#define TX_SOURCE_HASH           136
+#define TX_VALUE                 168
+#define TX_SIG_R                 200
+#define TX_SIG_S                 232
+#define TX_INPUT                 264
+#define TX_ACCESS_LIST           280
+#define TX_BLOB_HASHES           296
+#define TX_AUTH_LIST             312
+#define TX_HASH                  328
+#define TX_FLAGS_HAS_TO          1
+#define TX_FLAGS_HAS_CHAIN_ID    2
+#define TX_FLAGS_IS_SYSTEM_TX    4
+
 #endif /* MAKO_LAYOUT_INC */

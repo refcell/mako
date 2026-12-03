@@ -21,7 +21,7 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] `B256`, `Address`, `Bytes` slice helpers: constant-time compare, zero check, hex encode/decode (0x-prefixed + EIP-55 checksum)
 - [x] Canonical RLP encoder (`src/common/rlp/encode.S`): single byte, short/long string, short/long list, `u64`, `U256`, `Address`, `B256` + bijection proofs
 - [x] Canonical RLP decoder (`src/common/rlp/decode.S`): zero-copy header parser, strict canonicality enforcement, `u64`/`U256`/bytes/list cursor + round-trip proofs + seeded fuzz
-- [ ] OP Stack & Ethereum transaction codecs (`src/common/consensus/tx.S`): Legacy (`0x00`), EIP-2930 (`0x01`), EIP-1559 (`0x02`), EIP-4844 (`0x03`), EIP-7702 (`0x04`), OP Deposit (`0x7e`)
+- [x] OP Stack & Ethereum transaction codecs (`src/common/consensus/tx.S`): Legacy (`0x00`), EIP-2930 (`0x01`), EIP-1559 (`0x02`), EIP-4844 (`0x03`), EIP-7702 (`0x04`), OP Deposit (`0x7e`)
 - [ ] Block header, receipt, log, withdrawal, and 2048-bit logs bloom encoder/decoder (`src/common/consensus/header.S`, `receipt.S`, `bloom.S`)
 - [ ] Base Mainnet (8453), Base Sepolia (84532), and Devnet (901) chainspecs & hardfork activation tables (Bedrock, Regolith, Canyon, Delta, Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian, Denim 200 ms blocks) (`src/common/chains/`, `src/common/genesis/`)
 - [ ] OP Stack L1 data fee calculators (Bedrock, Ecotone, Fjord FastLZ estimator, Isthmus/Jovian operator fee) (`src/common/consensus/l1_fee.S`)
@@ -34,3 +34,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-02: Landed `bytes.S` (18 functions: B256/Address/Bytes eq, is_zero, cmp, copy, zero, hex encode/decode, EIP-55 encode+verify using mako_keccak256; 100% Z3 verified, official EIP-55 vectors + 512-iter fuzz).
 - 2026-12-02: Landed `src/common/rlp/encode.S` (14 functions: be_u64, header, list_header, u64, u256, addr, b256, bytes, list + length helpers; 100% Z3 bijection/canonicality verified, Yellow Paper vectors + 1024-iter fuzz).
 - 2026-12-02: Landed `src/common/rlp/decode.S` (10 functions: read_be_u64, decode_long_header, decode_header, expect_empty, decode_{bytes,list,u64,u256,addr,b256}; 100% Z3 verified, strict canonicality tests + 1024-iter round-trip fuzz).
+- 2026-12-02: Landed `src/common/consensus/{tx,tx_encode}.S` (29 functions: RLP writer cursors + full encode/decode/hash for Legacy 0x00, EIP-2930 0x01, EIP-1559 0x02, EIP-4844 0x03, EIP-7702 0x04, OP Deposit 0x7e; 100% Z3 verified, all-types round-trip + 256-iter fuzz).
