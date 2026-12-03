@@ -33,4 +33,21 @@
 #define MAKO_UDP_MAX_PAYLOAD  1280
 #define MAKO_UDP_MAX_FRAME    1288
 
+/* RFC 3986 HTTP/HTTPS/WS/WSS URL schemes & MakoUrl layout (64 bytes). */
+#define URL_SCHEME_HTTP       1
+#define URL_SCHEME_HTTPS      2
+#define URL_SCHEME_WS         3
+#define URL_SCHEME_WSS        4
+#define URL_MAX_LEN           2048
+
+#define URL_SCHEME            0   /* u64: 1..4 */
+#define URL_PORT              8   /* u64: 1..65535 */
+#define URL_HOST_OFF          16  /* u64 */
+#define URL_HOST_LEN          24  /* u64 (>= 1) */
+#define URL_PATH_OFF          32  /* u64 */
+#define URL_PATH_LEN          40  /* u64 */
+#define URL_QUERY_OFF         48  /* u64 */
+#define URL_QUERY_LEN         56  /* u64 */
+#define URL_SIZE              64
+
 #endif /* MAKO_NET_DEFS_INC */
