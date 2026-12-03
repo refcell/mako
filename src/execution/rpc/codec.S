@@ -25,6 +25,38 @@ FN_BEGIN mako_ethrpc_jw_reserve
     ret
 FN_END mako_ethrpc_jw_reserve
 
+/* 1b. u64 mako_ethrpc_slice_eq(const u8 *a, u64 alen, const u8 *b, u64 blen) -> 1 or 0. */
+FN_BEGIN mako_ethrpc_slice_eq
+    cmp     x1, x3
+    b.ne    .Lse_no
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    mov     x1, x2
+    mov     x2, x3
+    bl      SYM(mako_json_bytes_eq)
+    ldp     x29, x30, [sp], #16
+    ret
+.Lse_no:
+    mov     x0, #0
+    ret
+FN_END mako_ethrpc_slice_eq
+
+/* 1c. i64 mako_ethrpc_obj_get(const u8 *buf, u64 len, const u8 *key, u64 klen,
+ *                             u64 *voff_out, u64 *vlen_out) -> MAKO_OK or error. */
+FN_BEGIN mako_ethrpc_obj_get
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    mov     x6, x5
+    mov     x5, x4
+    mov     x4, x3
+    mov     x3, x2
+    mov     x2, x1
+    mov     x1, #0
+    bl      SYM(mako_json_obj_get)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END mako_ethrpc_obj_get
+
 /* 2. u64 mako_ethrpc_route_read(const u8 *name, u64 len) -> ETH_MID_* (1..8) or 0. */
 FN_BEGIN mako_ethrpc_route_read
     stp     x29, x30, [sp, #-48]!
@@ -35,56 +67,56 @@ FN_BEGIN mako_ethrpc_route_read
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_chain_id))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_chain_id))
     mov     x3, #11
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_1
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_block_num))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_block_num))
     mov     x3, #15
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_2
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_blk_by_num))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_blk_by_num))
     mov     x3, #20
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_3
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_blk_by_hash))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_blk_by_hash))
     mov     x3, #18
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_4
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_balance))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_balance))
     mov     x3, #14
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_5
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_tx_count))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_tx_count))
     mov     x3, #23
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_6
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_code))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_code))
     mov     x3, #11
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_7
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_storage))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_storage))
     mov     x3, #16
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lrr_8
     mov     x0, #0
     b       .Lrr_ret
@@ -127,56 +159,56 @@ FN_BEGIN mako_ethrpc_route_exec
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_call))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_call))
     mov     x3, #8
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_9
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_est_gas))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_est_gas))
     mov     x3, #15
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_10
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_send_raw))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_send_raw))
     mov     x3, #22
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_11
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_receipt))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_receipt))
     mov     x3, #25
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_12
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_gas_price))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_gas_price))
     mov     x3, #12
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_13
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_max_prio))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_max_prio))
     mov     x3, #24
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_14
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_client_ver))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_client_ver))
     mov     x3, #18
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_15
     mov     x0, x19
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_m_net_ver))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_m_net_ver))
     mov     x3, #11
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lre_16
     mov     x0, #0
     b       .Lre_ret
@@ -293,37 +325,45 @@ FN_BEGIN mako_ethrpc_parse_block_tag
     ADR_PAGE(x2, SYM(mako_ethrpc_s_latest))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_latest))
     mov     x3, #6
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lpbt_latest
     mov     x0, x22
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_earliest))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_earliest))
     mov     x3, #8
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lpbt_earliest
     mov     x0, x22
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_pending))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_pending))
     mov     x3, #7
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lpbt_pending
     mov     x0, x22
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_safe))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_safe))
     mov     x3, #4
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lpbt_safe
     mov     x0, x22
     mov     x1, x20
     ADR_PAGE(x2, SYM(mako_ethrpc_s_finalized))
     ADD_PAGEOFF(x2, SYM(mako_ethrpc_s_finalized))
     mov     x3, #9
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cbnz    x0, .Lpbt_final
     /* Otherwise parse hex block number quantity. */
+    cmp     x20, #3
+    b.ls    .Lpbt_hex_go
+    ldrb    w0, [x22, #2]
+    cmp     w0, #'0'
+    b.ne    .Lpbt_hex_go
+    mov     x0, #MAKO_ERR_INVALID
+    b       .Lpbt_ret
+.Lpbt_hex_go:
     mov     x0, x22
     mov     x1, x20
     add     x2, x21, #ETH_BTAG_NUMBER
@@ -372,7 +412,7 @@ FN_BEGIN mako_ethrpc_parse_call_addrs
     mov     x3, #4
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lpca_to
     ldp     x3, x1, [sp, #48]
     add     x0, x19, x3
@@ -390,7 +430,7 @@ FN_BEGIN mako_ethrpc_parse_call_addrs
     mov     x3, #2
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lpca_ok
     ldp     x3, x1, [sp, #48]
     add     x0, x19, x3
@@ -425,7 +465,7 @@ FN_BEGIN mako_ethrpc_parse_call_fees
     mov     x3, #3
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lpcf_gp
     ldp     x3, x1, [sp, #48]
     add     x0, x19, x3
@@ -443,7 +483,7 @@ FN_BEGIN mako_ethrpc_parse_call_fees
     mov     x3, #8
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbz     x0, .Lpcf_gp_parse
     mov     x0, x19
     mov     x1, x20
@@ -452,7 +492,7 @@ FN_BEGIN mako_ethrpc_parse_call_fees
     mov     x3, #12
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lpcf_val
 .Lpcf_gp_parse:
     ldp     x3, x1, [sp, #48]
@@ -471,7 +511,7 @@ FN_BEGIN mako_ethrpc_parse_call_fees
     mov     x3, #5
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lpcf_ok
     ldp     x3, x1, [sp, #48]
     add     x0, x19, x3
@@ -510,7 +550,7 @@ FN_BEGIN mako_ethrpc_parse_call_data
     mov     x3, #5
     add     x4, sp, #64
     add     x5, sp, #72
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbz     x0, .Lpcd_dec
     mov     x0, x19
     mov     x1, x20
@@ -519,7 +559,7 @@ FN_BEGIN mako_ethrpc_parse_call_data
     mov     x3, #4
     add     x4, sp, #64
     add     x5, sp, #72
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lpcd_ok
 .Lpcd_dec:
     ldp     x3, x1, [sp, #64]

@@ -55,13 +55,13 @@ L_exp_extra:   .ascii "\"0x6d616b6f\""
     mov     x21, x5                         /* exp_len */
     add     x4, sp, #48
     add     x5, sp, #56
-    bl      SYM(mako_json_obj_get)
+    bl      SYM(mako_ethrpc_obj_get)
     cbnz    x0, .Lcjf_fail
     ldp     x22, x1, [sp, #48]
     add     x0, x19, x22
     mov     x2, x20
     mov     x3, x21
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cmp     x0, #1
     b.ne    .Lcjf_fail
     mov     x0, #0
@@ -427,7 +427,7 @@ FN_BEGIN mako_test_ethrpc_codec_format
     ADR_PAGE(x2, L_exp_dec)
     ADD_PAGEOFF(x2, L_exp_dec)
     mov     x3, #6
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cmp     x0, #1
     b.ne    .Ltf_fail
 
@@ -448,7 +448,7 @@ FN_BEGIN mako_test_ethrpc_codec_format
     ADR_PAGE(x2, L_exp_u256)
     ADD_PAGEOFF(x2, L_exp_u256)
     mov     x3, #21
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cmp     x0, #1
     b.ne    .Ltf_fail
 
@@ -470,7 +470,7 @@ FN_BEGIN mako_test_ethrpc_codec_format
     ADR_PAGE(x2, L_exp_bytes)
     ADD_PAGEOFF(x2, L_exp_bytes)
     mov     x3, #12
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cmp     x0, #1
     b.ne    .Ltf_fail
 
@@ -488,7 +488,7 @@ FN_BEGIN mako_test_ethrpc_codec_format
     ADR_PAGE(x2, L_exp_empty)
     ADD_PAGEOFF(x2, L_exp_empty)
     mov     x3, #4
-    bl      SYM(mako_json_bytes_eq)
+    bl      SYM(mako_ethrpc_slice_eq)
     cmp     x0, #1
     b.ne    .Ltf_fail
 

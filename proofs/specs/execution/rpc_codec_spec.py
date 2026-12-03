@@ -148,9 +148,16 @@ def rpc_codec_call_handler(
 ) -> None:
     tag = f"{target}_{st.steps}"
     if target == "mako_json_bytes_eq":
-        _check_slice(st, st.regs[0], st.regs[1], False, obligations, f"jeq_a_0x{st.pc:x}")
-        _check_slice(st, st.regs[2], st.regs[3], False, obligations, f"jeq_b_0x{st.pc:x}")
+        _check_slice(st, st.regs[0], st.regs[2], False, obligations, f"jeq_a_0x{st.pc:x}")
+        _check_slice(st, st.regs[1], st.regs[2], False, obligations, f"jeq_b_0x{st.pc:x}")
         rv = _ret_in(st, [bv64(0), bv64(1)], "jeq")
+        clobber_caller_saved(st, tag)
+        st.regs[0] = rv
+        return
+    if target == "mako_ethrpc_slice_eq":
+        _check_slice(st, st.regs[0], st.regs[1], False, obligations, f"seq_a_0x{st.pc:x}")
+        _check_slice(st, st.regs[2], st.regs[3], False, obligations, f"seq_b_0x{st.pc:x}")
+        rv = _ret_in(st, [bv64(0), bv64(1)], "seq")
         clobber_caller_saved(st, tag)
         st.regs[0] = rv
         return
@@ -224,11 +231,30 @@ def rpc_codec_call_handler(
         st.regs[0] = rv
         return
     if target == "mako_json_obj_get":
+        _check_slice(st, st.regs[0], st.regs[2], False, obligations, f"jog_b_0x{st.pc:x}")
+        _check_slice(st, st.regs[3], st.regs[4], False, obligations, f"jog_k_0x{st.pc:x}")
+        check_mem_access(st, st.regs[5], 8, True, obligations, f"jog_o_0x{st.pc:x}")
+        check_mem_access(st, st.regs[6], 8, True, obligations, f"jog_l_0x{st.pc:x}")
+        rv = _ret_in(st, [_OK, bv64(-13), _ERR_INVALID, _ERR_BOUNDS], "jog")
+        voff = z3.BitVec(f"jog_off_{st.steps}", 64)
+        vlen = z3.BitVec(f"jog_len_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Implies(
+                rv == _OK,
+                z3.And(z3.ULE(voff, st.regs[2]), z3.ULE(vlen, st.regs[2] - voff)),
+            )
+        )
+        st.mem = st.mem.store(st.regs[5], voff, 8)
+        st.mem = st.mem.store(st.regs[6], vlen, 8)
+        clobber_caller_saved(st, tag)
+        st.regs[0] = rv
+        return
+    if target == "mako_ethrpc_obj_get":
         _check_slice(st, st.regs[0], st.regs[1], False, obligations, f"og_b_0x{st.pc:x}")
         _check_slice(st, st.regs[2], st.regs[3], False, obligations, f"og_k_0x{st.pc:x}")
         check_mem_access(st, st.regs[4], 8, True, obligations, f"og_o_0x{st.pc:x}")
         check_mem_access(st, st.regs[5], 8, True, obligations, f"og_l_0x{st.pc:x}")
-        rv = _ret_in(st, [_OK, bv64(-13), _ERR_INVALID], "og")
+        rv = _ret_in(st, [_OK, bv64(-13), _ERR_INVALID, _ERR_BOUNDS], "og")
         voff = z3.BitVec(f"og_off_{st.steps}", 64)
         vlen = z3.BitVec(f"og_len_{st.steps}", 64)
         st.path_conds.append(
@@ -395,6 +421,60 @@ register_spec(ProofSpec(
     name="mako_ethrpc_jw_reserve",
     setup=_setup_jw_reserve,
     postcond=_post_jw_reserve,
+))
+
+
+# -- 1b. mako_ethrpc_slice_eq --------------------------------------------------
+
+def _setup_slice_eq(st: SymState) -> None:
+    a, b = bv64(0x20000000), bv64(0x21000000)
+    alen, blen = z3.BitVec("alen", 64), z3.BitVec("blen", 64)
+    st.path_conds.append(z3.ULE(alen, bv64(4096)))
+    st.path_conds.append(z3.ULE(blen, bv64(4096)))
+    st.regs[0], st.regs[1], st.regs[2], st.regs[3] = a, alen, b, blen
+    st.regions.append(MemRegion("a", a, alen, writable=False))
+    st.regions.append(MemRegion("b", b, blen, writable=False))
+
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_slice_eq",
+    setup=_setup_slice_eq,
+    postcond=lambda e, ret: z3.If(
+        e.regs[1] != e.regs[3],
+        ret.regs[0] == bv64(0),
+        z3.Or(ret.regs[0] == bv64(0), ret.regs[0] == bv64(1)),
+    ),
+    call_handler=rpc_codec_call_handler,
+))
+
+
+# -- 1c. mako_ethrpc_obj_get ---------------------------------------------------
+
+def _setup_obj_get(st: SymState) -> None:
+    buf, key = bv64(0x20000000), bv64(0x21000000)
+    voff_p, vlen_p = bv64(0x22000000), bv64(0x22000010)
+    blen, klen = z3.BitVec("blen", 64), z3.BitVec("klen", 64)
+    st.path_conds.append(z3.ULE(blen, bv64(4096)))
+    st.path_conds.append(z3.ULE(klen, bv64(64)))
+    st.regs[0], st.regs[1] = buf, blen
+    st.regs[2], st.regs[3] = key, klen
+    st.regs[4], st.regs[5] = voff_p, vlen_p
+    st.regions.append(MemRegion("buf", buf, blen, writable=False))
+    st.regions.append(MemRegion("key", key, klen, writable=False))
+    st.regions.append(MemRegion("voff", voff_p, bv64(8), writable=True))
+    st.regions.append(MemRegion("vlen", vlen_p, bv64(8), writable=True))
+
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_obj_get",
+    setup=_setup_obj_get,
+    postcond=lambda e, ret: z3.Or(
+        ret.regs[0] == _OK,
+        ret.regs[0] == bv64(-13),
+        ret.regs[0] == _ERR_INVALID,
+        ret.regs[0] == _ERR_BOUNDS,
+    ),
+    call_handler=rpc_codec_call_handler,
 ))
 
 
