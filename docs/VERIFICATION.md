@@ -30,8 +30,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    `VREV*`, `FMOV`/`INS`/`UMOV`/`DUP`/`MOVI`), ARMv8.2 Crypto/SHA3 (`EOR3`, `BCAX`, `RAX1`, `XAR`,
    `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`), modular ISA extensions (`isa_ext.py` +
    `isa_crypto.py`: `CRC32*`, `AESE`/`AESD`/`AESMC`/`AESIMC`, `PMULL`/`PMULL2`, `SHA512*`;
-   `isa_neon_ext.py`: `SHL`/`USHR`/`SSHR`, `CMEQ`/`CMGT`/`CMHI`/`CMHS`/`CMTST`, `MUL`, `UZP1/2`,
-   `ZIP1/2`, `TRN1/2`, `SMOV`, `INS` elem, `DUP` elem, `UMAXV`/`UMINV`/`ADDV`, `LD1`/`ST1`;
+   `isa_neon_ext.py`: `SHL`/`USHR`/`SSHR`, `USHL`/`SSHL`, `CMEQ`/`CMGT`/`CMHI`/`CMHS`/`CMTST`,
+   `MUL`, `UZP1/2`, `ZIP1/2`, `TRN1/2`, `SMOV`, `INS` elem, `DUP` elem, `UMAXV`/`UMINV`/`ADDV`,
+   `VCNT`, `VCLZ`, `VRBIT`, `VABS`, `VNEG`, `S/UMAX`/`S/UMIN`, `SDOT`/`UDOT`, `LD1`/`ST1`;
    `isa_atomics.py`: `DMB`/`DSB`/`ISB`/`CLREX`, `BTI`/`HINT`, `PACIASP`/`AUTIASP`/`XPACLRI`,
    `LDAR`/`STLR`, `LDXR`/`LDAXR`/`STXR`/`STLXR`, `CAS*`, `SWP*`, `LDADD*`/`LDCLR*`/`LDEOR*`/
    `LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`), and byte-addressed little-endian memory
@@ -82,7 +83,7 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (173 opcodes,
+across randomized + boundary inputs covering 100% of executable decoded opcodes (186 opcodes,
 GPRs, NZCV flags, memory modes, jump-table `BR`, rodata, NEON/SIMD, Crypto, LSE, LL/SC, PAC/BTI).
 In addition, `proofs/verifier/test_soundness.py` (invoked automatically by `just verify-selftest`)
 runs 24 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack

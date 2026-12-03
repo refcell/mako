@@ -26,16 +26,17 @@ REQUIRED_FUZZ_OPS: Set[str] = {
     "LSLV", "LSRV", "MADD",
     "MOVK", "MOVN", "MOVZ", "MSUB", "NOP", "ORN_REG", "ORR_IMM", "ORR_REG", "PACIASP",
     "PMULL", "PMULL2", "PRFM_LIT", "RAX1", "RBIT", "RET", "REV", "REV16", "REV32", "RORV",
-    "SBC", "SBFM", "SDIV", "SHA256H", "SHA256H2", "SHA256SU0", "SHA256SU1",
+    "SBC", "SBFM", "SDIV", "SDOT", "SHA256H", "SHA256H2", "SHA256SU0", "SHA256SU1",
     "SHA512H", "SHA512H2", "SHA512SU0", "SHA512SU1",
     "SMADDL", "SMSUBL", "SMULH", "STLR", "STLXR", "STP", "STR", "STXR", "SUB_EXT", "SUB_IMM",
     "SUB_REG", "SWP", "TBNZ", "TBZ",
-    "UBFM", "UDIV", "UMADDL", "UMSUBL", "UMULH", "VADD", "VADDV", "VAND", "VBIC", "VBIF",
-    "VBIT", "VBSL", "VCMEQ", "VCMEQ_Z", "VCMGT", "VCMHI", "VCMHS", "VCMTST", "VDUP_E",
-    "VDUP_G", "VEOR", "VEXT", "VINS_E", "VINS_G", "VLD1", "VLDP", "VLDR", "VLDR_LIT",
-    "VMOVI", "VMUL", "VNOT", "VORN", "VORR", "VREV16", "VREV32", "VREV64", "VSHL_IMM",
-    "VSMOV", "VSSHR_IMM", "VST1", "VSTP", "VSTR", "VSUB", "VTBL", "VTBX", "VTRN1", "VTRN2",
-    "VUMAXV", "VUMINV", "VUMOV", "VUSHR_IMM", "VUZP1", "VUZP2", "VZIP1", "VZIP2", "XAR", "XPACLRI",
+    "UBFM", "UDIV", "UDOT", "UMADDL", "UMSUBL", "UMULH", "VABS", "VADD", "VADDV", "VAND",
+    "VBIC", "VBIF", "VBIT", "VBSL", "VCLZ", "VCMEQ", "VCMEQ_Z", "VCMGT", "VCMHI", "VCMHS",
+    "VCMTST", "VCNT", "VDUP_E", "VDUP_G", "VEOR", "VEXT", "VINS_E", "VINS_G", "VLD1", "VLDP",
+    "VLDR", "VLDR_LIT", "VMOVI", "VMUL", "VNEG", "VNOT", "VORN", "VORR", "VRBIT", "VREV16",
+    "VREV32", "VREV64", "VSHL_IMM", "VSMAX", "VSMIN", "VSMOV", "VSSHL", "VSSHR_IMM", "VST1",
+    "VSTP", "VSTR", "VSUB", "VTBL", "VTBX", "VTRN1", "VTRN2", "VUMAX", "VUMAXV", "VUMIN",
+    "VUMINV", "VUMOV", "VUSHL", "VUSHR_IMM", "VUZP1", "VUZP2", "VZIP1", "VZIP2", "XAR", "XPACLRI",
 }
 
 _STATE_SIZE = 256
@@ -388,6 +389,20 @@ def _gen_neon_crypto_body(rng: random.Random) -> List[str]:
         "add     x11, x11, #2",
         "stlxr   w12, x11, [x8]",
         "clrex",
+        # Vector popcount/math/dot-product (CNT/VCLZ/VRBIT/VABS/VNEG/S-UMAX/USHL/SSHL/SDOT/UDOT)
+        f"cnt     v{v()}.16b, v{v()}.16b",
+        f"clz     v{v()}.4s, v{v()}.4s",
+        f"rbit    v{v()}.16b, v{v()}.16b",
+        f"abs     v{v()}.4s, v{v()}.4s",
+        f"neg     v{v()}.2d, v{v()}.2d",
+        f"smax    v{v()}.4s, v{v()}.4s, v{v()}.4s",
+        f"smin    v{v()}.4s, v{v()}.4s, v{v()}.4s",
+        f"umax    v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"umin    v{v()}.16b, v{v()}.16b, v{v()}.16b",
+        f"ushl    v{v()}.4s, v{v()}.4s, v{v()}.4s",
+        f"sshl    v{v()}.2d, v{v()}.2d, v{v()}.2d",
+        f"sdot    v{v()}.4s, v{v()}.16b, v{v()}.16b",
+        f"udot    v{v()}.4s, v{v()}.16b, v{v()}.16b",
     ]
 
 
@@ -502,7 +517,7 @@ def run_isa_opcode_fuzzer(
     dylib = td / "libisa_fuzz.dylib"
     src.write_text("\n\n".join(asm_parts) + "\n")
     subprocess.check_call([
-        "clang", "-arch", "arm64", "-march=armv8.5-a+sha3+crypto+crc+lse+pauth+bti",
+        "clang", "-arch", "arm64", "-march=armv8.5-a+sha3+crypto+crc+lse+pauth+bti+dotprod",
         f"-I{include_dir}", "-c", str(src), "-o", str(obj),
     ])
     subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])

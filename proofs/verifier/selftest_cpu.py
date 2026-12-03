@@ -1382,6 +1382,33 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 3
+    # 7. Symbolic Z3 proof of Apple Silicon 3-insn hardware POPCNT64 (FMOV + CNT + ADDV)!
+    pop_src = td / "p3_2_popcnt.S"
+    pop_obj = td / "p3_2_popcnt.o"
+    pop_src.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_popcnt64\n"
+        "    fmov    d0, x0\n"
+        "    cnt     v0.8b, v0.8b\n"
+        "    addv    b0, v0.8b\n"
+        "    umov    w0, v0.b[0]\n"
+        "    ret\nFN_END selftest_popcnt64\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(pop_src), "-o", str(pop_obj),
+    ])
+    pop_fns = load_object(pop_obj)
+    def _post_pop64(e: SymState, r: SymState) -> z3.BoolRef:
+        acc = bv64(0)
+        for bi in range(64):
+            acc = acc + z3.ZeroExt(63, z3.Extract(bi, bi, e.regs[0]))
+        return r.regs[0] == acc
+    verify_function(
+        pop_fns["selftest_popcnt64"],
+        ProofSpec(name="selftest_popcnt64", postcond=_post_pop64),
+    )
+    checks += 1
     checks += 1
     return checks
 

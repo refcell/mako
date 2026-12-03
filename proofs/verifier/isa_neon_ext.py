@@ -6,7 +6,7 @@ from typing import List, Optional, Tuple
 import z3
 
 from aarch64_decode import Insn, _ctz5
-from aarch64_sem import SymState, bv64, check_mem_access
+from aarch64_sem import SymState, _clz_bv, _rbit_bv, bv64, check_mem_access
 from obj_loader import FuncImage, Reloc
 
 NEON_EXT_OPS = frozenset({
@@ -16,6 +16,9 @@ NEON_EXT_OPS = frozenset({
     "VSMOV", "VINS_E", "VDUP_E", "VMUL",
     "VUMAXV", "VUMINV", "VADDV",
     "VLD1", "VST1",
+    "VCNT", "VCLZ", "VRBIT", "VABS", "VNEG",
+    "VSMAX", "VSMIN", "VUMAX", "VUMIN",
+    "VUSHL", "VSSHL", "SDOT", "UDOT",
 })
 
 _PERM_OPCODES = {1: "VUZP1", 2: "VTRN1", 3: "VZIP1", 5: "VUZP2", 6: "VTRN2", 7: "VZIP2"}
@@ -148,6 +151,52 @@ def decode_neon_ext(w: int, pc: int) -> Optional[Insn]:
                 op="VLD1" if is_load else "VST1", sf=(w >> 30) & 1, rt=w & 0x1F,
                 rn=(w >> 5) & 0x1F, rm=rm, mode="post", extra=nregs, raw=w,
             )
+
+    # Vector 2-reg misc: CNT, CLZ, RBIT, ABS, NEG
+    if (w & 0xBFFFFC00) == 0x0E205800:
+        return Insn(op="VCNT", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1, raw=w)
+    if (w & 0xBFFFFC00) == 0x2E605800:
+        return Insn(op="VRBIT", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1, raw=w)
+    if (w & 0xBF3FFC00) == 0x2E204800:
+        sz = (w >> 22) & 3
+        if sz <= 2:
+            return Insn(
+                op="VCLZ", sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1 << sz, raw=w,
+            )
+    if (w & 0xBF3FFC00) in (0x0E20B800, 0x2E20B800):
+        q = (w >> 30) & 1
+        sz = (w >> 22) & 3
+        if not (q == 0 and sz == 3):
+            op = "VNEG" if ((w >> 29) & 1) else "VABS"
+            return Insn(op=op, sf=q, rd=w & 0x1F, rn=(w >> 5) & 0x1F, size=1 << sz, raw=w)
+
+    # Vector SMAX/SMIN/UMAX/UMIN, USHL/SSHL, and ARMv8.2 SDOT/UDOT
+    mm_map = {
+        0x0E206400: "VSMAX", 0x0E206C00: "VSMIN",
+        0x2E206400: "VUMAX", 0x2E206C00: "VUMIN",
+    }
+    mm_op = mm_map.get(w & 0xBF20FC00)
+    if mm_op is not None:
+        sz = (w >> 22) & 3
+        if sz <= 2:
+            return Insn(
+                op=mm_op, sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F,
+                rm=(w >> 16) & 0x1F, size=1 << sz, raw=w,
+            )
+    if (w & 0xBF20FC00) in (0x0E204400, 0x2E204400):
+        q = (w >> 30) & 1
+        sz = (w >> 22) & 3
+        if not (q == 0 and sz == 3):
+            op = "VUSHL" if ((w >> 29) & 1) else "VSSHL"
+            return Insn(
+                op=op, sf=q, rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F,
+                size=1 << sz, raw=w,
+            )
+    if (w & 0xBFE0FC00) in (0x0E809400, 0x2E809400):
+        op = "UDOT" if ((w >> 29) & 1) else "SDOT"
+        return Insn(
+            op=op, sf=(w >> 30) & 1, rd=w & 0x1F, rn=(w >> 5) & 0x1F, rm=(w >> 16) & 0x1F, raw=w,
+        )
 
     return None
 
@@ -316,6 +365,90 @@ def step_neon_ext(
         if insn.mode == "post":
             inc = bv64(total_b) if insn.rm == 31 else st.read_reg(insn.rm, 1)
             st.write_reg(insn.rn, base + inc, 1, sp_ok=True)
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VCNT", "VCLZ", "VRBIT", "VABS", "VNEG"):
+        nbits = 128 if insn.sf else 64
+        ebits = insn.size * 8
+        lanes = _split_lanes(st.read_vreg(insn.rn, nbits), ebits, nbits // ebits)
+        out_v: List[z3.BitVecRef] = []
+        for x in lanes:
+            if op == "VCNT":
+                cnt = z3.BitVecVal(0, 8)
+                for bi in range(8):
+                    cnt = cnt + z3.ZeroExt(7, z3.Extract(bi, bi, x))
+                out_v.append(cnt)
+            elif op == "VCLZ":
+                out_v.append(_clz_bv(x, ebits))
+            elif op == "VRBIT":
+                out_v.append(_rbit_bv(x, 8))
+            elif op == "VABS":
+                out_v.append(z3.If(x < z3.BitVecVal(0, ebits), -x, x))
+            else:
+                out_v.append(-x)
+        st.write_vreg(insn.rd, z3.Concat(*reversed(out_v)))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VSMAX", "VSMIN", "VUMAX", "VUMIN"):
+        nbits = 128 if insn.sf else 64
+        ebits = insn.size * 8
+        a_l = _split_lanes(st.read_vreg(insn.rn, nbits), ebits, nbits // ebits)
+        b_l = _split_lanes(st.read_vreg(insn.rm, nbits), ebits, nbits // ebits)
+        out_m: List[z3.BitVecRef] = []
+        for a, b in zip(a_l, b_l):
+            if op == "VSMAX":
+                cond = a > b
+            elif op == "VSMIN":
+                cond = a < b
+            elif op == "VUMAX":
+                cond = z3.UGT(a, b)
+            else:
+                cond = z3.ULT(a, b)
+            out_m.append(z3.If(cond, a, b))
+        st.write_vreg(insn.rd, z3.Concat(*reversed(out_m)))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("VUSHL", "VSSHL"):
+        nbits = 128 if insn.sf else 64
+        ebits = insn.size * 8
+        a_l = _split_lanes(st.read_vreg(insn.rn, nbits), ebits, nbits // ebits)
+        b_l = _split_lanes(st.read_vreg(insn.rm, nbits), ebits, nbits // ebits)
+        zero = z3.BitVecVal(0, ebits)
+        eb_bv = z3.BitVecVal(ebits, ebits)
+        max_sh = z3.BitVecVal(ebits - 1, ebits)
+        out_s: List[z3.BitVecRef] = []
+        for a, b in zip(a_l, b_l):
+            s8 = z3.Extract(7, 0, b)
+            sh = z3.SignExt(ebits - 8, s8) if ebits > 8 else s8
+            neg_sh = -sh
+            l_res = z3.If(z3.UGE(sh, eb_bv), zero, a << sh)
+            if op == "VUSHL":
+                r_res = z3.If(z3.UGE(neg_sh, eb_bv), zero, z3.LShR(a, neg_sh))
+            else:
+                r_clamped = z3.If(z3.UGE(neg_sh, eb_bv), max_sh, neg_sh)
+                r_res = a >> r_clamped
+            out_s.append(z3.If(sh < zero, r_res, l_res))
+        st.write_vreg(insn.rd, z3.Concat(*reversed(out_s)))
+        st.pc = next_pc
+        return [("next", st)]
+
+    if op in ("SDOT", "UDOT"):
+        nlanes = 4 if insn.sf else 2
+        nbits = nlanes * 32
+        acc_l = _split_lanes(st.read_vreg(insn.rd, nbits), 32, nlanes)
+        a_b = _split_lanes(st.read_vreg(insn.rn, nbits), 8, nlanes * 4)
+        b_b = _split_lanes(st.read_vreg(insn.rm, nbits), 8, nlanes * 4)
+        ext_fn = z3.SignExt if op == "SDOT" else z3.ZeroExt
+        out_d: List[z3.BitVecRef] = []
+        for e in range(nlanes):
+            s_acc = acc_l[e]
+            for k in range(4):
+                s_acc = s_acc + ext_fn(24, a_b[e * 4 + k]) * ext_fn(24, b_b[e * 4 + k])
+            out_d.append(s_acc)
+        st.write_vreg(insn.rd, z3.Concat(*reversed(out_d)))
         st.pc = next_pc
         return [("next", st)]
 
