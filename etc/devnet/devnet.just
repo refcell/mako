@@ -94,18 +94,24 @@ down:
     #!/usr/bin/env bash
     set -euo pipefail
     cd "$(git rev-parse --show-toplevel)"
-    if [ -d .devnet ]; then
-      for pidfile in .devnet/*.pid; do
-        [ -f "$pidfile" ] || continue
-        pid="$(cat "$pidfile")"
-        kill "$pid" 2>/dev/null || true
-      done
-      sleep 0.2
-      for pidfile in .devnet/*.pid; do
-        [ -f "$pidfile" ] || continue
-        pid="$(cat "$pidfile")"
-        kill -9 "$pid" 2>/dev/null || true
-      done
-      rm -rf .devnet
-    fi
+    mkdir -p .devnet
+    touch .devnet/stop
+    for port in 18545 19545 19560 19645; do
+      curl -s -X POST "http://127.0.0.1:${port}" \
+        -H "Content-Type: application/json" \
+        -d '{"jsonrpc":"2.0","id":1,"method":"dev_shutdown","params":[]}' \
+        >/dev/null 2>&1 || true
+    done
+    for pidfile in .devnet/*.pid; do
+      [ -f "$pidfile" ] || continue
+      pid="$(cat "$pidfile")"
+      kill -TERM "$pid" 2>/dev/null || true
+    done
+    sleep 0.3
+    for pidfile in .devnet/*.pid; do
+      [ -f "$pidfile" ] || continue
+      pid="$(cat "$pidfile")"
+      kill -9 "$pid" 2>/dev/null || true
+    done
+    rm -rf .devnet
     echo "devnet: stopped and cleaned .devnet/"

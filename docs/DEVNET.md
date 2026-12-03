@@ -72,3 +72,7 @@ git-ignored `.devnet/jwt.hex` file (`chmod 600`) on every startup.
 7. A live L1 reorg (`dev_reorg`) orphans submitted blobs; the Batcher detects the reorg and
    requeues/resubmits on the new canonical L1 chain, and the Verifier re-derives identical safe
    MPT roots and block hashes post-reorg.
+8. External RFC 1950/1951 (`zlib.decompress`) and RFC 7932 (`brotli -d`) interoperability on
+   pure-ASM compressed channel outputs.
+9. 180 KB multi-blob EIP-4844 packing across 2 blobs (8,192 field elements `< BLS12-381 r`) and
+   consensus `mako_blob_decode` unpacking round-trip.

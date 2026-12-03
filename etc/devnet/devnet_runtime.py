@@ -9,6 +9,7 @@ import ctypes
 import hashlib
 import http.server
 import json
+import os
 import socketserver
 import struct
 import threading
@@ -75,6 +76,21 @@ class MakoAsm:
 
         self.lib.mako_devnet_verify_roots.argtypes = [u8p, u8p, u8p, u8p]
         self.lib.mako_devnet_verify_roots.restype = u64
+
+        self.lib.mako_zlib_compress.argtypes = [u8p, u64, u8p, u64]
+        self.lib.mako_zlib_compress.restype = i64
+
+        self.lib.mako_zlib_decompress.argtypes = [u8p, u64, u8p, u64]
+        self.lib.mako_zlib_decompress.restype = i64
+
+        self.lib.mako_brotli_channel_compress.argtypes = [u8p, u64, u8p, u64]
+        self.lib.mako_brotli_channel_compress.restype = i64
+
+        self.lib.mako_egress_pack_multi_blob.argtypes = [u8p, u64, u8p, u64, u8p]
+        self.lib.mako_egress_pack_multi_blob.restype = i64
+
+        self.lib.mako_egress_unpack_multi_blob.argtypes = [u8p, u64, u8p, u64, u8p]
+        self.lib.mako_egress_unpack_multi_blob.restype = i64
 
     @staticmethod
     def _buf(data: bytes) -> Any:
@@ -179,6 +195,49 @@ class MakoAsm:
         )
         return res == 1
 
+    def zlib_compress(self, data: bytes) -> bytes:
+        cap = len(data) + 1024
+        out = (ctypes.c_uint8 * cap)()
+        rc = self.lib.mako_zlib_compress(self._buf(data), len(data), out, cap)
+        if rc < 0:
+            raise RuntimeError(f"mako_zlib_compress failed rc={rc}")
+        return bytes(out[:rc])
+
+    def zlib_decompress(self, data: bytes, cap: int) -> bytes:
+        out = (ctypes.c_uint8 * max(1, cap))()
+        rc = self.lib.mako_zlib_decompress(self._buf(data), len(data), out, cap)
+        if rc < 0:
+            raise RuntimeError(f"mako_zlib_decompress failed rc={rc}")
+        return bytes(out[:rc])
+
+    def brotli_channel_compress(self, data: bytes) -> bytes:
+        cap = len(data) + 1024
+        out = (ctypes.c_uint8 * cap)()
+        rc = self.lib.mako_brotli_channel_compress(self._buf(data), len(data), out, cap)
+        if rc < 0:
+            raise RuntimeError(f"mako_brotli_channel_compress failed rc={rc}")
+        return bytes(out[:rc])
+
+    def pack_multi_blob(self, frames: bytes, max_blobs: int = 6) -> bytes:
+        blobs = (ctypes.c_uint8 * (max_blobs * BLOB_BYTES))()
+        scratch = (ctypes.c_uint8 * BLOB_BYTES)()
+        n = self.lib.mako_egress_pack_multi_blob(
+            self._buf(frames), len(frames), blobs, max_blobs, scratch
+        )
+        if n < 0:
+            raise RuntimeError(f"mako_egress_pack_multi_blob failed rc={n}")
+        return bytes(blobs[: n * BLOB_BYTES])
+
+    def unpack_multi_blob(self, blobs: bytes, nblobs: int, out_cap: int) -> bytes:
+        out = (ctypes.c_uint8 * out_cap)()
+        scratch = (ctypes.c_uint8 * BLOB_BYTES)()
+        rc = self.lib.mako_egress_unpack_multi_blob(
+            self._buf(blobs), nblobs, out, out_cap, scratch
+        )
+        if rc < 0:
+            raise RuntimeError(f"mako_egress_unpack_multi_blob failed rc={rc}")
+        return bytes(out[:rc])
+
 
 def _b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -241,6 +300,15 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def serve_rpc(host: str, port: int, handler_fn, auth_fn=None) -> ThreadedHTTPServer:
+    orig_handler = handler_fn
+
+    def _wrapped(method: str, params: list) -> Any:
+        if method == "dev_shutdown":
+            threading.Timer(0.05, lambda: os._exit(0)).start()
+            return {"status": "stopping"}
+        return orig_handler(method, params)
+
+    handler_fn = _wrapped
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             pass
@@ -797,7 +865,16 @@ def main() -> None:
     ap.add_argument("--batcher-port", type=int, default=19560)
     ap.add_argument("--ver-rpc-port", type=int, default=19645)
     ap.add_argument("--block-ms", type=int, default=200)
+    ap.add_argument("--stop-file", default=".devnet/stop")
     args = ap.parse_args()
+
+    stop_path = Path(args.stop_file)
+    def _watch_stop() -> None:
+        while True:
+            if stop_path.exists():
+                os._exit(0)
+            time.sleep(0.1)
+    threading.Thread(target=_watch_stop, daemon=True).start()
 
     asm = MakoAsm(Path(args.lib))
     l1_url = f"http://127.0.0.1:{args.l1_port}"

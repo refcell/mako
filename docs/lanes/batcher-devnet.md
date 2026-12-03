@@ -34,7 +34,12 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - [x] `src/batcher/encoder/`: Pure-ASM `BatchComposer` (`SingleBatch 0x00` encoder filtering `0x7e` deposits, matching `base/base/crates/batcher/encoder/src/composer.rs`) cross-verified directly with `src/consensus/protocol/batch.S` `mako_single_batch_decode` + Z3 proofs + fuzz
 - [x] `src/batcher/compress/`: O(1) 3-byte hash-table LZ77 full-32KiB-window DEFLATE match finder + Z3 bounds & termination proofs + compression-ratio regression tests
 - [x] `src/batcher/submit/`: EIP-4844 blob base fee `fake_exponential` calculator & replacement fee-floor / nonce-resync policy (matches `base/base/crates/utilities/tx-manager/src/blob_fee_policy.rs`) + Z3 overflow & monotonicity proofs
-- [ ] `etc/devnet/`: External codec interop gate (`brotli -d` + Python `zlib.decompress` on live pure-ASM channel outputs) + multi-blob (`>130KB`) live devnet derivation test in `just devnet smoke`
+- [x] `etc/devnet/`: External codec interop gate (`brotli -d` + Python `zlib.decompress` on live pure-ASM channel outputs) + multi-blob (`>130KB`) live devnet derivation test in `just devnet smoke`
+
+## Phase 4 Backlog (Full RFC 1951 Dynamic Huffman, Multi-Channel FIFO & Full Stress Parity)
+- [ ] `src/batcher/encoder/`: Bounded zero-heap `ChannelManager` FIFO queue (up to 8 channels, soft-target/deadline auto-close, frame egress dispatch, safe-head pruning, reorg reset — matches `base/base/crates/batcher/encoder/src/encoder.rs`) + Z3 invariant proofs + seeded fuzz
+- [ ] `src/batcher/compress/`: Pure-ASM canonical Huffman code-length table builder & RFC 1951 Dynamic Huffman (`BTYPE=2`) decoder support so `mako_zlib_decompress` decodes arbitrary `zlib.compress(level=6)` streams + Z3 bounds & termination proofs
+- [ ] `src/batcher/devnet/`: Full 100-block 200ms end-to-end pure-ASM stress & parity suite (BatchComposer + SpanBatch + 32KiB-HT DEFLATE + Brotli 0x01 + ChannelBuilder + Multi-Blob DaEgress + ThrottleController + BlobFeePolicy + Consensus Derivation)
 
 ## Log
 - 2026-12-02: Bootstrap landed — initial `etc/devnet/devnet.just` scaffold.
@@ -53,3 +58,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Completed verified `BatchComposer` (`src/batcher/encoder/composer.S`, `composer_test.S`, 3 Z3-proved functions in 16.9s filtering `0x7e` deposits and encoding canonical `SingleBatch 0x00` cross-verified with consensus `mako_single_batch_decode`).
 - 2026-12-02: Completed verified O(1) 16384-bucket hash-table full-32KiB-window LZ77 DEFLATE encoder (`src/batcher/compress/lz77_ht.S`, `lz77_ht_test.S`, 5 Z3-proved functions, 16KB 8192B-distance compress+decode round-trip in 200 us).
 - 2026-12-02: Completed verified EIP-4844 `fake_exponential` & Base `BlobFeePolicy` (`src/batcher/submit/fee_policy.S`, `fee_policy_test.S`, 9 Z3-proved functions covering overflow-free Taylor series, 2x replacement floors, 90% landed decay, `[lower, upper]` clamping, and nonce resync).
+- 2026-12-02: Completed 9-step live devnet smoke gate (`etc/devnet/{devnet_runtime.py,smoke.py,devnet.just}`, `docs/DEVNET.md`): verified external Python `zlib` & `brotli -d` interop on pure-ASM channel outputs, 180KB 2-blob (8192 FEs < r) round-trip, and deterministic `dev_shutdown` + `.devnet/stop` cleanup.
