@@ -33,4 +33,19 @@
 
 #define RPC_MAX_BATCH            64
 
+/* MakoRpcResp flags (mutually exclusive per JSON-RPC 2.0 §5). */
+#define RPC_RESP_FLAG_OK         1
+#define RPC_RESP_FLAG_ERR        2
+
+/* MakoRpcResp: 64 bytes (zero-copy JSON-RPC 2.0 response envelope). */
+#define RPC_RESP_ID_OFF          0
+#define RPC_RESP_ID_LEN          8
+#define RPC_RESP_RESULT_OFF      16
+#define RPC_RESP_RESULT_LEN      24
+#define RPC_RESP_ERR_CODE        32
+#define RPC_RESP_ERR_MSG_OFF     40
+#define RPC_RESP_ERR_MSG_LEN     48
+#define RPC_RESP_FLAGS           56
+#define RPC_RESP_SIZE            64
+
 #endif /* MAKO_RPC_DEFS_INC */
