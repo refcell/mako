@@ -21,7 +21,7 @@ verified cryptographic primitives for Ethereum & Base L2.
 - [x] `secp256k1` prime field $F_p$ ($p = 2^{256} - 2^{32} - 977$) arithmetic (`add`, `sub`, `mul`, `sqr`, `inv`, `sqrt`) in constant-time 4-limb AArch64 + Z3 modular proofs
 - [x] `secp256k1` scalar field $F_n$ + Jacobian/affine point ops + ECDSA `ecrecover` (precompile `0x01`, EIP-2 low-s check) & signing (for devnet/tx signer) + Wycheproof/Ethereum vectors
 - [x] Arbitrary-precision modular exponentiation (`src/common/crypto/modexp.S`, EIP-198/2565/7883 precompile `0x05`) + Montgomery multiplication + Z3 proofs
-- [ ] BN254 (`alt_bn128`) field $F_p$, $F_{p^2}$, $F_{p^{12}}$, $G_1$ add/mul (`0x06`, `0x07`), optimal Ate pairing (`0x08`) + Ethereum vectors + Z3 proofs
+- [x] BN254 (`alt_bn128`) field $F_p$, $F_{p^2}$, $F_{p^{12}}$, $G_1$ add/mul (`0x06`, `0x07`), optimal Ate pairing (`0x08`) + Ethereum vectors + Z3 proofs
 - [ ] EIP-4844 KZG point evaluation (`0x0a`) & BLS12-381 precompiles (EIP-2537, `0x0b..0x11`) + official Ethereum consensus-spec vectors
 - [ ] ARMv8.2 SHA3 (`EOR3`/`RAX1`/`XAR`/`BCAX`) accelerated Keccak-256 once `verifier` models those opcodes, benchmarked against scalar
 
@@ -36,3 +36,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-02: Shipped constant-time `secp256k1` Jacobian curve ops, ECDSA `ecrecover` (precompile `0x01` + EIP-2), and signing (`src/common/crypto/secp256k1.S`, 16 verified fns, 706 SMT obligations UNSAT).
 - 2026-12-02: Shipped arbitrary-precision ModExp (`src/common/crypto/modexp.S`, EIP-198/2565/7883 precompile `0x05`, CIOS Montgomery + general even path, 22 verified fns, 578 SMT obligations UNSAT).
 - 2026-12-02: Shipped BN254 (`alt_bn128`) $F_p$, $G_1$ Jacobian ops, and EIP-196 precompiles `0x06`/`0x07` (`src/common/crypto/bn254_g1.S`, 20 verified fns, 624 SMT obligations UNSAT in 3.76s).
+- 2026-12-02: Shipped BN254 extension tower ($F_{p^2}/F_{p^6}/F_{p^{12}}$), $G_2$ twist + subgroup check, optimal Ate pairing, and EIP-197 precompile `0x08` (`src/common/crypto/bn254_{tower,pairing}.S`, 40 verified fns, 1264 SMT obligations UNSAT).
