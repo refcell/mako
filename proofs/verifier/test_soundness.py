@@ -453,7 +453,7 @@ def run_soundness_suite(td: Path | None = None) -> int:
     assert _try_qflia_unsat(z3.Implies(
         z3.And(z3.ULE(xa, xa + xn), z3.ULE(xb, xb + xm), z3.ULE(xa + xn, xb), z3.ULE(xk, xn)),
         z3.ULE(xa + xk, xb),
-    )), "QF_LIA failed valid non-wrapping interval lemma"
+    ), timeout_ms=500), "QF_LIA failed valid non-wrapping interval lemma"
     arr = z3.Array("arr_t", z3.BitVecSort(64), z3.BitVecSort(8))
     abs_bad = _abstract_selects_norm(z3.Implies(xa != xb, z3.Select(arr, xa) == z3.Select(arr, xb)))
     s_chk = z3.SolverFor("QF_BV")
@@ -473,6 +473,46 @@ def run_soundness_suite(td: Path | None = None) -> int:
     assert rep["smt_cache"]["total_obligations"] > 0 or rep["smt_cache"]["cached_functions"] == 0
     md = format_markdown(rep)
     assert "mako Formal Verification Audit Report" in md and rep["tcb"]["tcb_sha256"] in md
+    n += 1
+
+    # 38. ARMv8.2 FP16 + NEON SLI fail-closed check (rejects false FP16/SLI postcondition).
+    fp16_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_fp16_bad\n"
+        "    ins     v0.h[0], w0\n"
+        "    fcvtzs  w0, h0\n"
+        "    ret\n"
+        "FN_END snd_fp16_bad\n"
+    )
+    fp16_s = td / "snd_fp16_bad.S"
+    fp16_o = td / "snd_fp16_bad.o"
+    fp16_s.write_text(fp16_asm)
+    subprocess.run(
+        [
+            "clang", "-arch", "arm64", "-march=armv8.5-a+fp16",
+            f"-I{Path(__file__).resolve().parents[2] / 'include'}",
+            "-c", str(fp16_s), "-o", str(fp16_o),
+        ],
+        check=True,
+    )
+    fp16_fn = load_object(fp16_o)["snd_fp16_bad"]
+    # Valid: FP16 NaN (0x7E00) converts to 0 under ARMv8 FCVTZS_H.
+    verify_function(
+        fp16_fn,
+        ProofSpec(
+            name="snd_fp16_nan_ok",
+            precond=lambda st: (st.regs[0] & bv64(0xFFFF)) == bv64(0x7E00),
+            postcond=lambda _e, r: (r.regs[0] & bv64(0xFFFFFFFF)) == bv64(0),
+        ),
+    )
+    # Invalid: asserting FCVTZS_H(h0) != 0 for all inputs must fail closed (NaN / 0 -> 0).
+    _expect_fail(
+        "fp16_false_post",
+        lambda: verify_function(
+            fp16_fn,
+            ProofSpec(name="snd_fp16_bad", postcond=lambda _e, r: r.regs[0] != bv64(0)),
+        ),
+    )
     n += 1
 
     return n

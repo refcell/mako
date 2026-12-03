@@ -908,7 +908,11 @@ def step_insn(
                 )
             st.pc = tpc
             return [("next", st)]
-        logic = "QF_AUFBV" if any(_has_array(c) for c in st.path_conds) else "QF_BV"
+        logic = (
+            "QF_AUFBV"
+            if (_has_array(rel_off) or any(_has_array(c) for c in st.path_conds))
+            else "QF_BV"
+        )
         s_br = z3.SolverFor(logic)
         s_br.add(*st.path_conds)
         targets: List[int] = []

@@ -1485,6 +1485,39 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 4
+    # 11. Symbolic Z3 proof of ARMv8.2 FP16 fabs(fneg(h0)) == fabs(h0) + SLI/SRI bit-insert!
+    fp16_src = td / "p6_2_fp16_sli.S"
+    fp16_obj = td / "p6_2_fp16_sli.o"
+    fp16_src.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_fp16_sli_sri\n"
+        "    // x0 (low 16b) -> fneg then fabs == fabs(x0); x1/x2 -> SLI low8+high8 pack\n"
+        "    ins     v0.h[0], w0\n"
+        "    fneg    h0, h0\n"
+        "    fabs    h0, h0\n"
+        "    umov    w0, v0.h[0]\n"
+        "    dup     v1.8h, w1\n"
+        "    dup     v2.8h, w2\n"
+        "    sli     v1.8h, v2.8h, #8\n"
+        "    umov    w1, v1.h[0]\n"
+        "    ret\nFN_END selftest_fp16_sli_sri\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.5-a+fp16", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(fp16_src), "-o", str(fp16_obj),
+    ])
+    fp16_fns = load_object(fp16_obj)
+    verify_function(
+        fp16_fns["selftest_fp16_sli_sri"],
+        ProofSpec(
+            name="selftest_fp16_sli_sri",
+            postcond=lambda e, r: z3.And(
+                r.regs[0] == (e.regs[0] & bv64(0x7FFF)),
+                r.regs[1] == (((e.regs[2] & bv64(0xFF)) << bv64(8)) | (e.regs[1] & bv64(0xFF))),
+            ),
+        ),
+    )
+    checks += 1
     checks += 1
     return checks
 
