@@ -43,6 +43,11 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
      form an acyclic DAG (rejecting circular self-calls or mutual recursion).
    - **Functional postcondition:** exact equivalence to the mathematical / protocol spec for
      all possible bit-vector inputs.
+   - **Frame & slice/quantifier helpers (`spec_api.py`):** `assert_only_modified(e, r, regions)`
+     (quantifier-free Skolemized `QF_AUFBV` frame condition), `mem_frame_forall` (quantified
+     `AUFBV` frame invariant for loops), `slice_eq`, `slice_zero`, `slice_forall`, `slice_exists`,
+     `regions_disjoint`, `mem_unchanged`, and `load_be`/`load_u256_be`. Obligations containing
+     quantifiers automatically select `AUFBV` with `expand_select_store` and conjunct splitting.
 5. **100% Coverage Gate (`proofs/verifier/verify.py`):**
    Fails if ANY compiled global text symbol lacks a spec, or if any spec has no matching
    compiled symbol. Passing `--emit-smt2` exports standalone standard SMT-LIB2 obligations

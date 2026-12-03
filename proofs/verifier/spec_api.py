@@ -41,6 +41,208 @@ def load_u128_le(mem: SymMem | z3.ArrayRef, base: z3.BitVecRef) -> z3.BitVecRef:
     return load_le(mem, base, 16)
 
 
+def load_be(mem: SymMem | z3.ArrayRef, addr: z3.BitVecRef, nbytes: int) -> z3.BitVecRef:
+    """Load big-endian nbytes from SymMem or raw Z3 byte array."""
+    parts = [load_le(mem, addr + bv64(i), 1) for i in range(nbytes)]
+    return parts[0] if nbytes == 1 else z3.Concat(*parts)
+
+
+def load_u256_be(mem: SymMem | z3.ArrayRef, base: z3.BitVecRef) -> z3.BitVecRef:
+    """Interpret 32 bytes at base as an exact 256-bit unsigned big-endian integer."""
+    return load_be(mem, base, 32)
+
+
+def _as_bv64(val: int | z3.BitVecRef) -> z3.BitVecRef:
+    return bv64(val) if isinstance(val, int) else val
+
+
+def _mem_array(mem: SymMem | z3.ArrayRef) -> z3.ArrayRef:
+    return mem.to_z3_array() if isinstance(mem, SymMem) else mem
+
+
+def _in_span(addr: z3.BitVecRef, base: z3.BitVecRef, length: z3.BitVecRef) -> z3.BoolRef:
+    return z3.And(z3.UGE(addr, base), z3.ULT(addr, base + length))
+
+
+def regions_disjoint(
+    base1: z3.BitVecRef,
+    len1: int | z3.BitVecRef,
+    base2: z3.BitVecRef,
+    len2: int | z3.BitVecRef,
+) -> z3.BoolRef:
+    """Non-overlapping half-open interval predicate for two non-wrapping address ranges."""
+    l1 = _as_bv64(len1)
+    l2 = _as_bv64(len2)
+    return z3.Or(z3.ULE(base1 + l1, base2), z3.ULE(base2 + l2, base1))
+
+
+def mem_unchanged(entry: SymState, ret: SymState) -> z3.BoolRef:
+    """Shorthand asserting ret.mem equals entry.mem at every byte."""
+    return ret.mem.eq_mem(entry.mem)
+
+
+_SKOLEM_COUNTER = 0
+
+
+def _fresh_bv64(prefix: str) -> z3.BitVecRef:
+    global _SKOLEM_COUNTER
+    _SKOLEM_COUNTER += 1
+    return z3.BitVec(f"{prefix}_{_SKOLEM_COUNTER}", 64)
+
+
+def _resolve_allowed_spans(
+    entry: SymState,
+    regions: Tuple[MemRegion | str | Tuple[z3.BitVecRef, int | z3.BitVecRef], ...] | List,
+    include_stack: bool,
+) -> List[Tuple[z3.BitVecRef, z3.BitVecRef]]:
+    spans: List[Tuple[z3.BitVecRef, z3.BitVecRef]] = []
+    if include_stack:
+        spans.append((entry.stack_top - bv64(entry.stack_limit), bv64(entry.stack_limit)))
+    by_name = {r.name: r for r in entry.regions}
+    for item in regions:
+        if isinstance(item, MemRegion):
+            spans.append((item.base, item.length))
+        elif isinstance(item, str):
+            if item not in by_name:
+                raise KeyError(f"region '{item}' not found in entry.regions")
+            reg = by_name[item]
+            spans.append((reg.base, reg.length))
+        else:
+            b, ln = item
+            spans.append((b, _as_bv64(ln)))
+    return spans
+
+
+def assert_only_modified(
+    entry: SymState,
+    ret: SymState,
+    regions: Tuple | List = (),
+    *,
+    include_stack: bool = True,
+    tag: str = "frame_addr",
+) -> z3.BoolRef:
+    """QF_AUFBV frame condition: every byte outside `regions` (and stack) is unchanged."""
+    spans = _resolve_allowed_spans(entry, regions, include_stack)
+    addr = _fresh_bv64(tag)
+    outside = (
+        z3.And(*[z3.Not(_in_span(addr, b, ln)) for b, ln in spans]) if spans else z3.BoolVal(True)
+    )
+    e_arr = _mem_array(entry.mem)
+    r_arr = _mem_array(ret.mem)
+    return z3.Implies(outside, z3.Select(r_arr, addr) == z3.Select(e_arr, addr))
+
+
+def mem_frame_forall(
+    entry: SymState,
+    st: SymState,
+    regions: Tuple | List = (),
+    *,
+    include_stack: bool = True,
+    tag: str = "fa_addr",
+) -> z3.BoolRef:
+    """Quantified AUFBV frame condition safe for preconditions and inductive LoopInvariants."""
+    spans = _resolve_allowed_spans(entry, regions, include_stack)
+    addr = _fresh_bv64(tag)
+    outside = (
+        z3.And(*[z3.Not(_in_span(addr, b, ln)) for b, ln in spans]) if spans else z3.BoolVal(True)
+    )
+    e_arr = _mem_array(entry.mem)
+    s_arr = _mem_array(st.mem)
+    return z3.ForAll(
+        [addr], z3.Implies(outside, z3.Select(s_arr, addr) == z3.Select(e_arr, addr))
+    )
+
+
+def slice_eq(
+    mem1: SymMem | z3.ArrayRef,
+    base1: z3.BitVecRef,
+    mem2: SymMem | z3.ArrayRef,
+    base2: z3.BitVecRef,
+    length: int | z3.BitVecRef,
+    *,
+    quantified: bool = False,
+    tag: str = "slice_i",
+) -> z3.BoolRef:
+    """Assert byte-for-byte equality of two memory slices of length `length`."""
+    if isinstance(length, int) and 0 <= length <= 64 and not quantified:
+        if length == 0:
+            return z3.BoolVal(True)
+        eqs = [
+            load_le(mem1, base1 + bv64(i), 1) == load_le(mem2, base2 + bv64(i), 1)
+            for i in range(length)
+        ]
+        return z3.And(*eqs)
+    len_bv = _as_bv64(length)
+    i = _fresh_bv64(tag)
+    a1, a2 = _mem_array(mem1), _mem_array(mem2)
+    body = z3.Implies(z3.ULT(i, len_bv), z3.Select(a1, base1 + i) == z3.Select(a2, base2 + i))
+    if quantified:
+        return z3.ForAll([i], body)
+    return body
+
+
+def slice_zero(
+    mem: SymMem | z3.ArrayRef,
+    base: z3.BitVecRef,
+    length: int | z3.BitVecRef,
+    *,
+    quantified: bool = False,
+    tag: str = "zero_i",
+) -> z3.BoolRef:
+    """Assert every byte in `[base, base + length)` equals 0."""
+    if isinstance(length, int) and 0 <= length <= 64 and not quantified:
+        if length == 0:
+            return z3.BoolVal(True)
+        return z3.And(
+            *[load_le(mem, base + bv64(i), 1) == z3.BitVecVal(0, 8) for i in range(length)]
+        )
+    len_bv = _as_bv64(length)
+    i = _fresh_bv64(tag)
+    arr = _mem_array(mem)
+    body = z3.Implies(z3.ULT(i, len_bv), z3.Select(arr, base + i) == z3.BitVecVal(0, 8))
+    if quantified:
+        return z3.ForAll([i], body)
+    return body
+
+
+def slice_forall(
+    mem: SymMem | z3.ArrayRef,
+    base: z3.BitVecRef,
+    length: int | z3.BitVecRef,
+    pred: Callable[[z3.BitVecRef, z3.BitVecRef], z3.BoolRef],
+    *,
+    quantified: bool = False,
+    tag: str = "sfa_i",
+) -> z3.BoolRef:
+    """Assert `pred(i, mem[base + i])` for every byte offset `0 <= i < length`."""
+    if isinstance(length, int) and 0 <= length <= 64 and not quantified:
+        if length == 0:
+            return z3.BoolVal(True)
+        return z3.And(*[pred(bv64(i), load_le(mem, base + bv64(i), 1)) for i in range(length)])
+    len_bv = _as_bv64(length)
+    i = _fresh_bv64(tag)
+    arr = _mem_array(mem)
+    body = z3.Implies(z3.ULT(i, len_bv), pred(i, z3.Select(arr, base + i)))
+    if quantified:
+        return z3.ForAll([i], body)
+    return body
+
+
+def slice_exists(
+    mem: SymMem | z3.ArrayRef,
+    base: z3.BitVecRef,
+    length: int | z3.BitVecRef,
+    pred: Callable[[z3.BitVecRef, z3.BitVecRef], z3.BoolRef],
+    *,
+    tag: str = "sex_i",
+) -> z3.BoolRef:
+    """Assert there exists an offset `0 <= i < length` satisfying `pred(i, mem[base + i])`."""
+    len_bv = _as_bv64(length)
+    i = _fresh_bv64(tag)
+    arr = _mem_array(mem)
+    return z3.Exists([i], z3.And(z3.ULT(i, len_bv), pred(i, z3.Select(arr, base + i))))
+
+
 @dataclasses.dataclass
 class LoopInvariant:
     """Inductive Hoare loop invariant and nonnegative decreasing ranking measure."""
@@ -287,16 +489,54 @@ def mount_rodata(
     return ro_regions
 
 
+def _has_quantifier(expr: z3.ExprRef) -> bool:
+    seen = set()
+    stack = [expr]
+    while stack:
+        cur = stack.pop()
+        cid = cur.get_id()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if z3.is_quantifier(cur):
+            return True
+        stack.extend(cur.children())
+    return False
+
+
+def _logic_for(exprs: List[z3.BoolRef]) -> str:
+    return "AUFBV" if any(_has_quantifier(e) for e in exprs) else "QF_AUFBV"
+
+
 def _is_sat(conds: List[z3.BoolRef]) -> bool:
-    s = z3.SolverFor("QF_AUFBV")
+    logic = _logic_for(conds)
+    s = z3.SolverFor(logic)
+    if logic == "AUFBV":
+        s.set("expand_select_store", True)
     s.add(*conds)
     return s.check() == z3.sat
 
 
-def _prove_obligation(
-    name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int = 0
+def _split_quantified_goal(prop: z3.BoolRef) -> List[z3.BoolRef]:
+    """Split `Implies(P, And(A, B, ...))` into equivalent per-conjunct obligations for AUFBV."""
+    if not (z3.is_implies(prop) and _has_quantifier(prop)):
+        return [prop]
+    lhs, rhs = prop.children()
+    if not z3.is_and(rhs):
+        return [prop]
+    parts: List[z3.BoolRef] = []
+    for ch in rhs.children():
+        parts.extend(_split_quantified_goal(z3.Implies(lhs, ch)))
+    return parts
+
+
+def _prove_single(
+    name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int
 ) -> None:
-    s = z3.SolverFor("QF_AUFBV")
+    logic = _logic_for([prop])
+    s = z3.SolverFor(logic)
+    if logic == "AUFBV":
+        s.set("expand_select_store", True)
     s.add(z3.Not(prop))
     if emit_dir is not None:
         emit_dir.mkdir(parents=True, exist_ok=True)
@@ -305,7 +545,7 @@ def _prove_obligation(
         body = s.to_smt2().strip()
         if not body.endswith("(check-sat)"):
             body = f"{body}\n(check-sat)"
-        smt_path.write_text(f"(set-logic QF_AUFBV)\n{body}\n")
+        smt_path.write_text(f"(set-logic {logic})\n{body}\n")
     res = s.check()
     if res != z3.unsat:
         model_info = ""
@@ -314,11 +554,26 @@ def _prove_obligation(
         raise AssertionError(f"[{fn_name}] proof obligation '{name}' FAILED ({res}){model_info}")
 
 
+def _prove_obligation(
+    name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int = 0
+) -> int:
+    parts = _split_quantified_goal(prop)
+    if len(parts) == 1:
+        _prove_single(name, parts[0], emit_dir, fn_name, idx)
+        return 1
+    for sub_i, sub_p in enumerate(parts):
+        _prove_single(f"{name}_c{sub_i}", sub_p, emit_dir, fn_name, idx * 100 + sub_i)
+    return len(parts)
+
+
 def check_smt2_file(path: Path) -> Tuple[str, str]:
     """Independently re-verify one SMT-LIB2 certificate with Z3 proof-object construction."""
     txt = path.read_text()
+    logic = "AUFBV" if "(set-logic AUFBV)" in txt else "QF_AUFBV"
     ctx = z3.Context("proof", True)
-    s = z3.SolverFor("QF_AUFBV", ctx=ctx)
+    s = z3.SolverFor(logic, ctx=ctx)
+    if logic == "AUFBV":
+        s.set("expand_select_store", True)
     s.from_string(txt)
     if len(s.assertions()) == 0:
         raise AssertionError(f"[{path.name}] SMT2 certificate has zero assertions")
@@ -545,10 +800,11 @@ def verify_function(
                 z3.Implies(pcond, spec.postcond(entry, ret_st)),
             ))
 
+    proved_obs = 0
     for oidx, (oname, prop) in enumerate(obligations):
-        _prove_obligation(oname, prop, emit_dir, spec.name, idx=oidx)
+        proved_obs += _prove_obligation(oname, prop, emit_dir, spec.name, idx=oidx)
 
-    return len(obligations)
+    return proved_obs
 
 
 def clobber_caller_saved(st: SymState, tag: str) -> None:

@@ -31,11 +31,20 @@ from aarch64_sem import (  # noqa: E402
 from obj_loader import load_object  # noqa: E402
 from fuzz_isa_cpu import run_isa_opcode_fuzzer  # noqa: E402
 from spec_api import (  # noqa: E402
+    LoopInvariant,
     ProofSpec,
+    assert_only_modified,
     check_contract_cycles,
     check_smt2_file,
     contract_return,
+    load_be,
+    mem_frame_forall,
     mount_rodata,
+    regions_disjoint,
+    slice_eq,
+    slice_exists,
+    slice_forall,
+    slice_zero,
     verify_function,
 )
 
@@ -691,6 +700,161 @@ def _test_smt2_certificates(td: Path, u256_funcs: dict) -> int:
     return len(certs) + 2
 
 
+_ITEM7_FRAME_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN selftest_memcpy_loop
+    // x0=dst, x1=src, x2=len -> copies len bytes, returns dst
+    mov     x3, #0
+.Lmc_loop:
+    cmp     x3, x2
+    b.hs    .Lmc_done
+    ldrb    w4, [x1, x3]
+    strb    w4, [x0, x3]
+    add     x3, x3, #1
+    b       .Lmc_loop
+.Lmc_done:
+    ret
+FN_END selftest_memcpy_loop
+
+FN_BEGIN selftest_zero_loop
+    // x0=dst, x1=len -> zeroes len bytes
+    mov     x2, #0
+.Lz_loop:
+    cmp     x2, x1
+    b.hs    .Lz_done
+    strb    wzr, [x0, x2]
+    add     x2, x2, #1
+    b       .Lz_loop
+.Lz_done:
+    ret
+FN_END selftest_zero_loop
+
+FN_BEGIN selftest_leaky_write
+    // Writes to dst AND corrupts extra[0] — assert_only_modified(["dst"]) must reject!
+    str     x2, [x0]
+    str     x2, [x1]
+    ret
+FN_END selftest_leaky_write
+"""
+
+
+def _test_frame_and_slice_helpers(td: Path) -> int:
+    """Verify assert_only_modified, mem_frame_forall, slice_eq/zero/forall/exists, and AUFBV."""
+    src = td / "item7_frame.S"
+    obj = td / "item7_frame.o"
+    src.write_text(_ITEM7_FRAME_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    funcs = load_object(obj)
+    smt_dir = td / "item7_smt2"
+    checks = 0
+
+    # 1. Symbolic-length memcpy loop proved with mem_frame_forall + quantified slice_eq!
+    def _setup_mc(st: SymState) -> None:
+        st.regions.extend([
+            MemRegion("dst", st.regs[0], st.regs[2], writable=True),
+            MemRegion("src", st.regs[1], st.regs[2], writable=False),
+        ])
+    verify_function(
+        funcs["selftest_memcpy_loop"],
+        ProofSpec(
+            name="selftest_memcpy_loop",
+            setup=_setup_mc,
+            precond=lambda st: regions_disjoint(st.regs[0], st.regs[2], st.regs[1], st.regs[2]),
+            loops=(LoopInvariant(
+                label=".Lmc_loop",
+                invariant=lambda e, st: z3.And(
+                    st.regs[0] == e.regs[0],
+                    st.regs[1] == e.regs[1],
+                    st.regs[2] == e.regs[2],
+                    z3.ULE(st.regs[3], e.regs[2]),
+                    slice_eq(st.mem, e.regs[0], e.mem, e.regs[1], st.regs[3], quantified=True),
+                    slice_eq(st.mem, e.regs[1], e.mem, e.regs[1], e.regs[2], quantified=True),
+                    mem_frame_forall(e, st, ["dst"]),
+                ),
+                variant=lambda e, st: e.regs[2] - st.regs[3],
+                havoc_regs=(3, 4),
+                havoc_mem=True,
+            ),),
+            postcond=lambda e, r: z3.And(
+                r.regs[0] == e.regs[0],
+                slice_eq(r.mem, e.regs[0], e.mem, e.regs[1], e.regs[2]),
+                assert_only_modified(e, r, ["dst"]),
+            ),
+        ),
+        emit_dir=smt_dir,
+    )
+    checks += 1
+    # Verify emitted AUFBV quantified .smt2 certificates re-check cleanly!
+    mc_certs = sorted(smt_dir.glob("selftest_memcpy_loop__*.smt2"))
+    assert len(mc_certs) >= 4, "expected emitted AUFBV certs for memcpy"
+    for cert in mc_certs:
+        check_smt2_file(cert)
+    checks += len(mc_certs)
+
+    # 2. Symbolic-length zeroing loop proved with slice_zero + slice_forall + slice_exists!
+    verify_function(
+        funcs["selftest_zero_loop"],
+        ProofSpec(
+            name="selftest_zero_loop",
+            setup=lambda st: st.regions.append(
+                MemRegion("dst", st.regs[0], st.regs[1], writable=True)
+            ),
+            precond=lambda st: z3.UGT(st.regs[1], bv64(0)),
+            loops=(LoopInvariant(
+                label=".Lz_loop",
+                invariant=lambda e, st: z3.And(
+                    st.regs[0] == e.regs[0],
+                    st.regs[1] == e.regs[1],
+                    z3.ULE(st.regs[2], e.regs[1]),
+                    slice_zero(st.mem, e.regs[0], st.regs[2], quantified=True),
+                    mem_frame_forall(e, st, ["dst"]),
+                ),
+                variant=lambda e, st: e.regs[1] - st.regs[2],
+                havoc_regs=(2,),
+                havoc_mem=True,
+            ),),
+            postcond=lambda e, r: z3.And(
+                slice_zero(r.mem, e.regs[0], e.regs[1]),
+                slice_forall(r.mem, e.regs[0], e.regs[1], lambda _i, b: b == z3.BitVecVal(0, 8)),
+                slice_exists(r.mem, e.regs[0], e.regs[1], lambda _i, b: b == z3.BitVecVal(0, 8)),
+                assert_only_modified(e, r, ["dst"]),
+            ),
+        ),
+    )
+    checks += 1
+
+    # 3. Fail-closed frame check: stray write outside ["dst"] must FAIL assert_only_modified!
+    def _setup_leak(st: SymState) -> None:
+        st.regions.extend([
+            MemRegion("dst", st.regs[0], bv64(8), writable=True),
+            MemRegion("other", st.regs[1], bv64(8), writable=True),
+        ])
+    rejected = False
+    try:
+        verify_function(
+            funcs["selftest_leaky_write"],
+            ProofSpec(
+                name="selftest_leaky_write",
+                setup=_setup_leak,
+                precond=lambda st: regions_disjoint(st.regs[0], 8, st.regs[1], 8),
+                postcond=lambda e, r: assert_only_modified(e, r, ["dst"]),
+            ),
+        )
+    except AssertionError:
+        rejected = True
+    assert rejected, "stray write outside allowed region was NOT rejected by assert_only_modified!"
+    checks += 1
+    # 4. Big-endian helper sanity check.
+    arr = z3.K(BV64, z3.BitVecVal(0, 8))
+    arr = z3.Store(z3.Store(arr, bv64(0), z3.BitVecVal(0x12, 8)), bv64(1), z3.BitVecVal(0x34, 8))
+    assert z3.simplify(load_be(arr, bv64(0), 2)).as_long() == 0x1234
+    checks += 1
+    return checks
+
+
 def main() -> int:
     rng = random.Random(0x4D414B4F)
     with tempfile.TemporaryDirectory() as td:
@@ -786,6 +950,7 @@ def main() -> int:
             + _test_armv82_crypto(Path(td), rng)
             + _test_contract_registry(Path(td))
             + _test_smt2_certificates(Path(td), u256_funcs)
+            + _test_frame_and_slice_helpers(Path(td))
         )
         fuzz_checks, fuzz_ops = run_isa_opcode_fuzzer(Path(td), REPO_ROOT / "include", rng)
     total = 64 + extra + fuzz_checks

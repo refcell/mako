@@ -21,7 +21,7 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [x] Add ARMv8.2 Crypto/SHA3 instructions (`EOR3`, `RAX1`, `XAR`, `BCAX`, `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`) so `crypto` lane gets hardware-accelerated verified Keccak/SHA256
 - [x] Add automatic compositional contract registry (`@contract("fn_name")`) so callers reuse proven callee contracts without repeating hand-written `call_handler` boilerplate
 - [x] Add Z3 proof-certificate verification mode (`--check-smt2` re-verifying emitted `.smt2` files cleanly) and automatic `just verify-selftest` instruction-level random fuzzing covering every decoded opcode on real Apple Silicon hardware
-- [ ] Add frame-condition helper (`assert_only_modified(regions)`) and array/slice quantifier helpers for RLP, EVM, MPT, and derivation proofs
+- [x] Add frame-condition helper (`assert_only_modified(regions)`) and array/slice quantifier helpers for RLP, EVM, MPT, and derivation proofs
 - [ ] Add Linux ELF `R_AARCH64_*` relocation support in `obj_loader.py` and verify cross-assembled Linux ELF objects
 
 ## Log
@@ -32,3 +32,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - 2026-12-02: Added ARMv8.2 SHA3 (`EOR3`, `BCAX`, `RAX1`, `XAR`), SHA-256 (`SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`), and vector `VADD`/`VSUB` semantics, all verified on Apple Silicon hardware (selftest: 210 checks).
 - 2026-12-02: Added `@contract("fn_name")` automatic compositional contract registry, `contract_return` helper, unproved-contract gate, acyclic DAG cycle detection, and contract-aware incremental cache invalidation (selftest: 214 checks).
 - 2026-12-02: Added `--check-smt2` Z3 proof-object certificate checker, unique SMT2 emission (`(set-logic QF_AUFBV)` + `manifest.json`), and 100%-opcode Apple Silicon hardware differential fuzzer (`fuzz_isa_cpu.py`, 100 opcodes, 254 checks; caught and fixed real 32-bit `REV` decoder bug).
+- 2026-12-02: Added `assert_only_modified`, `mem_frame_forall`, `slice_eq`/`slice_zero`/`slice_forall`/`slice_exists`, `regions_disjoint`, `mem_unchanged`, `load_be`/`load_u256_be`, and automatic `AUFBV` logic selection + conjunct splitting (selftest: 291 checks, 100 opcodes).
