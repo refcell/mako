@@ -573,4 +573,46 @@
 #define MAKO_GSYSCFG_HAS_BASE_SCALAR   16
 #define MAKO_GSYSCFG_HAS_BLOB_SCALAR   32
 
+/* MakoBaseTx: 288 bytes — zero-copy BaseTx (0x79) signed envelope.
+ * account_changes and calls Slices point to their RLP list payload bytes;
+ * metadata, sender_auth, payer_auth, and metered_payload are raw byte Slices. */
+#define BTX_SIZE                       288
+#define BTX_CHAIN_ID                   0    /* u64 */
+#define BTX_NONCE_SEQ                  8    /* u64 */
+#define BTX_VALID_AFTER                16   /* u64 (raw seconds or ms) */
+#define BTX_VALID_BEFORE               24   /* u64 (raw seconds or ms) */
+#define BTX_GAS_LIMIT                  32   /* u64 */
+#define BTX_HAS_SENDER                 40   /* u64: 0=EOA (None), 1=Named (Some) */
+#define BTX_PAYER_MODE                 48   /* u64: 0=NONE, 1=OPEN, 2=NAMED */
+#define BTX_NONCE_KEY                  56   /* U256 (32B: 56..87) */
+#define BTX_MAX_PRIO_LO                88   /* u64: u128 lo */
+#define BTX_MAX_PRIO_HI                96   /* u64: u128 hi */
+#define BTX_MAX_FEE_LO                 104  /* u64: u128 lo */
+#define BTX_MAX_FEE_HI                 112  /* u64: u128 hi */
+#define BTX_SENDER                     120  /* Address (20B) + 4B pad */
+#define BTX_PAYER                      144  /* Address (20B) + 4B pad */
+#define BTX_ACCT_CHANGES               168  /* Slice (16B: RLP list payload) */
+#define BTX_CALLS                      184  /* Slice (16B: RLP list payload) */
+#define BTX_METADATA                   200  /* Slice (16B: raw bytes) */
+#define BTX_SENDER_AUTH                216  /* Slice (16B: raw bytes) */
+#define BTX_PAYER_AUTH                 232  /* Slice (16B: raw bytes) */
+#define BTX_METERED_PAYLOAD            248  /* Slice (16B: rlp(ac)||rlp(calls)||rlp(meta)) */
+#define BTX_CALL_PHASES                264  /* u64: validated phase count (0..1024) */
+#define BTX_ACCT_CHG_COUNT             272  /* u64: validated account_change count (0..1) */
+#define BTX_RESERVED                   280  /* u64: 0 */
+
+/* TxBaseStaticError status codes (0 = OK, 1..4 = rejection). */
+#define MAKO_BTX_STATIC_OK             0
+#define MAKO_BTX_STATIC_CHAIN_ID       1
+#define MAKO_BTX_STATIC_TIP_GT_CAP     2
+#define MAKO_BTX_STATIC_ZERO_GAS       3
+#define MAKO_BTX_STATIC_ZERO_FEE       4
+
+/* TxBaseStructuralError status codes (0 = OK, 1..4 = rejection). */
+#define MAKO_BTX_STRUCT_OK             0
+#define MAKO_BTX_STRUCT_TOO_MANY_PHASES 1
+#define MAKO_BTX_STRUCT_BAD_SENDER_AUTH 2
+#define MAKO_BTX_STRUCT_BAD_PAYER_AUTH  3
+#define MAKO_BTX_STRUCT_BAD_ACCT_CHANGE 4
+
 #endif /* MAKO_LAYOUT_INC */
