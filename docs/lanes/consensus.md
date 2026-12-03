@@ -29,7 +29,7 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - [x] `src/consensus/rpc/`: `optimism_syncStatus`, `optimism_rollupConfig`, `optimism_outputAtBlock`, `optimism_safeHeadAtL1Block`
 
 ## Phase 2 Backlog (Full Parity, Crypto Wiring, & E2E Pipeline)
-- [ ] `src/consensus/p2p/`: Real constant-time secp256k1 ECDSA P2P envelope signing & ecrecover verification (`src/common/crypto/secp256k1`) + bounded seen-hash LRU anti-replay cache (max 5 blocks/height) + Z3 proofs
+- [x] `src/consensus/p2p/`: Real constant-time secp256k1 ECDSA P2P envelope signing & ecrecover verification (`src/common/crypto/secp256k1`) + bounded seen-hash LRU anti-replay cache (max 5 blocks/height) + Z3 proofs
 - [ ] `src/consensus/protocol/`: `SystemConfig` L1 `ConfigUpdate` log decoder & updater (batcher, gasConfig, gasLimit, EIP-1559 Holocene, operatorFee Isthmus, minBaseFee/DAFootprint Jovian) + Holocene/Jovian `extra_data` codec + Z3 proofs
 - [ ] `src/consensus/protocol/`: `SingleBatch` canonical RLP encoder + `SpanBatch` full `SpanBatchTransactions` column decoder (contract creation bits, sigs, `to` addresses, tx_data, nonces, gases, protected bits) + Z3 proofs & fuzz
 - [ ] `src/consensus/derive/`: Unified 7-stage `DerivePipeline` driver + `mako_ch_assemble` zero-alloc channel byte reassembler + full E2E L1-to-L2 derivation & reorg recovery DST tests + Z3 proofs
@@ -47,3 +47,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - 2026-12-02: Shipped verified `sequencer/sequencer.S` (8 functions: native 200ms slot / 150ms seal sequencer over IoVtable, Denim same-second origin pinning & max_sequencer_drift bounds, clean Engine handover + DST tests).
 - 2026-12-02: Shipped verified `p2p/gossip.S` (15 functions: OP Stack P2P signing hash via sha256+keccak256, secp256k1 canonical low-S check, Snappy raw codec w/ 10MiB zip-bomb guard, 32-peer fixed-point scoring + fuzz).
 - 2026-12-02: Shipped verified `rpc/optimism_rpc.S` (14 functions: OutputRoot V0 w/ golden vector, 64-entry SafeDB, method router, and RFC 8259 JSON encoders for all 4 `optimism_*` endpoints); completed all 10 original backlog items and opened Phase 2.
+- 2026-12-02: Shipped verified `p2p/auth.S` (5 functions: real constant-time secp256k1 P2P envelope sign & low-S ecrecover verification + 64-entry SeenCache anti-replay / max-5-per-height guard + E2E test).

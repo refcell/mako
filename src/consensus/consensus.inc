@@ -395,4 +395,16 @@
 #define MAKO_OPRPC_SAFE_HEAD_AT_L1   4
 #define MAKO_OPRPC_JSON_W_SIZE       24
 
+/* P2P SeenCache anti-replay & max-5-per-height guard (64 x 40B + 16B = 2576 bytes). */
+#define MAKO_SEEN_CAP                64
+#define MAKO_SEEN_MAX_PER_HEIGHT     5
+#define SEEN_E_HASH                  0
+#define SEEN_E_HEIGHT                32
+#define SEEN_E_SIZE                  40
+
+#define SEEN_COUNT                   0
+#define SEEN_NEXT_EVICT              8
+#define SEEN_ENTRIES                 16
+#define SEEN_SIZE                    2576
+
 #endif /* MAKO_CONSENSUS_INC */
