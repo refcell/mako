@@ -32,3 +32,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped verified JUMPDEST bitmap analyzer and query (`jumpdest.S`, `jumpdest_test.S`, `evm_jumpdest_spec.py`, 2/2 functions UNSAT with 2-loop inductive soundness & termination proof).
 - 2026-12-02: Shipped verified 256-bit EVM math kernels (`math256.S`: NEG/CNEG/ABS/CLZ/BYTE/SIGNEXTEND/DIVMOD/SDIVMOD/ADDMOD/MULMOD/EXP, `math256_test.S`, `evm_math256_spec.py`, 14/14 functions UNSAT).
 - 2026-12-02: Shipped all 26 arithmetic, comparison, bitwise, shift, and EIP-7939 CLZ opcodes (`arith_ops.S`, `arith_ops_test.S`, `evm_arith_ops_spec.py`, 6/6 handlers, 551 SMT obligations UNSAT in 5.2s).
+- 2026-12-02: Shipped verified stack/control/halt opcodes (`control_ops.S`: PUSH0..32, DUP1..16, SWAP1..16, POP, PC, MSIZE, GAS, JUMPDEST, JUMP/JUMPI, STOP/RETURN/REVERT/INVALID, `copy_padded`, `control_ops_test.S`, `evm_control_ops_spec.py`, 9/9 functions UNSAT in 14.5s).
