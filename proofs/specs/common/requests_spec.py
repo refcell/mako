@@ -9,11 +9,13 @@ and streaming / one-shot SHA-256 requests_hash.
 from __future__ import annotations
 
 import z3
+from aarch64_sem import check_mem_access
 from spec_api import (
     LoopInvariant,
     MemRegion,
     ProofSpec,
     bv64,
+    clobber_caller_saved,
     load_le,
     register_spec,
     store_le,
@@ -229,6 +231,9 @@ register_spec(
                 label=".Lrvl_loop",
                 invariant=_rvl_inv,
                 variant=lambda e, st: e.regs[1] - st.regs[21],
+                havoc_regs=tuple(range(23)) + (29, 30),
+                havoc_mem=True,
+                havoc_sp=True,
             )
         ],
         postcond=_rvl_post,
@@ -433,22 +438,25 @@ def _rh_setup(st):
     )
 
 
-def _rh_call(st, target, _obls):
+def _rh_call(st, target, obls):
     if target == "mako_requests_validate_list":
         rc = UF_VAL_LIST(st.regs[0], st.regs[1])
+        clobber_caller_saved(st, f"rh_vl_{st.steps}")
         st.path_conds.append(z3.Or(rc == bv64(MAKO_OK), rc == bv64(MAKO_ERR_INVALID)))
         st.regs[0] = rc
         return True
     if target == "mako_req_hasher_init":
-        st.mem = store_le(st.mem, st.regs[0], bv64(0x6A09E667), 8)
+        check_mem_access(st, st.regs[0], SHA256_CTX_SIZE, True, obls, f"rh_hi_0x{st.pc:x}")
+        clobber_caller_saved(st, f"rh_hi_{st.steps}")
         return True
     if target == "mako_req_hasher_push":
-        acc = load_le(st.mem, st.regs[0], 8)
-        st.mem = store_le(st.mem, st.regs[0], UF_S256_UPD(acc, st.regs[1], st.regs[2]), 8)
+        check_mem_access(st, st.regs[0], SHA256_CTX_SIZE, True, obls, f"rh_hp_0x{st.pc:x}")
+        clobber_caller_saved(st, f"rh_hp_{st.steps}")
         return True
     if target == "mako_req_hasher_final":
-        acc = load_le(st.mem, st.regs[0], 8)
-        st.mem = store_le(st.mem, st.regs[1], UF_S256_FIN(acc), 8)
+        check_mem_access(st, st.regs[0], SHA256_CTX_SIZE, True, obls, f"rh_hfc_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, True, obls, f"rh_hfo_0x{st.pc:x}")
+        clobber_caller_saved(st, f"rh_hf_{st.steps}")
         return True
     return False
 
@@ -488,6 +496,9 @@ register_spec(
                 label=".Lrh_loop",
                 invariant=_rh_inv,
                 variant=lambda e, st: e.regs[2] - st.regs[22],
+                havoc_regs=tuple(range(23)) + (29, 30),
+                havoc_mem=True,
+                havoc_sp=True,
             )
         ],
         postcond=_rh_post,

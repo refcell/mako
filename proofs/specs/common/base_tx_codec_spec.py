@@ -331,6 +331,8 @@ register_spec(
                 label=".Lrps_loop",
                 invariant=_rps_inv,
                 variant=lambda e, st: e.regs[4] - st.regs[5],
+                havoc_regs=(5, 6),
+                havoc_mem=True,
             )
         ],
         postcond=_rps_post,
