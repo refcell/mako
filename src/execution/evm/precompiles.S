@@ -808,6 +808,64 @@ FN_BEGIN mako_evm_precompile_pair_bls
     ret
 FN_END mako_evm_precompile_pair_bls
 
+/* i64 mako_evm_precompile_kzg_g2(const EvmPrecompileReq *req, u64 *out_len_out).
+ * Native EIP-4844 0x0a (KZG) and EIP-2537 0x0d..0x0f (BLS12-381 G2ADD/G2MSM/PAIRING). */
+FN_BEGIN mako_evm_precompile_kzg_g2
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, xzr, [sp, #32]
+    mov     x19, x0                          // req
+    mov     x20, x1                          // out_len_out
+    ldr     x3, [x19, #EVM_PC_ID]
+    mov     x21, #256                        // default out_len for BLS G2 (0x0d/0x0e)
+    mov     x4, #64
+    cmp     x3, #0x0a
+    csel    x21, x4, x21, eq                 // 64B for EIP-4844 KZG (0x0a)
+    mov     x4, #32
+    cmp     x3, #0x0f
+    csel    x21, x4, x21, eq                 // 32B for BLS pairing (0x0f)
+    ldr     x2, [x19, #EVM_PC_OUT_CAP]
+    cmp     x2, x21
+    b.lo    .Lpkg_bounds
+    ldr     x0, [x19, #EVM_PC_OUT_PTR]
+    ldr     x1, [x19, #EVM_PC_IN_PTR]
+    ldr     x2, [x19, #EVM_PC_IN_LEN]
+    cmp     x3, #0x0a
+    b.eq    .Lpkg_kzg
+    cmp     x3, #0x0d
+    b.eq    .Lpkg_g2add
+    cmp     x3, #0x0e
+    b.eq    .Lpkg_g2msm
+    bl      SYM(mako_bls_pairing_precompile)
+    b       .Lpkg_chk
+.Lpkg_kzg:
+    bl      SYM(mako_kzg_point_eval_precompile)
+    b       .Lpkg_chk
+.Lpkg_g2add:
+    bl      SYM(mako_bls_g2add_precompile)
+    b       .Lpkg_chk
+.Lpkg_g2msm:
+    bl      SYM(mako_bls_g2msm_precompile)
+.Lpkg_chk:
+    cbnz    x0, .Lpkg_done
+    mov     x1, x21
+    mov     x2, x20
+    ldp     x21, xzr, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    str     x1, [x2]
+    mov     x0, #MAKO_OK
+    ret
+.Lpkg_bounds:
+    mov     x0, #MAKO_ERR_BOUNDS
+.Lpkg_done:
+    ldp     x21, xzr, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_evm_precompile_kzg_g2
+
 /* void mako_evm_modexp_load_u256(U256 *dst, const u8 *in, u64 in_len, u64 off, u64 n).
  * Reads n <= 32 BE bytes from in[off..] (right-zero-padded past in_len) into LE U256. */
 FN_BEGIN mako_evm_modexp_load_u256
@@ -1049,7 +1107,7 @@ FN_BEGIN mako_evm_precompile_basic
 FN_END mako_evm_precompile_basic
 
 /* i64 mako_evm_precompile_exec_native(const EvmPrecompileReq *req, u64 *out_len_out).
- * Dispatches all 11 native verified precompiles: 0x01..0x09, 0x0b, 0x0c. */
+ * Dispatches all 15 native verified precompiles: 0x01..0x0f. */
 FN_BEGIN mako_evm_precompile_exec_native
     stp     x29, x30, [sp, #-32]!
     mov     x29, sp
@@ -1072,10 +1130,18 @@ FN_BEGIN mako_evm_precompile_exec_native
     b.eq    .Lpn_pbls
     cmp     x2, #0x09
     b.eq    .Lpn_basic
+    cmp     x2, #0x0a
+    b.eq    .Lpn_kg2
     cmp     x2, #0x0b
     b.eq    .Lpn_pbls
     cmp     x2, #0x0c
     b.eq    .Lpn_pbls
+    cmp     x2, #0x0d
+    b.eq    .Lpn_kg2
+    cmp     x2, #0x0e
+    b.eq    .Lpn_kg2
+    cmp     x2, #0x0f
+    b.eq    .Lpn_kg2
     mov     x0, #MAKO_ERR_UNSUPPORTED
     b       .Lpn_done
 .Lpn_ecrec:
@@ -1092,6 +1158,9 @@ FN_BEGIN mako_evm_precompile_exec_native
     b       .Lpn_done
 .Lpn_pbls:
     bl      SYM(mako_evm_precompile_pair_bls)
+    b       .Lpn_done
+.Lpn_kg2:
+    bl      SYM(mako_evm_precompile_kzg_g2)
 .Lpn_done:
     ldp     x29, x30, [sp], #32
     ret

@@ -74,11 +74,30 @@ L_pc_bn254_mul_g1_2:
     .byte 0x02                               // P.y = 2
     .fill 31, 1, 0x00
     .byte 0x02                               // s = 2
+/* Official Ethereum mainnet EIP-4844 KZG vector (verify_kzg_proof_case_correct_proof_4_4, 192B). */
+L_pc_kzg_4_4:
+    .byte 0x01,0xe7,0x98,0x15,0x47,0x08,0xfe,0x77,0x89,0x42,0x96,0x34
+    .byte 0x05,0x3c,0xbf,0x9f,0x99,0xb6,0x19,0xf9,0xf0,0x84,0x04,0x89
+    .byte 0x27,0x33,0x3f,0xce,0x63,0x7f,0x54,0x9b
+    .byte 0x73,0xed,0xa7,0x53,0x29,0x9d,0x7d,0x48,0x33,0x39,0xd8,0x08
+    .byte 0x09,0xa1,0xd8,0x05,0x53,0xbd,0xa4,0x02,0xff,0xfe,0x5b,0xfe
+    .byte 0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00
+    .byte 0x15,0x22,0xa4,0xa7,0xf3,0x4e,0x1e,0xa3,0x50,0xae,0x07,0xc2
+    .byte 0x9c,0x96,0xc7,0xe7,0x96,0x55,0xaa,0x92,0x61,0x22,0xe9,0x5f
+    .byte 0xe6,0x9f,0xcb,0xd9,0x32,0xca,0x49,0xe9
+    .byte 0x8f,0x59,0xa8,0xd2,0xa1,0xa6,0x25,0xa1,0x7f,0x3f,0xea,0x0f
+    .byte 0xe5,0xeb,0x8c,0x89,0x6d,0xb3,0x76,0x4f,0x31,0x85,0x48,0x1b
+    .byte 0xc2,0x2f,0x91,0xb4,0xaa,0xff,0xcc,0xa2,0x5f,0x26,0x93,0x68
+    .byte 0x57,0xbc,0x3a,0x7c,0x25,0x39,0xea,0x8e,0xc3,0xa9,0x52,0xb7
+    .byte 0xa6,0x2a,0xd7,0x1d,0x14,0xc5,0x71,0x93,0x85,0xc0,0x68,0x6f
+    .byte 0x18,0x71,0x43,0x04,0x75,0xbf,0x3a,0x00,0xf0,0xaa,0x3f,0x7b
+    .byte 0x8d,0xd9,0x9a,0x9a,0xbc,0x21,0x60,0x74,0x4f,0xaf,0x00,0x70
+    .byte 0x72,0x5e,0x00,0xb6,0x0a,0xd9,0xa0,0x26,0xa1,0x5b,0x1a,0x8c
 
 SECTION_BSS
 .p2align 4
 L_pc_out:
-    .space 128
+    .space 512
 
 /* Test 1: Hardfork activation gates, Base Granite/Jovian/Isthmus/Azul limits & gas schedules. */
 FN_BEGIN mako_test_evm_precompile_gas_rules
@@ -609,3 +628,136 @@ FN_BEGIN mako_test_evm_precompile_pairing_bls
     ldp     x29, x30, [sp], #368
     ret
 FN_END mako_test_evm_precompile_pairing_bls
+
+/* Test 6: Native EIP-4844 KZG (0x0a) & EIP-2537 BLS12-381 G2ADD/G2MSM/PAIRING (0x0d..0x0f). */
+FN_BEGIN mako_test_evm_precompile_kzg_bls_g2
+    sub     sp, sp, #640
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* req=[sp,#32..95], res=[sp,#96..111], in512=[sp,#112..623] */
+    ADR_PAGE(x19, L_pc_out)
+    ADD_PAGEOFF(x19, L_pc_out)
+    add     x0, sp, #112
+    mov     x1, #512
+    bl      SYM(mako_bytes_zero)
+
+    /* 1) EIP-4844 KZG (0x0a) mainnet vector: gas = 50000, out_len = 64. */
+    mov     x2, #0x0a
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    mov     x2, #EVM_SPEC_ISTHMUS
+    str     x2, [sp, #(32 + EVM_PC_SPEC_ID)]
+    ADR_PAGE(x2, L_pc_kzg_4_4)
+    ADD_PAGEOFF(x2, L_pc_kzg_4_4)
+    str     x2, [sp, #(32 + EVM_PC_IN_PTR)]
+    mov     x2, #192
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    movz    x2, #0x86A0
+    movk    x2, #0x0001, lsl #16             // gas_limit = 100000
+    str     x2, [sp, #(32 + EVM_PC_GAS_LIMIT)]
+    str     x19, [sp, #(32 + EVM_PC_OUT_PTR)]
+    mov     x2, #512
+    str     x2, [sp, #(32 + EVM_PC_OUT_CAP)]
+    str     xzr, [sp, #(32 + EVM_PC_EXT_FN)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #50000
+    cmp     x2, x3
+    b.ne    .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #64
+    b.ne    .Lpkb_fail
+    ldrb    w2, [x19, #30]                   // FIELD_ELEMENTS_PER_BLOB = 0x1000
+    cmp     w2, #0x10
+    b.ne    .Lpkb_fail
+    ldrb    w2, [x19, #32]                   // BLS_MODULUS MSB = 0x73
+    cmp     w2, #0x73
+    b.ne    .Lpkb_fail
+    ldrb    w2, [x19, #63]                   // BLS_MODULUS LSB = 0x01
+    cmp     w2, #0x01
+    b.ne    .Lpkb_fail
+
+    /* 2) BLS12-381 G2ADD (0x0d) O + O = O (512B): gas = 600, out_len = 256, all zero. */
+    mov     x2, #0x0d
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    add     x2, sp, #112
+    str     x2, [sp, #(32 + EVM_PC_IN_PTR)]
+    mov     x2, #512
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    cmp     x2, #600
+    b.ne    .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #256
+    b.ne    .Lpkb_fail
+    mov     x0, x19
+    add     x1, sp, #112
+    mov     x2, #256
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lpkb_fail
+
+    /* 3) BLS12-381 G2MSM (0x0e) 1 * O = O (288B): gas = 22500, out_len = 256, all zero. */
+    mov     x2, #0x0e
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    mov     x2, #288
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    mov     w2, #1
+    strb    w2, [sp, #(112 + 287)]           // scalar = 1 (BE)
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #22500
+    cmp     x2, x3
+    b.ne    .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #256
+    b.ne    .Lpkb_fail
+    strb    wzr, [sp, #(112 + 287)]
+    mov     x0, x19
+    add     x1, sp, #112
+    mov     x2, #256
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lpkb_fail
+
+    /* 4) BLS12-381 PAIRING (0x0f) e(O, O) == 1 (384B): gas = 70300, out_len = 32, out[31]=1. */
+    mov     x2, #0x0f
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    mov     x2, #384
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #0x129C
+    movk    x3, #0x0001, lsl #16             // 37700 + 32600 = 70300 = 0x1129C
+    cmp     x2, x3
+    b.ne    .Lpkb_fail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #32
+    b.ne    .Lpkb_fail
+    ldrb    w2, [x19, #31]
+    cmp     w2, #1
+    b.ne    .Lpkb_fail
+
+    mov     x0, #0
+    b       .Lpkb_done
+.Lpkb_fail:
+    mov     x0, #1
+.Lpkb_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #640
+    ret
+FN_END mako_test_evm_precompile_kzg_bls_g2
