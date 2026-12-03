@@ -14,7 +14,7 @@ All numbers below are measured directly on native Apple Silicon AArch64 (`just b
 | Stripped/linked binary sizes | `mako` `35.2 KB`, `mako-sim` `77.5 KB`, `mako-bench` `198.1 KB` |
 | Verified function coverage | `1,914 / 1,914` (`100.0%`) |
 | Machine-checked SMT-LIB2 obligations | `53,839` UNSAT (`0 sorry`, `0 admit`, `168` spec modules) |
-| Native assembly tests (`just test`) | `259 / 259` PASS + `145 / 145` official Ethereum/OP vectors PASS |
+| Native assembly tests (`just test`) | `263 / 263` PASS + `202 / 202` official Ethereum/OP vectors PASS |
 | Library assembly LOC (`just metrics`) | `75,256` non-blank lines |
 | Test assembly LOC (`just metrics`) | `40,085` non-blank lines |
 | Formal proof spec LOC (`just metrics`) | `72,359` lines |

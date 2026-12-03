@@ -44,7 +44,12 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `src/proof/client/l2_transition.S`: Multi-block L2 fault-proof derivation-to-execution bridge (`BootInfo` -> batch transition -> `OutputV0` & `IntermediateRootSampler`) + Z3 proofs
 - [x] `src/testing/sim/partition_dst.S`: Asymmetric network-partition, Byzantine-gossip rejection, and WAL crash/recovery DST scenario + Z3 proofs
 - [x] `src/testing/bench_phase3.S` + `docs/BENCHMARKS.md` Phase 3: expand verified benchmarks (`bn254_pairing`, `bls12_381_g1`, `flz_compress`, `deflate_ht`, `eip2935_lookup`, `reorg_dst`) and refresh measured metrics
-- [ ] `etc/scripts/verify-vectors.py` Phase 3: add official EIP-196/197 BN254 pairing, EIP-2537 BLS12-381 G1, EIP-4844 `fake_exponential`, and EIP-2935 vectors against AArch64 `libmako`
+- [x] `etc/scripts/verify-vectors.py` Phase 3: add official EIP-196/197 BN254 pairing, EIP-2537 BLS12-381 G1, EIP-4844 `fake_exponential`, and EIP-2935 vectors against AArch64 `libmako`
+- [ ] `src/proof/proposer/factory.S`: OP Stack `DisputeGameFactory`, `AnchorStateRegistry`, and `DelayedWETH` ABI codec & game-window/hold-period validator (`base-proof-contracts` parity) + Z3 proofs
+- [ ] `src/proof/challenger/scanner.S`: L1 Dispute Game scanner & claim validator (`base-proof-challenge` `scanner`/`validator`/`anchor` parity): respects game type, anchor finality, and emits challenge/nullify actions + Z3 proofs
+- [ ] `src/proof/host/blob_hint.S`: EIP-4844 Blob preimage hint codec (`l1-blob`), versioned-hash (`0x01 || sha256[1..31]`) verifier, and 4096-element blob preimage store feeder + Z3 proofs
+- [ ] `src/testing/sim/challenge_dst.S`: Multi-game Proposer + Challenger Scanner + DelayedWETH settlement DST scenario across L1 hold-period epochs verifying zero bad finalizations + Z3 proofs
+- [ ] `etc/scripts/verify-vectors.py` Phase 4: add official EIP-2537 BLS12-381 G2/map/pairing, EIP-4844 KZG point evaluation, EIP-198 ModExp, and EIP-152 BLAKE2f vectors against AArch64 `libmako`
 
 ## Log
 - 2026-12-02: Bootstrap landed — `prng.S` (3 functions) and `bin/mako-{sim,bench,test}` 100% verified; `u256_add` measured at 1.25 ns/op.
@@ -69,3 +74,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-03: `src/proof/client/l2_transition.S` landed — 5 verified multi-block L2 fault-proof bridge functions (`tr_validate_step` biconditional invariant, `tr_verify_output` MPT `L2ToL1MessagePasser` withdrawals check, `tr_apply_batch`, `tr_run_sampled` loop + epilogue, end-to-end `tr_prove_journal`), 219 new SMT obligations UNSAT, `mako_test_proof_l2_transition` passing.
 - 2026-12-03: `src/testing/sim/partition_dst.S` & `mako-sim partition` CLI/CI landed — 9 verified asymmetric-partition/Byzantine-gossip/WAL-crash DST functions + `mako_sim_parse_mode`, 353 new SMT obligations UNSAT, `mako_test_sim_partition_dst` & `mako-sim partition 1 16` passing.
 - 2026-12-03: `src/testing/bench_phase3{,_sys}.S` + `docs/BENCHMARKS.md` (v0.4.0) landed — 9 verified Phase 3 benchmark functions (25 total microbenchmarks incl. BN254 2-pair `26.0 ms`, BLS12-381 G1 add `60.9 us`, P-256 `1.02 ms`, ARMv8 SHA-256 `2,016 MB/s`, Keccak-256 `854.5 MB/s`, FastLZ `9.80 us`, DEFLATE HT `4.82 us`, EIP-2935 `1.15 ns`, 4-node reorg/partition DST `15.5/13.7 us`); 1,914/1,914 verified (`53,839` SMT UNSAT).
+- 2026-12-03: `etc/scripts/verify-vectors.py` Phase 3 landed — 202 official Ethereum/OP vectors pass bit-for-bit against compiled AArch64 `libmako` (added EIP-196/197 BN254=19, EIP-2537 BLS12-381 G1/MSM=10, RIP-7212/EIP-7951 P-256=6, EIP-4844 `fake_exponential`=10, EIP-2935=12); Phase 3 100% complete, Phase 4 queued.
