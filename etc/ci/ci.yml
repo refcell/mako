@@ -28,3 +28,11 @@ jobs:
         run: just sim 1
       - name: benchmarks smoke
         run: just bench
+      - name: deterministic simulation swarm & minimize
+        run: |
+          build/bin/mako-sim swarm 1 32
+          build/bin/mako-sim minimize 1
+      - name: LOC and proof-coverage metrics
+        run: just metrics
+      - name: official Ethereum Foundation test vectors
+        run: just vectors

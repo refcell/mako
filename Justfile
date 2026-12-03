@@ -22,6 +22,11 @@ test filter='': build
       build/bin/mako-test "{{ filter }}"
     else
       build/bin/mako-test
+      if [ -f .cache/vectors/rlptest.json ]; then
+        PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+        [ -x "$PY" ] || PY="$(command -v python3)"
+        PYTHONDONTWRITEBYTECODE=1 "$PY" etc/scripts/verify-vectors.py .cache/vectors
+      fi
     fi
 
 # Run 100% machine-checked formal verification directly over assembled .o files
@@ -53,6 +58,10 @@ bench *args: build
     #!/usr/bin/env bash
     set -euo pipefail
     exec build/bin/mako-bench "$@"
+
+# Fetch and execute official public Ethereum / OP Stack test vectors (.cache/vectors/)
+vectors: build
+    etc/scripts/fetch-vectors.sh
 
 # Hygiene, line/fn limits, leak/secret scanner, zero sorry/admit, no workflows
 tidy:
