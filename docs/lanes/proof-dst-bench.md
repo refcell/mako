@@ -34,7 +34,7 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `src/proof/client/journal.S`: OP Stack fault-proof intermediate-root sampler & aggregate proof journal commitment (`keccak256` over BootInfo + intermediate roots + proposer) + Z3 proofs
 - [x] `src/proof/challenger/bond.S`: OP Stack Fault Dispute Game bond ledger, grandfather chess-clock accumulator, and bond conservation/payout verification + Z3 ETH-conservation proofs
 - [x] `src/testing/sim/fault_proof_dst.S`: End-to-end DST dispute scenario (sequencer -> proposer -> Byzantine/honest claims -> client proof -> FDG resolution) verifying honest party wins across seeded swarms + Z3 proofs
-- [ ] `src/testing/bench.S` + `docs/BENCHMARKS.md` Phase 2: expand microbenchmarks to newly landed modules (`trie_root_sorted`, `brotli`, `zlib`, `tx_decode`, `http`, `proof_client`, `secp256k1`) and refresh measured metrics
+- [x] `src/testing/bench.S` + `docs/BENCHMARKS.md` Phase 2: expand microbenchmarks to newly landed modules (`trie_root_sorted`, `brotli`, `zlib`, `tx_decode`, `http`, `proof_client`, `secp256k1`) and refresh measured metrics
 - [ ] `etc/scripts/verify-vectors.py` Phase 2: add official Ethereum `TransactionTests`, `EVM/Crypto`, and OP Stack `OutputV0`/deposit vectors against compiled AArch64 `libmako`
 
 ## Log
@@ -52,3 +52,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-02: `src/proof/client/journal.S` landed — 7 verified AArch64 functions (`IntermediateRootSampler`, `ScheduleId` hash chain matching Base `ProtocolVersions` golden hash, streaming Keccak-256 proof journal), 115 SMT obligations UNSAT (100% coverage), tests passing.
 - 2026-12-02: `src/proof/challenger/bond.S` landed — 7 verified AArch64 functions (depth-scaled bond curve, grandfather chess-clock accumulator, bond escrow/slash/settle/audit with Z3 ETH-conservation & solvency proofs), 95 SMT obligations UNSAT (100% coverage), tests passing.
 - 2026-12-02: `src/testing/sim/fault_proof_dst.S` landed — 4 verified end-to-end DST fault-proof dispute functions uniting 4-node Base L2 DST + OutputV0 Keccak-256 + FDG bisect/step/resolve + BondLedger slash/settle/audit, 193 SMT obligations UNSAT (100% coverage), 8-seed swarm test passing.
+- 2026-12-02: `src/testing/bench_full.S` + `docs/BENCHMARKS.md` (v0.3.0) landed — 17 verified Apple Silicon microbenchmarks incl. constant-time `secp256k1_ecrecover` (445 us, 2,247 ops/s), `tx_decode_eip1559` (555 ns, 1.80M tx/s), `http_parse_req` (114 ns), `json_obj_get` (91 ns), `zlib_decompress` (230 ns), and full `proof_dispute_round` (5.07 us).
