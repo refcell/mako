@@ -262,4 +262,25 @@
 #define MAKO_AUTH_EMPTY_ACC_GAS  25000
 #define MAKO_AUTH_BASE_GAS       12500
 
+/* OP Stack SystemConfig ConfigUpdate decoded event (96 bytes). */
+#define SYSUPD_SIZE              96
+#define SYSUPD_KIND              0   /* u64: 0..7 (MAKO_SYSUPD_*) */
+#define SYSUPD_FLAGS             8   /* u64: bit 0 = MAKO_SYSUPD_FLAG_IGNORED */
+#define SYSUPD_VAL0              16  /* u64: gas_limit|denom|op_scalar|min_base|da_scalar */
+#define SYSUPD_VAL1              24  /* u64: elasticity|op_constant */
+#define SYSUPD_ADDR              32  /* u8[20]: batcher|signer (aliases overhead low 20B) */
+#define SYSUPD_OVERHEAD          32  /* u8[32]: B256 BE overhead (kind=1) */
+#define SYSUPD_SCALAR            64  /* u8[32]: B256 BE scalar (kind=1) */
+
+#define MAKO_SYSUPD_BATCHER      0
+#define MAKO_SYSUPD_GAS_CONFIG   1
+#define MAKO_SYSUPD_GAS_LIMIT    2
+#define MAKO_SYSUPD_SIGNER       3
+#define MAKO_SYSUPD_EIP1559      4
+#define MAKO_SYSUPD_OP_FEE       5
+#define MAKO_SYSUPD_MIN_BASE_FEE 6
+#define MAKO_SYSUPD_DA_FOOTPRINT 7
+#define MAKO_SYSUPD_FLAG_IGNORED 1
+#define MAKO_DA_FOOTPRINT_DEFAULT 400
+
 #endif /* MAKO_LAYOUT_INC */
