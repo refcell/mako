@@ -7,13 +7,15 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
 ## How Verification Works
 
 1. **Object Extraction (`proofs/verifier/obj_loader.py`):**
-   Reads every compiled `.o` under `build/obj/lib/` and `build/obj/bin/` via `nm` and
-   `objdump -d -r -t -s`, detecting Mach-O vs Linux ELF64 format, recovering exact global text
-   symbol bounds, local branch labels (`-Wa,-L` on ELF), Mach-O (`ARM64_RELOC_*`) and Linux ELF
+   Pure-Python binary Mach-O 64-bit (`MH_MAGIC_64`) and ELF64 (`EM_AARCH64`) object reader
+   with zero external `nm`/`objdump` subprocess dependencies: reads every `.o` under
+   `build/obj/lib/` and `build/obj/bin/` directly from raw bytes, recovering global text symbol
+   bounds, local branch labels (`-Wa,-L` on ELF), Mach-O (`ARM64_RELOC_*`) and Linux ELF
    (`R_AARCH64_*`, incl. `CALL26`, `JUMP26`, `ADR_PREL_PG_HI21`, `ADD_ABS_LO12_NC`,
    `LDST{8,16,32,64,128}_ABS_LO12_NC`, `ADR_GOT_PAGE`, `LD64_GOT_LO12_NC`, `MOVW_UABS_G0..G3`,
-   and `sym±addend`), raw 32-bit instruction words, and immutable read-only section bytes
-   (`__TEXT,__const`, `.rodata`, text literal pools). Unknown relocation kinds fail closed.
+   and `sym±addend`), raw 32-bit instruction words (skipping ELF `$d` data pools), and immutable
+   read-only section bytes (`__TEXT,__const`, `.rodata`, text literal pools). Unknown relocation
+   kinds fail closed.
 2. **Bit-Level ARMv8 Decoding (`proofs/verifier/aarch64_decode.py`):**
    Decodes each 32-bit machine word from ARMv8-A encoding bitfields directly (never via
    fragile text disassembly regexes). Unmodeled encodings fail closed immediately.

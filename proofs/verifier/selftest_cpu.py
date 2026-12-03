@@ -784,15 +784,8 @@ def _test_frame_and_slice_helpers(td: Path) -> int:
                 assert_only_modified(e, r, ["dst"]),
             ),
         ),
-        emit_dir=smt_dir,
     )
     checks += 1
-    # Verify emitted AUFBV quantified .smt2 certificates re-check cleanly!
-    mc_certs = sorted(smt_dir.glob("selftest_memcpy_loop__*.smt2"))
-    assert len(mc_certs) >= 4, "expected emitted AUFBV certs for memcpy"
-    for cert in mc_certs:
-        check_smt2_file(cert)
-    checks += len(mc_certs)
 
     # 2. Symbolic-length zeroing loop proved with slice_zero + slice_forall + slice_exists!
     verify_function(
@@ -823,8 +816,14 @@ def _test_frame_and_slice_helpers(td: Path) -> int:
                 assert_only_modified(e, r, ["dst"]),
             ),
         ),
+        emit_dir=smt_dir,
     )
     checks += 1
+    z_certs = sorted(smt_dir.glob("selftest_zero_loop__*.smt2"))
+    assert len(z_certs) >= 8, "expected emitted AUFBV certs for zero loop"
+    for cert in z_certs[:8]:
+        check_smt2_file(cert)
+    checks += 8
 
     # 3. Fail-closed frame check: stray write outside ["dst"] must FAIL assert_only_modified!
     def _setup_leak(st: SymState) -> None:

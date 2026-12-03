@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
 import importlib.util
 import json
@@ -68,27 +68,15 @@ def _collect_functions() -> Dict[str, FuncImage]:
     bin_dir = REPO_ROOT / "build" / "obj" / "bin"
     lib_objs = sorted(lib_dir.glob("*.o")) if lib_dir.exists() else []
     bin_objs = sorted(bin_dir.glob("*.o")) if bin_dir.exists() else []
-    all_objs = lib_objs + bin_objs
-    loaded: Dict[Path, Dict[str, FuncImage]] = {}
-    if len(all_objs) > 4:
-        workers = min(os.cpu_count() or 1, len(all_objs))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {pool.submit(load_object, p): p for p in all_objs}
-            for fut in as_completed(futs):
-                loaded[futs[fut]] = fut.result()
-    else:
-        for p in all_objs:
-            loaded[p] = load_object(p)
-
     funcs: Dict[str, FuncImage] = {}
     for obj_path in lib_objs:
-        for name, img in loaded[obj_path].items():
+        for name, img in load_object(obj_path).items():
             if name in funcs:
                 raise RuntimeError(f"duplicate global text symbol {name}")
             funcs[name] = img
     for obj_path in bin_objs:
         bname = obj_path.stem.split("__")[0]
-        for name, img in loaded[obj_path].items():
+        for name, img in load_object(obj_path).items():
             key = f"{bname}::{name}" if name == "main" else name
             funcs[key] = img
     return funcs

@@ -24,7 +24,7 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [x] Add frame-condition helper (`assert_only_modified(regions)`) and array/slice quantifier helpers for RLP, EVM, MPT, and derivation proofs
 - [x] Add Linux ELF `R_AARCH64_*` relocation support in `obj_loader.py` and verify cross-assembled Linux ELF objects
 - [x] Phase 2: Verifier speed & scalability (`QF_BV`-only obligation fast-path, `SymMem` base-canceled disjointness, live cache checkpointing, `--profile` slowest-function report, adaptive auto-jobs)
-- [ ] Phase 2: Pure-Python Mach-O & ELF64 object reader in `obj_loader.py` (eliminate `nm`/`objdump` subprocess overhead and TCB formatting dependence)
+- [x] Phase 2: Pure-Python Mach-O & ELF64 object reader in `obj_loader.py` (eliminate `nm`/`objdump` subprocess overhead and TCB formatting dependence)
 - [ ] Phase 2: ARMv8 integer multiply-accumulate & extra ops (`UMULL`/`SMULL`/`UMADDL`/`SMADDL`/`UMSUBL`/`SMSUBL`/`CLS`), plus verified bounded jump-table `BR` dispatch for O(1) EVM opcode tables
 - [ ] Phase 2: ARMv8.1/v8.2 Crypto & Checksum ISA (`CRC32B/H/W/X`, `CRC32CB/H/W/X`, `AESE`/`AESD`/`AESMC`/`AESIMC`, `PMULL`/`PMULL2`, `SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`) + Apple Silicon hardware differential tests
 - [ ] Phase 2: Extended NEON/SIMD ALU & shuffles (`SHL`/`USHR`/`SSHR`, `CMEQ`/`CMGT`/`CMHI`, `UZP1`/`UZP2`/`ZIP1`/`ZIP2`/`TRN1`/`TRN2`, `LD1`/`ST1`, `SMOV`, `INS` elem-to-elem) + hardware fuzzer coverage
@@ -43,3 +43,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - 2026-12-02: Added sound interval-disjointness deduction + incremental `QF_BV` solver cache in `SymMem` and bit-exact simplified `ADD`/`SUB` flags (`mako_addr_from_hex`: 89.1s -> 1.03s, 86x faster; 263/263 functions, 4,811 obligations UNSAT).
 - 2026-12-02: Added full Linux ELF `R_AARCH64_*` relocation support (`CALL26`, `JUMP26`, `ADR_PREL_*`, `ADD/LDST*_ABS_LO12_NC`, `GOT`, `MOVW_UABS_G0..G3`, `sym±addend`), ELF format detection, post-`SVC` `BRK` in Linux OS shims, and 23 cross-assembled Linux ELF formal proofs (selftest: 314 checks, 100 opcodes). Extended Phase 2 backlog.
 - 2026-12-02: Added `QF_BV` pure bit-vector logic fast-path, flattened `And` + base-canceled `SymMem` disjointness index, live cache checkpointing, `--profile`, and adaptive auto-jobs (386/386 cold verify >540s -> 167.94s, 8,987 obligations UNSAT).
+- 2026-12-02: Replaced `nm`/`objdump` subprocesses in `obj_loader.py` with a pure-Python Mach-O 64-bit + ELF64 binary parser (60 `.o` files / 534 funcs loaded in 36.9 ms with 100% bit-exact parity).
