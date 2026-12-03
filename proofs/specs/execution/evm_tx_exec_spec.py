@@ -8,7 +8,7 @@ from spec_api import LoopInvariant, ProofSpec, clobber_caller_saved, register_sp
 
 EVM_L1F_SIZE = 88
 EVM_TSO_SIZE = 48
-EVM_LE_SIZE = 192
+EVM_LE_SIZE = 256
 
 MAKO_OK = 0
 MAKO_ERR_INVALID = -1

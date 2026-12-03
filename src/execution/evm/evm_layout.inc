@@ -315,8 +315,8 @@
 #define EVM_JK_TSTORAGE           7
 #define EVM_JK_LOG_LEN            8
 
-/* EvmLogEntry: 192 bytes. */
-#define EVM_LE_SIZE               192
+/* EvmLogEntry: 256 bytes (power-of-two lsl #8 indexing). */
+#define EVM_LE_SIZE               256
 #define EVM_LE_ADDR               0
 #define EVM_LE_NTOPICS            24
 #define EVM_LE_TOPICS             32
@@ -344,5 +344,48 @@
 #define EVM_TSO_OP_FEE_REFUND     24
 #define EVM_TSO_CALLER_REFUND_WEI 32
 #define EVM_TSO_COINBASE_TIP_WEI  40
+
+/* EvmHost (128B): concrete multi-frame execution host backed by EvmState. */
+#define EVM_HOST_SIZE             128
+#define EVM_H_STATE_PTR           0
+#define EVM_H_VT_PTR              8
+#define EVM_H_ENV_PTR             16
+#define EVM_H_ARENA_PTR           24
+#define EVM_H_ARENA_OFF           32
+#define EVM_H_ARENA_CAP           40
+#define EVM_H_CODE_ARENA          48
+#define EVM_H_CODE_OFF            56
+#define EVM_H_CODE_CAP            64
+#define EVM_H_MAX_STEPS           72
+#define EVM_H_CUR_CALLER          80
+#define EVM_H_CUR_ADDR            88
+#define EVM_H_CUR_VAL             96
+
+/* Per-child-frame arena slice layout (49664 = 0xC200 bytes total). */
+#define EVM_CHILD_MEM_CAP         8192
+#define EVM_CHILD_JD_CAP          4096
+#define EVM_CHILD_RD_CAP          4096
+#define EVM_CHILD_OFF_STACK       320
+#define EVM_CHILD_OFF_MEM         33088
+#define EVM_CHILD_OFF_JD          41280
+#define EVM_CHILD_OFF_RD          45376
+#define EVM_CHILD_ARENA_STRIDE    49664
+
+/* EvmChildSpec (128B): compact descriptor passed to mako_evm_host_run_child. */
+#define EVM_CS_SIZE               128
+#define EVM_CS_CALLER             0
+#define EVM_CS_ADDR               24
+#define EVM_CS_VALUE              48
+#define EVM_CS_CODE_PTR           80
+#define EVM_CS_CODE_LEN           88
+#define EVM_CS_IN_PTR             96
+#define EVM_CS_IN_LEN             104
+#define EVM_CS_OUT_PTR            112
+#define EVM_CS_OUT_CAP            120
+#define EVM_CS_GAS                128
+#define EVM_CS_DEPTH              136
+#define EVM_CS_FLAGS              144
+#define EVM_CS_SPEC_ID            152
+#define EVM_CS_TOTAL_SIZE         160
 
 #endif /* MAKO_EVM_LAYOUT_INC */
