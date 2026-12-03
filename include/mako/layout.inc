@@ -443,4 +443,37 @@
 #define MAKO_BLOB_SCHED_COUNT          5
 #define MAKO_EIP7918_BLOB_BASE_COST    8192
 
+/* EIP-7702 delegation indicator & EIP-8430 BaseTx (0x79) signing/window constants. */
+#define MAKO_DELEG_INDICATOR_SIZE      23  /* 0xef 0x01 0x00 || target[20] */
+#define MAKO_BTX_DOMAIN_SENDER         0   /* [0x79, 0x00] */
+#define MAKO_BTX_DOMAIN_PAYER          1   /* [0x79, 0x01] */
+#define MAKO_BTX_DOMAIN_REPLAY_ID      2   /* [0x79, 0x02] */
+#define MAKO_BTX_ACCT_CHG_DELEGATION   1   /* rlp([0x01, target20]) = 23B */
+#define MAKO_BTX_K1_SIG_LEN            65  /* r(32) || s(32) || v(1) */
+#define MAKO_BTX_NAMED_K1_LEN          85  /* address(1)(20) || 65B sig */
+#define MAKO_BTX_MAX_CALL_PHASES       1024
+#define MAKO_BTX_MAX_ACCT_CHANGES      1
+#define MAKO_BTX_NONCE_FREE_WINDOW_MS  20000
+
+/* MakoBaseTxWindow: 64 bytes for EIP-8430 validity-window checks. */
+#define BTXWIN_SIZE                    64
+#define BTXWIN_NONCE_KEY               0   /* U256 (32B): U256::MAX = nonce-free */
+#define BTXWIN_NONCE_SEQ               32  /* u64 */
+#define BTXWIN_VALID_AFTER             40  /* u64 (raw seconds or ms) */
+#define BTXWIN_VALID_BEFORE            48  /* u64 (raw seconds or ms) */
+#define BTXWIN_FLAGS                   56  /* u64 */
+
+/* MakoBaseTxTimestampStatus return codes (0 = valid, 1..5 = rejection). */
+#define MAKO_BTX_TS_OK                 0
+#define MAKO_BTX_TS_NONCE_FREE_MALFORMED 1
+#define MAKO_BTX_TS_NOT_YET_VALID      2
+#define MAKO_BTX_TS_NONCE_FREE_EXPIRED 3
+#define MAKO_BTX_TS_NONCE_FREE_TOO_FAR 4
+#define MAKO_BTX_TS_EXPIRED            5
+
+/* Payer mode selector for mako_btx_validate_auth. */
+#define MAKO_BTX_PAYER_NONE            0
+#define MAKO_BTX_PAYER_OPEN            1
+#define MAKO_BTX_PAYER_NAMED           2
+
 #endif /* MAKO_LAYOUT_INC */
