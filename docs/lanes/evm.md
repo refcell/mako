@@ -26,7 +26,7 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - [x] Run curated public Ethereum GeneralStateTests vectors directly in `evm_test.S` + differential fuzzing
 - [x] Static-arena journaled EVM state (`EvmState`), EIP-2929 warm/cold access tracking, EIP-1153 transient storage, log buffer, and checkpoint/revert rollback (`src/execution/evm/journal.S`) + Z3 proofs
 - [ ] Multi-frame non-recursive EVM call/create host (`EvmCallStack` depth <= 1024, nested `CALL`/`CALLCODE`/`DELEGATECALL`/`STATICCALL`/`CREATE`/`CREATE2`, EIP-170/3541 code deposit, EIP-6780 selfdestruct, EIP-7702 delegation, and live precompile calls from bytecode) + Z3 proofs
-- [ ] Base/OP-Stack L1 data fee (Ecotone/Fjord/Isthmus/Jovian), operator fee, EIP-1559/7623/3529 tx settlement, and 256-byte receipt LogsBloom (`src/execution/evm/tx_exec.S`) + Z3 proofs
+- [x] Base/OP-Stack L1 data fee (Ecotone/Fjord/Isthmus/Jovian), operator fee, EIP-1559/7623/3529 tx settlement, and 256-byte receipt LogsBloom (`src/execution/evm/tx_exec.S`) + Z3 proofs
 - [x] Native pure-assembly `MODEXP` (`0x05`) execution (<=32B fast path + EIP-7823 multi-limb) and wiring `crypto` lane precompiles (`ecrecover` `0x01`, etc.) into `precompiles.S` + Z3 proofs
 - [ ] Multi-contract end-to-end GeneralStateTests (nested `CALL`/`REVERT` rollback, `DELEGATECALL` proxy, `CREATE2` factory, `STATICCALL` enforcement, precompile calls from bytecode) + in-place stack arithmetic optimization
 
@@ -46,3 +46,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped full verified Cancun/Prague/Base EVM bytecode interpreter (`interpreter.S`: `mako_evm_step`, `mako_evm_run`, 8/8 functions UNSAT), GeneralStateTests vectors (Fibonacci, Cancun/Osaka MCOPY+CLZ, invalid jump, REVERT, storage/transient/log contract), and 256-program seeded fuzzer (`evm_test.S`). All 10 original backlog items complete!
 - 2026-12-02: Shipped verified static-arena journaled EVM state (`journal.S`: accounts, storage, EIP-2929 warming, EIP-1153 transient storage, LIFO checkpoint/revert rollback, `journal_test.S`, `evm_journal_spec.py`, 23/23 functions UNSAT).
 - 2026-12-02: Wired native verified `ECRECOVER` (0x01 via `mako_secp_ecrecover_precompile`) and `MODEXP256` (0x05 via `mako_evm_u256_powmod`) directly into `precompiles.S` with real secp256k1 sign+recover & ModExp vectors and 100% Z3 proofs (3/3 new handlers UNSAT).
+- 2026-12-02: Shipped verified Base/OP-Stack L1 data fees (Bedrock/Ecotone/Fjord/Jovian), Isthmus/Jovian operator fee, EIP-1559 effective gas price, EIP-3529/7623 tx settlement, and LogsBloom accrual (`tx_exec.S`, `tx_exec_test.S`, `evm_tx_exec_spec.py`, 8/8 functions UNSAT in 3.9s).

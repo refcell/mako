@@ -323,4 +323,26 @@
 #define EVM_LE_DATA_PTR           160
 #define EVM_LE_DATA_LEN           168
 
+/* EvmL1FeeParams (88B, u64 fields for Base L1/operator/DA fees). */
+#define EVM_L1F_SIZE              88
+#define EVM_L1F_BASE_FEE          0
+#define EVM_L1F_OVERHEAD          8
+#define EVM_L1F_BASE_SCALAR       16
+#define EVM_L1F_BLOB_BASE_FEE     24
+#define EVM_L1F_BLOB_SCALAR       32
+#define EVM_L1F_OP_SCALAR         40
+#define EVM_L1F_OP_CONST          48
+#define EVM_L1F_DA_SCALAR         56
+#define EVM_L1F_EMPTY_ECOTONE     64
+#define EVM_L1F_RESERVED          72
+
+/* EvmTxSettleOut (48B): final gas & fee settlement summary. */
+#define EVM_TSO_SIZE              48
+#define EVM_TSO_FINAL_GAS         0
+#define EVM_TSO_EFF_REFUND        8
+#define EVM_TSO_REIMBURSE_GAS     16
+#define EVM_TSO_OP_FEE_REFUND     24
+#define EVM_TSO_CALLER_REFUND_WEI 32
+#define EVM_TSO_COINBASE_TIP_WEI  40
+
 #endif /* MAKO_EVM_LAYOUT_INC */
