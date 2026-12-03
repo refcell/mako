@@ -33,7 +33,7 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `src/proof/preimage/cache.S`: Bounded CachingOracle (`base-proof` `CachingOracle`) pairing `MakoWitnessStore` with `IoVtable` preimage client + Z3 cache-consistency & hit/miss bounds proofs
 - [x] `src/proof/client/journal.S`: OP Stack fault-proof intermediate-root sampler & aggregate proof journal commitment (`keccak256` over BootInfo + intermediate roots + proposer) + Z3 proofs
 - [x] `src/proof/challenger/bond.S`: OP Stack Fault Dispute Game bond ledger, grandfather chess-clock accumulator, and bond conservation/payout verification + Z3 ETH-conservation proofs
-- [ ] `src/testing/sim/fault_proof_dst.S`: End-to-end DST dispute scenario (sequencer -> proposer -> Byzantine/honest claims -> client proof -> FDG resolution) verifying honest party wins across seeded swarms + Z3 proofs
+- [x] `src/testing/sim/fault_proof_dst.S`: End-to-end DST dispute scenario (sequencer -> proposer -> Byzantine/honest claims -> client proof -> FDG resolution) verifying honest party wins across seeded swarms + Z3 proofs
 - [ ] `src/testing/bench.S` + `docs/BENCHMARKS.md` Phase 2: expand microbenchmarks to newly landed modules (`trie_root_sorted`, `brotli`, `zlib`, `tx_decode`, `http`, `proof_client`, `secp256k1`) and refresh measured metrics
 - [ ] `etc/scripts/verify-vectors.py` Phase 2: add official Ethereum `TransactionTests`, `EVM/Crypto`, and OP Stack `OutputV0`/deposit vectors against compiled AArch64 `libmako`
 
@@ -51,3 +51,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-02: `src/proof/preimage/cache.S` landed — 6 verified AArch64 `CachingOracle` functions (init, flush, bounded insert-with-eviction, hint passthrough, cache-hit/miss `get` & `get_exact`), 140 SMT obligations UNSAT (100% coverage), tests passing.
 - 2026-12-02: `src/proof/client/journal.S` landed — 7 verified AArch64 functions (`IntermediateRootSampler`, `ScheduleId` hash chain matching Base `ProtocolVersions` golden hash, streaming Keccak-256 proof journal), 115 SMT obligations UNSAT (100% coverage), tests passing.
 - 2026-12-02: `src/proof/challenger/bond.S` landed — 7 verified AArch64 functions (depth-scaled bond curve, grandfather chess-clock accumulator, bond escrow/slash/settle/audit with Z3 ETH-conservation & solvency proofs), 95 SMT obligations UNSAT (100% coverage), tests passing.
+- 2026-12-02: `src/testing/sim/fault_proof_dst.S` landed — 4 verified end-to-end DST fault-proof dispute functions uniting 4-node Base L2 DST + OutputV0 Keccak-256 + FDG bisect/step/resolve + BondLedger slash/settle/audit, 193 SMT obligations UNSAT (100% coverage), 8-seed swarm test passing.
