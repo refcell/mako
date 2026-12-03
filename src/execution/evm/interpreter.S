@@ -367,17 +367,72 @@ FN_END mako_evm_step
 /* i64 mako_evm_run(EvmFrame *frame, u64 max_steps) -> MAKO_OK or error.
  * Runs the interpreter until frame->status != EVM_STATUS_CONTINUE or max_steps elapses. */
 FN_BEGIN mako_evm_run
-    stp     x29, x30, [sp, #-32]!
+    stp     x29, x30, [sp, #-48]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
-    mov     x19, x0
-    mov     x20, x1
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0                          // frame
+    mov     x20, x1                          // remaining steps
+    ldr     x21, [x19, #EVM_F_CODE_PTR]      // invariant code_ptr
+    ldr     x22, [x19, #EVM_F_CODE_LEN]      // invariant code_len
 
 .Lrun_loop:
     ldr     x2, [x19, #EVM_F_STATUS]
     cbnz    x2, .Lrun_ok
     cbz     x20, .Lrun_limit
     sub     x20, x20, #1
+    ldr     x3, [x19, #EVM_F_PC]
+    cmp     x3, x22
+    b.hs    .Lrun_slow
+    mov     x0, x21
+    mov     x1, x3
+    bl      SYM(mako_evm_fetch_op)
+    cbz     x0, .Lrun_slow                   // STOP (0x00)
+    mov     x1, x0
+    mov     x0, x19
+    cmp     x1, #0x19
+    b.ls    .Lrun_f_alu
+    cmp     x1, #0x50
+    b.lo    .Lrun_slow
+    b.eq    .Lrun_f_stk                      // POP (0x50)
+    cmp     x1, #0x56
+    b.lo    .Lrun_slow
+    cmp     x1, #0x57
+    b.ls    .Lrun_f_jmp                      // JUMP / JUMPI
+    cmp     x1, #0x5B
+    b.eq    .Lrun_f_stk                      // JUMPDEST (0x5B)
+    cmp     x1, #0x5F
+    b.lo    .Lrun_slow
+    cmp     x1, #0x67
+    b.ls    .Lrun_f_push                     // PUSH0..PUSH8
+    cmp     x1, #0x80
+    b.lo    .Lrun_slow
+    cmp     x1, #0x9F
+    b.hi    .Lrun_slow
+.Lrun_f_stk:
+    bl      SYM(mako_evm_fast_stack_op)
+    cbnz    x0, .Lrun_loop
+    b       .Lrun_slow
+.Lrun_f_alu:
+    cmp     x1, #0x15
+    b.eq    .Lrun_f_un
+    cmp     x1, #0x19
+    b.eq    .Lrun_f_un
+    bl      SYM(mako_evm_fast_alu_op)
+    cbnz    x0, .Lrun_loop
+    b       .Lrun_slow
+.Lrun_f_un:
+    bl      SYM(mako_evm_fast_unary_op)
+    cbnz    x0, .Lrun_loop
+    b       .Lrun_slow
+.Lrun_f_jmp:
+    bl      SYM(mako_evm_fast_jump_op)
+    cbnz    x0, .Lrun_loop
+    b       .Lrun_slow
+.Lrun_f_push:
+    bl      SYM(mako_evm_fast_push_op)
+    cbnz    x0, .Lrun_loop
+.Lrun_slow:
     mov     x0, x19
     bl      SYM(mako_evm_step)
     cbnz    x0, .Lrun_done
@@ -393,7 +448,8 @@ FN_BEGIN mako_evm_run
 .Lrun_ok:
     mov     x0, #MAKO_OK
 .Lrun_done:
+    ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #32
+    ldp     x29, x30, [sp], #48
     ret
 FN_END mako_evm_run

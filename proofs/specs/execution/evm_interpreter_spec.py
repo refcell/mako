@@ -157,6 +157,19 @@ def _interp_call_handler(
         st.path_conds.append(z3.ULE(op, bv64(255)))
         st.regs[0] = op
         return
+    if target in (
+        "mako_evm_fast_push_op",
+        "mako_evm_fast_stack_op",
+        "mako_evm_fast_alu_op",
+        "mako_evm_fast_unary_op",
+        "mako_evm_fast_jump_op",
+    ):
+        check_mem_access(st, st.regs[0], EVM_FRAME_SIZE, True, obligations, f"fop_f_0x{st.pc:x}")
+        clobber_caller_saved(st, f"fast_{st.steps}")
+        hit = z3.BitVec(f"fast_h_{st.steps}", 64)
+        st.path_conds.append(z3.Or(hit == bv64(0), hit == bv64(1)))
+        st.regs[0] = hit
+        return
     raise AssertionError(f"unexpected call target {target}")
 
 
@@ -228,18 +241,21 @@ register_spec(ProofSpec(
 
 register_spec(ProofSpec(
     name="mako_evm_run",
-    setup=_setup_frame,
+    setup=_setup_step,
+    precond=_pre_step,
     call_handler=_interp_call_handler,
     loops=(
         LoopInvariant(
             label=".Lrun_loop",
             invariant=lambda e, st: z3.And(
-                _saved_frame(e, st, 32, (19, 20)),
+                _saved_frame(e, st, 48, (19, 20, 21, 22)),
                 st.regs[19] == e.regs[0],
                 z3.ULE(st.regs[20], e.regs[1]),
+                st.regs[21] == e.sym_addrs["code_ptr"],
+                st.regs[22] == e.sym_addrs["code_len"],
             ),
             variant=lambda e, st: st.regs[20],
-            havoc_regs=(0, 1, 2, 19, 20, 29),
+            havoc_regs=(0, 1, 2, 3, 19, 20, 21, 22, 29),
             havoc_mem=True,
             havoc_sp=True,
         ),
