@@ -538,4 +538,10 @@
 #define MAKO_REQ_SYSADDR_WITHDRAWAL    1    /* EIP-7002 predeploy */
 #define MAKO_REQ_SYSADDR_CONSOLIDATION 2    /* EIP-7251 predeploy */
 
+/* Canonical Ethereum ECDSA signature (EIP-2 / EIP-155 / EIP-2098): 72 bytes. */
+#define SIG_R                          0    /* U256 (32B, LE limbs) */
+#define SIG_S                          32   /* U256 (32B, LE limbs) */
+#define SIG_Y_PARITY                   64   /* u64 (0 or 1) */
+#define SIG_SIZE                       72
+
 #endif /* MAKO_LAYOUT_INC */
