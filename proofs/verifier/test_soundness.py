@@ -399,6 +399,51 @@ def run_soundness_suite(td: Path | None = None) -> int:
     tmpl = generate_contract_template(fns["bad_clobber_x19"])
     assert '@contract("bad_clobber_x19")' in tmpl and "contract_return" in tmpl
     n += 4
+    # 22. Tamper-evident SMT-LIB2 proof-certificate manifest & deterministic archive checks.
+    from smt2_cert import (
+        build_cert_manifest, pack_cert_archive, verify_cert_archive, verify_cert_manifest,
+    )
+    from verify import _check_smt2_dir
+
+    # Emit real obligations on bad_br_oob with safe precondition so certs are UNSAT.
+    cert_ok_dir = td / "cert_ok"
+    n_ok = verify_function(
+        fns["bad_br_oob"],
+        ProofSpec(name="bad_br_oob", precond=lambda st: z3.ULT(st.regs[0], bv64(2))),
+        emit_dir=cert_ok_dir,
+    )
+    assert n_ok > 0
+    build_cert_manifest(
+        cert_ok_dir, {"bad_br_oob": "d" * 64}, {"bad_br_oob": n_ok}, z3.get_version_string()
+    )
+    arc1 = td / "certs_1.tar.gz"
+    arc2 = td / "certs_2.tar.gz"
+    n1, b1, s1 = pack_cert_archive(cert_ok_dir, arc1)
+    n2, b2, s2 = pack_cert_archive(cert_ok_dir, arc2)
+    assert n1 == n2 == n_ok and b1 == b2 and s1 == s2, "archive not bit-reproducible"
+    assert verify_cert_archive(arc1, _check_smt2_dir, "", 1, False) == 0
+    first_smt = sorted(cert_ok_dir.glob("*.smt2"))[0]
+    orig_bytes = first_smt.read_bytes()
+    first_smt.write_bytes(orig_bytes + b"; tamper\n")
+    _, _, errs = verify_cert_manifest(cert_ok_dir)
+    assert errs, "tampered cert byte was not rejected"
+    first_smt.write_bytes(orig_bytes)
+    extra_smt = cert_ok_dir / "injected.smt2"
+    extra_smt.write_text("(set-logic QF_BV)\n(assert false)\n(check-sat)\n")
+    _, _, errs = verify_cert_manifest(cert_ok_dir)
+    assert errs, "injected extra/assert-false cert was not rejected"
+    extra_smt.unlink()
+    first_smt.unlink()
+    _, _, errs = verify_cert_manifest(cert_ok_dir)
+    assert errs, "missing cert file was not rejected"
+    bad_dir = td / "cert_assert_false"
+    bad_dir.mkdir(parents=True, exist_ok=True)
+    (bad_dir / "vacuous.smt2").write_text("(set-logic QF_BV)\n(assert false)\n(check-sat)\n")
+    _expect_fail(
+        "cert_assert_false",
+        lambda: build_cert_manifest(bad_dir, {"v": "0" * 64}, {"v": 1}, z3.get_version_string()),
+    )
+    n += 5
 
     return n
 

@@ -283,27 +283,15 @@ def _run_smt2_pipe_worker() -> int:
 
 def _check_smt2_dir(smt2_dir: Path, flt: str, jobs_arg: int, verbose: bool) -> int:
     t0 = time.monotonic()
-    if not smt2_dir.exists():
-        print(f"verify: FAIL — SMT2 directory not found: {smt2_dir}", file=sys.stderr)
-        return 1
-    all_files = sorted(smt2_dir.glob("*.smt2"))
+    from smt2_cert import verify_cert_manifest
+
     safe_flt = flt.replace("::", "__") if flt else ""
-    files = [p for p in all_files if (not safe_flt or safe_flt in p.name)]
-    if not files:
-        print(f"verify: FAIL — no .smt2 certificates found in {smt2_dir}", file=sys.stderr)
+    files, bundle_sha, manifest_errs = verify_cert_manifest(smt2_dir, safe_flt)
+    if manifest_errs:
+        print(f"verify: CHECK-SMT2 FAIL — {manifest_errs[0]}", file=sys.stderr)
+        for extra_err in manifest_errs[1:5]:
+            print(f"  {extra_err}", file=sys.stderr)
         return 1
-    manifest_path = smt2_dir / "manifest.json"
-    if not safe_flt and manifest_path.exists():
-        try:
-            exp = int(json.loads(manifest_path.read_text()).get("expected_files", -1))
-        except (OSError, ValueError):
-            exp = -1
-        if exp >= 0 and len(files) != exp:
-            print(
-                f"verify: FAIL — SMT2 certificate count mismatch ({len(files)} != {exp})",
-                file=sys.stderr,
-            )
-            return 1
     # LPT by file size descending so largest SMT2 benchmarks start first.
     ordered = sorted(files, key=lambda p: p.stat().st_size, reverse=True)
     cpu_cnt = os.cpu_count() or 1
@@ -388,7 +376,9 @@ def _check_smt2_dir(smt2_dir: Path, flt: str, jobs_arg: int, verbose: bool) -> i
     dt = time.monotonic() - t0
     print(
         f"verify: CHECK-SMT2 PASS — {checked}/{len(ordered)} SMT-LIB2 proof certificates "
-        f"verified UNSAT with Z3 proof objects, {dt:.2f}s"
+        f"verified UNSAT with Z3 proof objects"
+        + (f" (bundle_sha256={bundle_sha[:16]}...)" if bundle_sha else "")
+        + f", {dt:.2f}s"
     )
     return 0
 
@@ -474,6 +464,12 @@ def main() -> int:
     ap.add_argument(
         "--smt2-dir", default="", help="Directory for --emit-smt2 / --check-smt2 files"
     )
+    ap.add_argument(
+        "--pack-smt2", default="", help="Pack emitted .smt2 bundle into a deterministic .tar.gz"
+    )
+    ap.add_argument(
+        "--check-archive", default="", help="Verify a standalone .tar.gz SMT-LIB2 proof archive"
+    )
     ap.add_argument("--verbose", "-v", action="store_true", help="Per-function details")
     ap.add_argument("--profile", action="store_true", help="Print top 15 slowest functions")
     ap.add_argument(
@@ -526,6 +522,12 @@ def main() -> int:
     smt2_dir = Path(args.smt2_dir) if args.smt2_dir else SMT2_DIR
     if args.check_smt2 and not args.emit_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)
+    if args.check_archive:
+        from smt2_cert import verify_cert_archive
+
+        return verify_cert_archive(
+            Path(args.check_archive), _check_smt2_dir, args.filter, args.jobs, args.verbose
+        )
 
     if args.clear_cache and CACHE_PATH.exists():
         CACHE_PATH.unlink()
@@ -563,7 +565,7 @@ def main() -> int:
         return 1
 
     emit_dir = smt2_dir if args.emit_smt2 else None
-    if emit_dir is not None and not args.filter and emit_dir.exists():
+    if emit_dir is not None and emit_dir.exists():
         for old_smt in emit_dir.glob("*.smt2"):
             old_smt.unlink()
     use_cache = (not args.no_cache) and (emit_dir is None)
@@ -705,13 +707,31 @@ def main() -> int:
         print("verify: top 15 slowest functions:")
         for ms, n_obs, fn_name in ranked[:15]:
             print(f"  {ms / 1000.0:7.2f}s  ({n_obs:3d} obs)  {fn_name}")
-    if emit_dir is not None and not args.filter:
-        expected_smt2 = sum(
-            results[n][0] for n in selected if not specs[n].os_boundary_shim
+    if emit_dir is not None:
+        from smt2_cert import build_cert_manifest, pack_cert_archive
+
+        func_digests = {n: digests[n] for n in selected if not specs[n].os_boundary_shim}
+        func_obs = {n: results[n][0] for n in selected if not specs[n].os_boundary_shim}
+        manifest = build_cert_manifest(
+            emit_dir, func_digests, func_obs, z3.get_version_string(), filtered=bool(args.filter)
         )
-        emit_dir.mkdir(parents=True, exist_ok=True)
-        (emit_dir / "manifest.json").write_text(
-            json.dumps({"expected_files": expected_smt2}, indent=2) + "\n"
+        print(
+            f"verify: EMIT-SMT2 — {manifest['expected_files']} certificates "
+            f"({manifest['total_bytes']} B, bundle_sha256={manifest['bundle_sha256'][:16]}...)"
+        )
+        if args.pack_smt2:
+            n_packed, b_sha, arc_sha = pack_cert_archive(emit_dir, Path(args.pack_smt2))
+            print(
+                f"verify: PACK-SMT2 — {args.pack_smt2} ({n_packed} certs, "
+                f"bundle={b_sha[:16]}..., archive_sha256={arc_sha[:16]}...)"
+            )
+    elif args.pack_smt2:
+        from smt2_cert import pack_cert_archive
+
+        n_packed, b_sha, arc_sha = pack_cert_archive(smt2_dir, Path(args.pack_smt2))
+        print(
+            f"verify: PACK-SMT2 — {args.pack_smt2} ({n_packed} certs, "
+            f"bundle={b_sha[:16]}..., archive_sha256={arc_sha[:16]}...)"
         )
     if args.check_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)

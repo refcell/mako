@@ -65,6 +65,14 @@ verify-audit: build
     [ -x "$PY" ] || PY="$(command -v python3)"
     PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/gen_contract.py --audit
 
+# Emit, pack, and verify tamper-evident SMT-LIB2 proof-certificate archives
+verify-cert *args: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+    [ -x "$PY" ] || PY="$(command -v python3)"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/verify.py "$@"
+
 # Deterministic simulation testing
 sim seed='1': build
     build/bin/mako-sim "{{ seed }}"

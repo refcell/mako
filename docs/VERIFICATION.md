@@ -67,9 +67,11 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
 5. **100% Coverage Gate (`proofs/verifier/verify.py`):**
    Fails if ANY compiled global text symbol lacks a spec, or if any spec has no matching
    compiled symbol. Passing `--emit-smt2` exports standalone standard SMT-LIB2 obligations
-   into `.cache/verify/smt2/` with a `manifest.json`, and `--check-smt2` independently re-verifies
-   every `.smt2` certificate in isolated `z3.Context("proof", True)` workers asserting explicit
-   Z3 proof objects deriving `false`.
+   into `.cache/verify/smt2/` with a tamper-evident v2 SHA-256 Merkle `manifest.json` (`smt2_cert.py`)
+   binding every certificate, symbol digest, and Z3 version (`bundle_sha256`). `--pack-smt2 <file.tar.gz>`
+   packs a bit-reproducible archive, and `--check-smt2` / `--check-archive <file.tar.gz>` verify
+   manifest integrity, hygiene (rejecting `(assert false)` shortcuts), and independently re-check
+   every `.smt2` certificate in isolated `z3.Context("proof", True)` workers deriving `false`.
    Verification runs in parallel across CPU cores (`ProcessPoolExecutor` with an automatic
    stdio pipe-worker fallback for restricted sandboxes) using Longest-Processing-Time (LPT)
    scheduling and a sound SHA-256 incremental proof cache (`.cache/verify/cache.json`) keyed
