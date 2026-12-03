@@ -720,6 +720,44 @@ FN_BEGIN mako_evm_precompile_ecrecover
     ret
 FN_END mako_evm_precompile_ecrecover
 
+/* i64 mako_evm_precompile_bn254_g1(const EvmPrecompileReq *req, u64 *out_len_out).
+ * Native EIP-196 precompiles 0x06 (ECADD) and 0x07 (ECMUL). */
+FN_BEGIN mako_evm_precompile_bn254_g1
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0                          // req
+    mov     x20, x1                          // out_len_out
+    ldr     x2, [x19, #EVM_PC_OUT_CAP]
+    cmp     x2, #64
+    b.lo    .Lpbn_bounds
+    ldr     x3, [x19, #EVM_PC_ID]
+    ldr     x0, [x19, #EVM_PC_OUT_PTR]
+    ldr     x1, [x19, #EVM_PC_IN_PTR]
+    ldr     x2, [x19, #EVM_PC_IN_LEN]
+    cmp     x3, #0x06
+    b.ne    .Lpbn_mul
+    bl      SYM(mako_bn254_ecadd_precompile)
+    b       .Lpbn_chk
+.Lpbn_mul:
+    bl      SYM(mako_bn254_ecmul_precompile)
+.Lpbn_chk:
+    cbnz    x0, .Lpbn_done
+    mov     x1, #64
+    mov     x2, x20
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    str     x1, [x2]
+    mov     x0, #MAKO_OK
+    ret
+.Lpbn_bounds:
+    mov     x0, #MAKO_ERR_BOUNDS
+.Lpbn_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_evm_precompile_bn254_g1
+
 /* void mako_evm_modexp_load_u256(U256 *dst, const u8 *in, u64 in_len, u64 off, u64 n).
  * Reads n <= 32 BE bytes from in[off..] (right-zero-padded past in_len) into LE U256. */
 FN_BEGIN mako_evm_modexp_load_u256
@@ -864,6 +902,34 @@ FN_BEGIN mako_evm_precompile_modexp256
     ret
 FN_END mako_evm_precompile_modexp256
 
+/* i64 mako_evm_precompile_modexp_full(const EvmPrecompileReq *req, u64 *out_len_out).
+ * Uses fast 256-bit path for <=32B operands and full mako_modexp_precompile for >32B. */
+FN_BEGIN mako_evm_precompile_modexp_full
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0
+    mov     x20, x1
+    bl      SYM(mako_evm_precompile_modexp256)
+    cmn     x0, #16
+    b.ne    .Lpmf_done
+    ldr     x2, [x19, #EVM_PC_OUT_CAP]
+    cmp     x2, #1024
+    b.lo    .Lpmf_bounds
+    ldr     x0, [x19, #EVM_PC_OUT_PTR]
+    mov     x1, x20
+    ldr     x2, [x19, #EVM_PC_IN_PTR]
+    ldr     x3, [x19, #EVM_PC_IN_LEN]
+    bl      SYM(mako_modexp_precompile)
+    b       .Lpmf_done
+.Lpmf_bounds:
+    mov     x0, #MAKO_ERR_BOUNDS
+.Lpmf_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    ret
+FN_END mako_evm_precompile_modexp_full
+
 /* i64 mako_evm_precompile_exec_native(const EvmPrecompileReq *req, u64 *out_len_out).
  * Executes native verified SHA256 (0x02), RIPEMD160 (0x03), IDENTITY (0x04), BLAKE2F (0x09). */
 FN_BEGIN mako_evm_precompile_exec_native
@@ -884,19 +950,22 @@ FN_BEGIN mako_evm_precompile_exec_native
     b.eq    .Lpn_id
     cmp     x21, #0x05
     b.eq    .Lpn_modexp
+    cmp     x21, #0x06
+    b.eq    .Lpn_bn254
+    cmp     x21, #0x07
+    b.eq    .Lpn_bn254
     cmp     x21, #0x09
     b.eq    .Lpn_b2f
     mov     x0, #MAKO_ERR_UNSUPPORTED
     b       .Lpn_done
 .Lpn_ecrec:
-    mov     x0, x19
-    mov     x1, x20
     bl      SYM(mako_evm_precompile_ecrecover)
     b       .Lpn_done
+.Lpn_bn254:
+    bl      SYM(mako_evm_precompile_bn254_g1)
+    b       .Lpn_done
 .Lpn_modexp:
-    mov     x0, x19
-    mov     x1, x20
-    bl      SYM(mako_evm_precompile_modexp256)
+    bl      SYM(mako_evm_precompile_modexp_full)
     b       .Lpn_done
 .Lpn_hash32:
     ldr     x2, [x19, #EVM_PC_OUT_CAP]

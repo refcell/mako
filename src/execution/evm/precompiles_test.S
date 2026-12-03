@@ -57,6 +57,23 @@ L_pc_ec_hash:
 L_pc_ec_addr1:
     .byte 0x7e, 0x5f, 0x45, 0x52, 0x09, 0x1a, 0x69, 0x12, 0x5d, 0x5d
     .byte 0xfc, 0xb7, 0xb8, 0xc2, 0x65, 0x90, 0x29, 0x39, 0x5b, 0xdf
+/* BN254 G1 generator (1, 2) + (1, 2) == 2*G1; scalar mul 2 * (1, 2) must match! */
+L_pc_bn254_add_g1_g1:
+    .fill 31, 1, 0x00
+    .byte 0x01                               // P1.x = 1
+    .fill 31, 1, 0x00
+    .byte 0x02                               // P1.y = 2
+    .fill 31, 1, 0x00
+    .byte 0x01                               // P2.x = 1
+    .fill 31, 1, 0x00
+    .byte 0x02                               // P2.y = 2
+L_pc_bn254_mul_g1_2:
+    .fill 31, 1, 0x00
+    .byte 0x01                               // P.x = 1
+    .fill 31, 1, 0x00
+    .byte 0x02                               // P.y = 2
+    .fill 31, 1, 0x00
+    .byte 0x02                               // s = 2
 
 SECTION_BSS
 .p2align 4
@@ -435,6 +452,54 @@ FN_BEGIN mako_test_evm_precompile_ecrecover_modexp
     b.ne    .Lpem_fail
     ldrb    w2, [x19, #0]
     cmp     w2, #23
+    b.ne    .Lpem_fail
+
+    /* Execute BN254 ECADD (0x06): G1 + G1 (150 gas) and ECMUL (0x07): 2 * G1 (6000 gas)
+     * and verify exact 64-byte equality! */
+    mov     x2, #0x06
+    str     x2, [sp, #(240 + EVM_PC_ID)]
+    ADR_PAGE(x2, L_pc_bn254_add_g1_g1)
+    ADD_PAGEOFF(x2, L_pc_bn254_add_g1_g1)
+    str     x2, [sp, #(240 + EVM_PC_IN_PTR)]
+    mov     x2, #128
+    str     x2, [sp, #(240 + EVM_PC_IN_LEN)]
+    movz    x2, #10000
+    str     x2, [sp, #(240 + EVM_PC_GAS_LIMIT)]
+    add     x0, sp, #240
+    add     x1, sp, #304
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_GAS_USED)]
+    cmp     x2, #150
+    b.ne    .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #64
+    b.ne    .Lpem_fail
+    /* Copy ECADD output to [sp,#112..175], then run ECMUL 2*G1 into x19 and compare! */
+    add     x0, sp, #112
+    mov     x1, x19
+    mov     x2, #64
+    bl      SYM(mako_bytes_copy)
+    mov     x2, #0x07
+    str     x2, [sp, #(240 + EVM_PC_ID)]
+    ADR_PAGE(x2, L_pc_bn254_mul_g1_2)
+    ADD_PAGEOFF(x2, L_pc_bn254_mul_g1_2)
+    str     x2, [sp, #(240 + EVM_PC_IN_PTR)]
+    mov     x2, #96
+    str     x2, [sp, #(240 + EVM_PC_IN_LEN)]
+    add     x0, sp, #240
+    add     x1, sp, #304
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpem_fail
+    ldr     x2, [sp, #(304 + EVM_PCR_GAS_USED)]
+    movz    x3, #6000
+    cmp     x2, x3
+    b.ne    .Lpem_fail
+    add     x0, sp, #112
+    mov     x1, x19
+    mov     x2, #64
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
     b.ne    .Lpem_fail
 
     mov     x0, #0

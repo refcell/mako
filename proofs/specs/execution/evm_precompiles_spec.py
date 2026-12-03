@@ -264,7 +264,11 @@ def _pc_call_handler(
         st.path_conds.append(z3.Or(b == bv64(0), b == bv64(1)))
         st.regs[0] = b
         return
-    if target in ("mako_evm_precompile_ecrecover", "mako_evm_precompile_modexp256"):
+    if target in (
+        "mako_evm_precompile_ecrecover",
+        "mako_evm_precompile_modexp256",
+        "mako_evm_precompile_modexp_full",
+    ):
         check_mem_access(st, st.regs[0], 64, False, obligations, f"pnh_r_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 8, True, obligations, f"pnh_o_0x{st.pc:x}")
         clobber_caller_saved(st, f"pnh_{st.steps}")
@@ -275,6 +279,31 @@ def _pc_call_handler(
                 ret == bv64(MAKO_ERR_BOUNDS),
                 ret == bv64(MAKO_ERR_UNSUPPORTED),
             )
+        )
+        st.regs[0] = ret
+        return
+    if target in ("mako_bn254_ecadd_precompile", "mako_bn254_ecmul_precompile"):
+        clobber_caller_saved(st, f"bn_{st.steps}")
+        ret = z3.BitVec(f"bn_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(ret == bv64(MAKO_OK), ret == bv64(-15)))
+        st.regs[0] = ret
+        return
+    if target == "mako_evm_precompile_bn254_g1":
+        check_mem_access(st, st.regs[0], 64, False, obligations, f"pbn_r_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 8, True, obligations, f"pbn_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"pbn_{st.steps}")
+        ret = z3.BitVec(f"pbn_ret_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_BOUNDS), ret == bv64(-15))
+        )
+        st.regs[0] = ret
+        return
+    if target == "mako_modexp_precompile":
+        check_mem_access(st, st.regs[1], 8, True, obligations, f"mep_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"mep_{st.steps}")
+        ret = z3.BitVec(f"mep_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_INVALID), ret == bv64(MAKO_ERR_BOUNDS))
         )
         st.regs[0] = ret
         return
@@ -427,12 +456,45 @@ register_spec(ProofSpec(
         r.regs[0] == bv64(MAKO_ERR_INVALID),
         r.regs[0] == bv64(MAKO_ERR_BOUNDS),
         r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+        r.regs[0] == bv64(-15),
         r.regs[0] == bv64(MAKO_ERR_UNSUPPORTED),
     ),
 ))
 
 register_spec(ProofSpec(
     name="mako_evm_precompile_exec_native",
+    setup=lambda st: st.regions.extend([
+        MemRegion("req", st.regs[0], bv64(64), writable=False),
+        MemRegion("out_len", st.regs[1], bv64(8), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], 64, st.regs[1], 8),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_BOUNDS),
+        r.regs[0] == bv64(-15),
+        r.regs[0] == bv64(MAKO_ERR_UNSUPPORTED),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_bn254_g1",
+    setup=lambda st: st.regions.extend([
+        MemRegion("req", st.regs[0], bv64(64), writable=False),
+        MemRegion("out_len", st.regs[1], bv64(8), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], 64, st.regs[1], 8),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_BOUNDS),
+        r.regs[0] == bv64(-15),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_modexp_full",
     setup=lambda st: st.regions.extend([
         MemRegion("req", st.regs[0], bv64(64), writable=False),
         MemRegion("out_len", st.regs[1], bv64(8), writable=True),
