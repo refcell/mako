@@ -58,4 +58,49 @@
 #define BLED_ESCROWED    24
 #define BLED_CREDITED    32
 
+/* Challenger scanner categories (base-proof-challenge/src/scanner.rs parity). */
+#define SCAN_CAT_SKIP               0
+#define SCAN_CAT_INVALID_TEE        1
+#define SCAN_CAT_FRAUD_ZK_CHALLENGE 2
+#define SCAN_CAT_INVALID_ZK         3
+#define SCAN_CAT_INVALID_DUAL       4
+
+/* MakoScanGame (128 bytes = 1 << 7): on-chain dispute game snapshot for scanner/anchor.
+ *  [0..31]   claimed_root[32]
+ *  [32]      game_type (u64)
+ *  [40]      status (u64: FDG_IN_PROGRESS..FDG_DEFENDER_WINS)
+ *  [48]      starting_block (u64)
+ *  [56]      l2_block (u64)
+ *  [64]      interval (u64)
+ *  [72]      tee_present (u64: 0|1)
+ *  [80]      zk_present (u64: 0|1)
+ *  [88]      countered_idx_p1 (u64: 1-based challenged index, 0 if unchallenged)
+ *  [96]      flags (u64: ANCHOR_FLG_* bitmask)
+ *  [104]     created_at (u64)
+ *  [112..127] reserved */
+#define SGAM_SIZE             128
+#define SGAM_CLAIMED_ROOT     0
+#define SGAM_GAME_TYPE        32
+#define SGAM_STATUS           40
+#define SGAM_START_BLOCK      48
+#define SGAM_L2_BLOCK         56
+#define SGAM_INTERVAL         64
+#define SGAM_TEE_PRESENT      72
+#define SGAM_ZK_PRESENT       80
+#define SGAM_COUNTERED_P1     88
+#define SGAM_FLAGS            96
+#define SGAM_CREATED_AT       104
+
+/* MakoScanAction (32 bytes = 1 << 5): challenger action emitted by mako_scan_window.
+ *  [0]  game_index (u64)
+ *  [8]  category (u64: SCAN_CAT_INVALID_TEE..SCAN_CAT_INVALID_DUAL)
+ *  [16] checkpoint_idx (u64: 0-based challenged index or 0 for full root)
+ *  [24] target_l2_block (u64) */
+#define SACT_SIZE             32
+#define SACT_GAME_IDX         0
+#define SACT_CATEGORY         8
+#define SACT_CHECKPOINT_IDX   16
+#define SACT_TARGET_BLOCK     24
+
+
 #endif /* MAKO_PROOF_CHALLENGER_DEFS_INC */
