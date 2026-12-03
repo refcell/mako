@@ -19,7 +19,7 @@ mainnet block replay.
 
 ## Backlog
 - [x] `bin/mako/main.S` verified CLI skeleton
-- [ ] `src/execution/chainspec/`: EIP-1559 Base fee calculator (Bedrock, Canyon, Holocene dynamic elasticity/denominator, Jovian min base fee) + exact Z3 arithmetic/bounds proofs
+- [x] `src/execution/chainspec/`: EIP-1559 Base fee calculator (Bedrock, Canyon, Holocene dynamic elasticity/denominator, Jovian min base fee) + exact Z3 arithmetic/bounds proofs
 - [ ] `src/execution/chainspec/`: OP Stack L1 data fee & operator fee deduction + fee-vault credit accounting (coinbase, base-fee vault, L1-fee vault, operator-fee vault) + Z3 conservation-of-ETH proof!
 - [ ] `src/execution/txpool/`: static-capacity nonce-ordered transaction pool (`insert`, `validate_intrinsic_gas`, `pop_best_by_effective_tip`, `evict_on_block`, `replace_by_fee` +10% bump) + Z3 capacity/ordering proofs
 - [ ] `src/execution/payload/`: regular 200 ms L2 block builder (`mako_payload_build`): applies L1 attributes deposit + user deposits first, packs txpool txs up to block gas limit & 150 ms seal deadline, computes state/txs/receipts roots & bloom
@@ -31,3 +31,4 @@ mainnet block replay.
 
 ## Log
 - 2026-12-02: Bootstrap landed — `bin/mako/main.S` verified (`mako::main`).
+- 2026-12-02: Implemented & verified `src/execution/chainspec/basefee.S` (11 functions: 128-bit division, EIP-1559 calculator, Holocene/Jovian extra_data decoders, fork resolver) with unit/Base-spec/fuzz tests and 100% Z3 proofs.
