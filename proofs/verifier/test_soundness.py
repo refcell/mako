@@ -749,6 +749,41 @@ def run_soundness_suite(td: Path | None = None) -> int:
     assert vr_ok.postcond_kind == "functional", f"expected functional, got {vr_ok.postcond_kind}"
     n += 1
 
+    # 50. NEON widening SMULL2 upper-half lane mismatch must fail closed.
+    nw_bad_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_smull2_hi\n"
+        "    smull2  v0.2d, v0.4s, v1.4s\n"
+        "    umov    x0, v0.d[0]\n"
+        "    ret\n"
+        "FN_END snd_smull2_hi\n"
+    )
+    nw_s = td / "snd_nw.S"
+    nw_o = td / "snd_nw.o"
+    nw_s.write_text(nw_bad_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(nw_s), "-o", str(nw_o)],
+        check=True,
+    )
+    nw_fn = load_object(nw_o)["snd_smull2_hi"]
+    # Claiming SMULL2 multiplies the LOW 32-bit lanes [31:0] instead of HIGH [95:64] must fail!
+    _expect_fail(
+        "neon_smull2_wrong_half",
+        lambda: verify_function(
+            nw_fn,
+            ProofSpec(
+                name="snd_smull2_hi",
+                postcond=lambda e, r: r.regs[0]
+                == (
+                    z3.SignExt(32, z3.Extract(31, 0, e.vregs[0]))
+                    * z3.SignExt(32, z3.Extract(31, 0, e.vregs[1]))
+                ),
+            ),
+        ),
+    )
+    n += 1
+
     return n
 
 

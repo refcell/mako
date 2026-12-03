@@ -1555,6 +1555,44 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 1
+    # 13. Symbolic Z3 proof: UADDLP pairwise sum == UADDLV total sum & signed zero-cmp trichotomy.
+    nw_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_neon_wide_pairwise\n"
+        "    uaddlp  v1.4h, v0.8b\n"
+        "    uaddlv  s2, v1.4h\n"
+        "    uaddlv  h3, v0.8b\n"
+        "    umov    w0, v2.s[0]\n"
+        "    umov    w1, v3.h[0]\n"
+        "    sub     x0, x0, x1\n"
+        "    cmeq    v4.8b, v0.8b, #0\n"
+        "    cmgt    v5.8b, v0.8b, #0\n"
+        "    cmlt    v6.8b, v0.8b, #0\n"
+        "    orr     v4.8b, v4.8b, v5.8b\n"
+        "    orr     v4.8b, v4.8b, v6.8b\n"
+        "    mvn     v4.8b, v4.8b\n"
+        "    umov    x2, v4.d[0]\n"
+        "    orr     x0, x0, x2\n"
+        "    ret\n"
+        "FN_END selftest_neon_wide_pairwise\n"
+    )
+    nw_s = td / "st_neon_wide.S"
+    nw_o = td / "st_neon_wide.o"
+    nw_s.write_text(nw_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(nw_s), "-o", str(nw_o)],
+        check=True,
+    )
+    nw_fns = load_object(nw_o)
+    verify_function(
+        nw_fns["selftest_neon_wide_pairwise"],
+        ProofSpec(
+            name="selftest_neon_wide_pairwise",
+            postcond=lambda e, r: r.regs[0] == bv64(0),
+        ),
+    )
+    checks += 1
     checks += 1
     return checks
 

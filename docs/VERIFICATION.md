@@ -44,7 +44,11 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    `SCVTF`/`UCVTF`/`FCVTZS`/`FCVTZU`, plus NEON `SLI`/`SRI`/`SSRA`/`USRA`/`SHRN`/`SSHLL`/`USHLL`;
    `isa_neon_struct.py`: multi-register NEON structure `LD2`/`ST2`/`LD3`/`ST3`/`LD4`/`ST4`,
    `LD1R`/`LD2R`/`LD3R`/`LD4R`, saturating `SQADD`/`UQADD`/`SQSUB`/`UQSUB`/`SQXTN`/`UQXTN`/`SQXTUN`/
-   `XTN`, halving `SHADD`/`UHADD`/`SRHADD`/`URHADD`/`SHSUB`/`UHSUB`, and `SABD`/`UABD`/`SABA`/`UABA`),
+   `XTN`, halving `SHADD`/`UHADD`/`SRHADD`/`URHADD`/`SHSUB`/`UHSUB`, and `SABD`/`UABD`/`SABA`/`UABA`;
+   `isa_neon_wide.py`: widening long/wide `SADDL`/`UADDL`/`SADDW`/`UADDW`/`SSUBL`/`USUBL`/`SSUBW`/
+   `USUBW`/`SMULL`/`UMULL`/`SMLAL`/`UMLAL`/`SMLSL`/`UMLSL`/`SABDL`/`UABDL` (`*2`), pairwise `ADDP`/
+   `SMAXP`/`SMINP`/`UMAXP`/`UMINP`/`SADDLP`/`UADDLP`/`SADALP`/`UADALP`, across-vector `SADDLV`/
+   `UADDLV`, and signed zero-compares `CMEQ`/`CMGT`/`CMGE`/`CMLT`/`CMLE #0`),
    with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
@@ -110,10 +114,10 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (326 opcodes,
+across randomized + boundary inputs covering 100% of executable decoded opcodes (357 opcodes,
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, structure LD2-4/ST2-4/LD1R-4R, Crypto, LSE,
-LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/FP32/FP64, saturating/halving).
-`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 49 fail-closed checks
+LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/FP32/FP64, widening/pairwise/sat).
+`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 50 fail-closed checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,
