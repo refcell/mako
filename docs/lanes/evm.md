@@ -19,7 +19,7 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - [x] Bytecode jumpdest analysis bitmap (`mako_evm_analyze_jumpdests` handling `PUSH1..PUSH32` skips cleanly) + Z3 proofs
 - [x] Arithmetic, comparison & bitwise opcodes (`ADD`, `MUL`, `SUB`, `DIV`, `SDIV`, `MOD`, `SMOD`, `ADDMOD`, `MULMOD`, `EXP`, `SIGNEXTEND`, `LT`, `GT`, `SLT`, `SGT`, `EQ`, `ISZERO`, `AND`, `OR`, `XOR`, `NOT`, `BYTE`, `SHL`, `SHR`, `SAR`, `CLZ` EIP-7939)
 - [x] Stack, control flow & environment opcodes (`STOP`, `POP`, `PUSH0..PUSH32`, `DUP1..16`, `SWAP1..16`, `JUMP`, `JUMPI`, `PC`, `MSIZE`, `GAS`, `JUMPDEST`, `RETURN`, `REVERT`, `INVALID`, `ADDRESS`, `BALANCE`, `ORIGIN`, `CALLER`, `CALLVALUE`, `CALLDATA*`, `CODESIZE`, `CODECOPY`, `GASPRICE`, `EXTCODE*`, `RETURNDATA*`, `BLOCKHASH`, `COINBASE`, `TIMESTAMP`, `NUMBER`, `PREVRANDAO`, `GASLIMIT`, `CHAINID`, `SELFBALANCE`, `BASEFEE`, `BLOBHASH`, `BLOBBASEFEE`)
-- [ ] Storage, transient storage & logging opcodes (`SLOAD`, `SSTORE` EIP-2200/2929/3529 warm/cold + refunds, `TLOAD`/`TSTORE` EIP-1153, `LOG0..LOG4`, `KECCAK256`)
+- [x] Storage, transient storage & logging opcodes (`SLOAD`, `SSTORE` EIP-2200/2929/3529 warm/cold + refunds, `TLOAD`/`TSTORE` EIP-1153, `LOG0..LOG4`, `KECCAK256`)
 - [ ] Call & creation opcodes (`CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`, `SELFDESTRUCT` EIP-6780, EIP-150 63/64 gas rule, EIP-3860 initcode limit, static-context write rejection)
 - [ ] Precompile dispatcher (`0x01..0x0a`, BLS12-381 `0x0b..0x11`, P256VERIFY RIP-7212 `0x100`) with exact Cancun/Prague/OP-Stack gas formulas
 - [ ] EIP-7702 delegation designator (`0xef0100 || address`) resolution + OP-Stack deposit tx / system tx execution hooks
@@ -34,3 +34,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped all 26 arithmetic, comparison, bitwise, shift, and EIP-7939 CLZ opcodes (`arith_ops.S`, `arith_ops_test.S`, `evm_arith_ops_spec.py`, 6/6 handlers, 551 SMT obligations UNSAT in 5.2s).
 - 2026-12-02: Shipped verified stack/control/halt opcodes (`control_ops.S`: PUSH0..32, DUP1..16, SWAP1..16, POP, PC, MSIZE, GAS, JUMPDEST, JUMP/JUMPI, STOP/RETURN/REVERT/INVALID, `copy_padded`, `control_ops_test.S`, `evm_control_ops_spec.py`, 9/9 functions UNSAT in 14.5s).
 - 2026-12-02: Shipped verified environment, calldata, code, EIP-211 returndata, EIP-2929 extcode, and EIP-4844/7516 block opcodes (`env_ops.S`, `env_ops_test.S`, `evm_env_ops_spec.py`, 11/11 handlers UNSAT).
+- 2026-12-02: Shipped verified SLOAD, SSTORE (EIP-2200/2929/3529 exact gas+refund matrix), TLOAD/TSTORE (EIP-1153), LOG0..LOG4, and KECCAK256 (`storage_ops.S`, `storage_ops_test.S`, `evm_storage_ops_spec.py`, 8/8 functions UNSAT in 24.2s).
