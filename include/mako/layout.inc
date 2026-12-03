@@ -146,4 +146,36 @@
 #define RECEIPT_FLAG_DEP_NONCE   2
 #define RECEIPT_FLAG_DEP_VER     4
 
+/* MakoHeader: 720 bytes — Ethereum & OP Stack (Bedrock..Jovian/Prague) block header. */
+#define HDR_SIZE                 720
+#define HDR_FLAGS                0
+#define HDR_NUMBER               8
+#define HDR_GAS_LIMIT            16
+#define HDR_GAS_USED             24
+#define HDR_TIMESTAMP            32
+#define HDR_BASE_FEE             40
+#define HDR_BLOB_GAS_USED        48
+#define HDR_EXCESS_BLOB_GAS      56
+#define HDR_NONCE                64
+#define HDR_BENEFICIARY          72
+#define HDR_EXTRA_DATA           96
+#define HDR_PARENT_HASH          112
+#define HDR_OMMERS_HASH          144
+#define HDR_STATE_ROOT           176
+#define HDR_TXS_ROOT             208
+#define HDR_RECEIPTS_ROOT        240
+#define HDR_MIX_HASH             272
+#define HDR_DIFFICULTY           304
+#define HDR_WITHDRAWALS_ROOT     336
+#define HDR_BEACON_ROOT          368
+#define HDR_REQUESTS_HASH        400
+#define HDR_BLOOM                432
+#define HDR_HASH                 688
+#define HDR_FLAG_BASE_FEE        1
+#define HDR_FLAG_WITHDRAWALS     2
+#define HDR_FLAG_BLOB_GAS        4
+#define HDR_FLAG_EXCESS_BLOB     8
+#define HDR_FLAG_BEACON_ROOT     16
+#define HDR_FLAG_REQUESTS_HASH   32
+
 #endif /* MAKO_LAYOUT_INC */
