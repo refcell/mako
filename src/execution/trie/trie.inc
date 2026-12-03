@@ -58,4 +58,54 @@
 #define TRIE_BLD_SLOTS         5440
 #define TRIE_BLD_SIZE          55360
 
+/* Dynamic mutable MPT arena node (384 bytes = (idx<<8) + (idx<<7), 16-byte aligned):
+ *   +0:   u8  kind         (0=Empty, 1=Leaf, 2=Ext, 3=Branch)
+ *   +1:   u8  key_len      (0..64 nibbles)
+ *   +2:   u8  dirty        (0=clean cached ref, 1=needs rehash)
+ *   +3:   u8  ref_len      (0..33 bytes in ref[])
+ *   +4:   u32 val_len      (0..TRIE_MPT_MAX_VAL bytes in val[])
+ *   +8:   i32 children[16] (child node indices, -1=empty; Ext uses children[0])
+ *   +72:  u8  key[64]      (unpacked nibbles 0..15)
+ *   +136: u8  ref[40]      (cached node_ref <= 33B)
+ *   +176: u8  val[208]     (inline value bytes, covers RLP accounts & storage slots)
+ */
+#define MPT_NODE_KIND          0
+#define MPT_NODE_KLEN          1
+#define MPT_NODE_DIRTY         2
+#define MPT_NODE_RLEN          3
+#define MPT_NODE_VLEN          4
+#define MPT_NODE_CHILDREN      8
+#define MPT_NODE_KEY           72
+#define MPT_NODE_REF           136
+#define MPT_NODE_VAL           176
+#define MPT_NODE_MAX_VAL       208
+#define MPT_NODE_SIZE          512
+#define MPT_NULL               -1
+
+/* Dynamic mutable MPT header (5552 bytes, 16-byte aligned, zero heap):
+ *   +0:    u64 nodes_ptr       +8:   u64 max_nodes
+ *   +16:   u64 used_nodes      +24:  i64 root_idx (-1 = empty)
+ *   +32:   i64 free_head       +40:  u64 free_count
+ *   +48:   u64 count           +56:  u64 root_valid (0 or 1)
+ *   +64:   u8  cached_root[32] +96:  u8  rlp_buf[4096]
+ *   +4192: MakoBranchSlot tmp_slots[16] (768B -> ends at 4960)
+ *   +4960: i64 walk_nodes[65]  (520B -> ends at 5480)
+ *   +5480: u8  walk_nibs[65]   (65B + 7B pad -> ends at 5552)
+ */
+#define MPT_NODES_PTR          0
+#define MPT_MAX_NODES          8
+#define MPT_USED_NODES         16
+#define MPT_ROOT_IDX           24
+#define MPT_FREE_HEAD          32
+#define MPT_FREE_COUNT         40
+#define MPT_COUNT              48
+#define MPT_ROOT_VALID         56
+#define MPT_CACHED_ROOT        64
+#define MPT_RLP_BUF            96
+#define MPT_RLP_CAP            4096
+#define MPT_TMP_SLOTS          4192
+#define MPT_WALK_NODES         4960
+#define MPT_WALK_NIBS          5480
+#define MPT_SIZE               5552
+
 #endif /* MAKO_TRIE_INC */
