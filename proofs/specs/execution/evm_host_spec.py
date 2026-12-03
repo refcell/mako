@@ -172,6 +172,7 @@ def _host_call_handler(
         "mako_evm_host_resolve_code",
         "mako_evm_state_bump_nonce",
         "mako_evm_state_claim_created",
+        "mako_evm_state_mark_selfdestruct",
     ):
         clobber_caller_saved(st, f"hrb_{st.steps}")
         ret = z3.BitVec(f"hrb_r_{st.steps}", 64)
@@ -547,6 +548,25 @@ register_spec(ProofSpec(
             MemRegion("st", st.regs[0], bv64(EVM_STATE_SIZE), writable=True),
             MemRegion("accts", st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7), writable=True),
             MemRegion("out", st.regs[2], bv64(8), writable=True),
+        ]),
+    ) and None,
+    precond=lambda st: z3.And(
+        z3.ULE(st.sym_addrs["ac"], bv64(1 << 20)),
+        _disjoint(
+            st.regs[0], bv64(EVM_STATE_SIZE), st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7)
+        ),
+    ),
+    call_handler=_host_call_handler,
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_state_mark_selfdestruct",
+    setup=lambda st: (
+        st.sym_addrs.update({"ap": z3.BitVec("sd_ap", 64), "ac": z3.BitVec("sd_ac", 64)}),
+        setattr(st, "mem", st.mem.store(st.regs[0], st.sym_addrs["ap"], 8)),
+        st.regions.extend([
+            MemRegion("st", st.regs[0], bv64(EVM_STATE_SIZE), writable=True),
+            MemRegion("accts", st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7), writable=True),
         ]),
     ) and None,
     precond=lambda st: z3.And(

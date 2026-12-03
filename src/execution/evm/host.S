@@ -637,6 +637,48 @@ FN_BEGIN mako_evm_host_transfer
     ret
 FN_END mako_evm_host_transfer
 
+/* i64 mako_evm_state_mark_selfdestruct(EvmState *st, const u8 addr[20]) -> MAKO_OK or err.
+ * Per EIP-6780: if acct has EVM_AF_CREATED set, journal old flags and set EVM_AF_SELFDESTRUCT. */
+FN_BEGIN mako_evm_state_mark_selfdestruct
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0                          // st
+    add     x2, sp, #32                      // idx_out
+    bl      SYM(mako_evm_state_get_acct)
+    cbnz    x0, .Lsms_done
+    ldr     x20, [sp, #32]                   // idx
+    ldr     x2, [x19, #EVM_ST_ACCTS_PTR]
+    add     x3, x2, x20, lsl #7
+    ldr     x4, [x3, #EVM_AE_FLAGS]
+    tst     x4, #EVM_AF_CREATED
+    b.eq    .Lsms_ok
+    tst     x4, #EVM_AF_SELFDESTRUCT
+    b.ne    .Lsms_ok
+    str     x4, [sp, #40]                    // save old_flags
+    mov     x0, x19
+    mov     x1, #EVM_JK_ACCT_FLAGS
+    mov     x2, x20
+    mov     x3, x4
+    bl      SYM(mako_evm_journal_push_u64)
+    cbnz    x0, .Lsms_done
+    ldr     x2, [x19, #EVM_ST_ACCTS_PTR]
+    add     x3, x2, x20, lsl #7
+    ldr     x4, [sp, #40]
+    orr     x4, x4, #EVM_AF_SELFDESTRUCT
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    str     x4, [x3, #EVM_AE_FLAGS]
+    mov     x0, #MAKO_OK
+    ret
+.Lsms_ok:
+    mov     x0, #MAKO_OK
+.Lsms_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_evm_state_mark_selfdestruct
+
 /* i64 mako_evm_host_selfdestruct(
  *     EvmHost *host, const u8 addr[20], const u8 benef[20], EvmSelfdestructInfo *sd_out). */
 FN_BEGIN mako_evm_host_selfdestruct
@@ -670,6 +712,10 @@ FN_BEGIN mako_evm_host_selfdestruct
     mov     x2, x21
     add     x3, sp, #(48 + EVM_AI_BALANCE)
     bl      SYM(mako_evm_host_transfer)
+    cbnz    x0, .Lhsd_done
+    ldr     x0, [x19, #EVM_H_STATE_PTR]
+    mov     x1, x20
+    bl      SYM(mako_evm_state_mark_selfdestruct)
     cbnz    x0, .Lhsd_done
 
     ldr     x2, [sp, #(128 + EVM_AI_IS_COLD)]

@@ -12,6 +12,54 @@ MAKO_ERR_OUT_OF_GAS = -7
 MAKO_ERR_STACK_OVF = -8
 MAKO_ERR_STACK_UDF = -9
 MAKO_ERR_INVALID_OP = -10
+EVM_STACK_BYTES = 32768
+EVM_STACK_MAX = 1024
+EVM_F_STACK_PTR = 0
+EVM_F_STACK_LEN = 8
+EVM_F_GAS_REM = 48
+EVM_F_STATUS = 192
+EVM_GAS_VERYLOW = 3
+EVM_STATUS_OUT_OF_GAS = 5
+EVM_STATUS_STACK_UDF = 7
+
+
+def _disjoint(a: z3.BitVecRef, al: int, b: z3.BitVecRef, bl: int) -> z3.BoolRef:
+    return z3.Or(z3.ULE(a + bv64(al), b), z3.ULE(b + bv64(bl), a))
+
+
+def _u256_load(mem, base: z3.BitVecRef, conds: list) -> z3.BitVecRef:
+    w0 = mem.load(base + bv64(0), 8, extra_conds=conds)
+    w1 = mem.load(base + bv64(8), 8, extra_conds=conds)
+    w2 = mem.load(base + bv64(16), 8, extra_conds=conds)
+    w3 = mem.load(base + bv64(24), 8, extra_conds=conds)
+    return z3.Concat(w3, w2, w1, w0)
+
+
+def _setup_frame_stack(st: SymState) -> None:
+    f = st.regs[0]
+    sp_ptr = z3.BitVec("evm_stack_ptr", 64)
+    s_len = z3.BitVec("evm_stack_len", 64)
+    gas = z3.BitVec("evm_gas_rem", 64)
+    st.sym_addrs["stack_ptr"] = sp_ptr
+    st.sym_addrs["stack_len"] = s_len
+    st.sym_addrs["gas_rem"] = gas
+    st.regions.append(MemRegion("frame", f, bv64(EVM_FRAME_SIZE), writable=True))
+    st.regions.append(MemRegion("stack", sp_ptr, bv64(EVM_STACK_BYTES), writable=True))
+    st.mem = (
+        st.mem.store(f + bv64(EVM_F_STACK_PTR), sp_ptr, 8)
+        .store(f + bv64(EVM_F_STACK_LEN), s_len, 8)
+        .store(f + bv64(EVM_F_GAS_REM), gas, 8)
+    )
+
+
+def _pre_frame_stack(st: SymState) -> z3.BoolRef:
+    f = st.regs[0]
+    sp_ptr = st.sym_addrs["stack_ptr"]
+    s_len = st.sym_addrs["stack_len"]
+    return z3.And(
+        z3.ULE(s_len, bv64(EVM_STACK_MAX)),
+        _disjoint(f, EVM_FRAME_SIZE, sp_ptr, EVM_STACK_BYTES),
+    )
 
 
 def _setup_frame(st: SymState) -> None:
@@ -107,6 +155,22 @@ def _arith_ops_call_handler(
         st.path_conds.append(z3.ULE(res, bv64(256)))
         st.regs[0] = res
         return
+    if target in (
+        "mako_evm_exec_add_sub_inplace",
+        "mako_evm_exec_bit_eq_inplace",
+        "mako_evm_exec_un_inplace",
+    ):
+        check_mem_access(st, st.regs[0], EVM_FRAME_SIZE, True, obligations, f"alu_0x{st.pc:x}")
+        clobber_caller_saved(st, f"alu_{st.steps}")
+        ret = z3.BitVec(f"alu_ret_{st.steps}", 64)
+        st.path_conds.append(z3.Or(
+            ret == bv64(MAKO_OK),
+            ret == bv64(MAKO_ERR_OUT_OF_GAS),
+            ret == bv64(MAKO_ERR_STACK_UDF),
+            ret == bv64(MAKO_ERR_INVALID_OP),
+        ))
+        st.regs[0] = ret
+        return
     raise AssertionError(f"unexpected call target {target}")
 
 
@@ -134,3 +198,149 @@ for _fn_name in (
         call_handler=_arith_ops_call_handler,
         postcond=_post_op_ret,
     ))
+
+
+def _post_add_sub(e: SymState, r: SymState) -> z3.BoolRef:
+    f = e.regs[0]
+    op = e.regs[1]
+    gas = e.sym_addrs["gas_rem"]
+    slen = e.sym_addrs["stack_len"]
+    sp_ptr = e.sym_addrs["stack_ptr"]
+    valid_op = z3.Or(op == bv64(0x01), op == bv64(0x03))
+    ok_gas = z3.UGE(gas, bv64(EVM_GAS_VERYLOW))
+    ok_len = z3.And(z3.UGE(slen, bv64(2)), z3.ULE(slen, bv64(EVM_STACK_MAX)))
+    ok_conds = [valid_op, ok_gas, ok_len]
+    top_addr = sp_ptr + ((slen - bv64(1)) << 5)
+    sec_addr = top_addr - bv64(32)
+    a = _u256_load(e.mem, top_addr, ok_conds)
+    b = _u256_load(e.mem, sec_addr, ok_conds)
+    exp = z3.If(op == bv64(0x01), a + b, a - b)
+    got = _u256_load(r.mem, sec_addr, ok_conds)
+    return z3.If(
+        z3.Not(valid_op),
+        r.regs[0] == bv64(MAKO_ERR_INVALID_OP),
+        z3.If(
+            z3.Not(ok_gas),
+            z3.And(
+                r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+                r.mem.load(f + bv64(EVM_F_STATUS), 8, extra_conds=r.path_conds)
+                == bv64(EVM_STATUS_OUT_OF_GAS),
+            ),
+            z3.If(
+                z3.Not(ok_len),
+                z3.And(
+                    r.regs[0] == bv64(MAKO_ERR_STACK_UDF),
+                    r.mem.load(f + bv64(EVM_F_STATUS), 8, extra_conds=r.path_conds)
+                    == bv64(EVM_STATUS_STACK_UDF),
+                ),
+                z3.And(
+                    r.regs[0] == bv64(MAKO_OK),
+                    r.mem.load(f + bv64(EVM_F_GAS_REM), 8, extra_conds=r.path_conds)
+                    == gas - bv64(EVM_GAS_VERYLOW),
+                    r.mem.load(f + bv64(EVM_F_STACK_LEN), 8, extra_conds=r.path_conds)
+                    == slen - bv64(1),
+                    got == exp,
+                ),
+            ),
+        ),
+    )
+
+
+def _post_bit_eq(e: SymState, r: SymState) -> z3.BoolRef:
+    f = e.regs[0]
+    op = e.regs[1]
+    gas = e.sym_addrs["gas_rem"]
+    slen = e.sym_addrs["stack_len"]
+    sp_ptr = e.sym_addrs["stack_ptr"]
+    valid_op = z3.Or(op == bv64(0x14), op == bv64(0x16), op == bv64(0x17), op == bv64(0x18))
+    ok_gas = z3.UGE(gas, bv64(EVM_GAS_VERYLOW))
+    ok_len = z3.And(z3.UGE(slen, bv64(2)), z3.ULE(slen, bv64(EVM_STACK_MAX)))
+    ok_conds = [valid_op, ok_gas, ok_len]
+    top_addr = sp_ptr + ((slen - bv64(1)) << 5)
+    sec_addr = top_addr - bv64(32)
+    a = _u256_load(e.mem, top_addr, ok_conds)
+    b = _u256_load(e.mem, sec_addr, ok_conds)
+    exp = z3.If(
+        op == bv64(0x14),
+        z3.If(a == b, z3.BitVecVal(1, 256), z3.BitVecVal(0, 256)),
+        z3.If(op == bv64(0x16), a & b, z3.If(op == bv64(0x17), a | b, a ^ b)),
+    )
+    got = _u256_load(r.mem, sec_addr, ok_conds)
+    return z3.If(
+        z3.Not(valid_op),
+        r.regs[0] == bv64(MAKO_ERR_INVALID_OP),
+        z3.If(
+            z3.Not(ok_gas),
+            r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+            z3.If(
+                z3.Not(ok_len),
+                r.regs[0] == bv64(MAKO_ERR_STACK_UDF),
+                z3.And(
+                    r.regs[0] == bv64(MAKO_OK),
+                    r.mem.load(f + bv64(EVM_F_GAS_REM), 8, extra_conds=r.path_conds)
+                    == gas - bv64(EVM_GAS_VERYLOW),
+                    r.mem.load(f + bv64(EVM_F_STACK_LEN), 8, extra_conds=r.path_conds)
+                    == slen - bv64(1),
+                    got == exp,
+                ),
+            ),
+        ),
+    )
+
+
+def _post_un(e: SymState, r: SymState) -> z3.BoolRef:
+    f = e.regs[0]
+    op = e.regs[1]
+    gas = e.sym_addrs["gas_rem"]
+    slen = e.sym_addrs["stack_len"]
+    sp_ptr = e.sym_addrs["stack_ptr"]
+    valid_op = z3.Or(op == bv64(0x15), op == bv64(0x19))
+    ok_gas = z3.UGE(gas, bv64(EVM_GAS_VERYLOW))
+    ok_len = z3.And(z3.UGE(slen, bv64(1)), z3.ULE(slen, bv64(EVM_STACK_MAX)))
+    ok_conds = [valid_op, ok_gas, ok_len]
+    top_addr = sp_ptr + ((slen - bv64(1)) << 5)
+    a = _u256_load(e.mem, top_addr, ok_conds)
+    exp = z3.If(
+        op == bv64(0x15),
+        z3.If(a == z3.BitVecVal(0, 256), z3.BitVecVal(1, 256), z3.BitVecVal(0, 256)),
+        ~a,
+    )
+    got = _u256_load(r.mem, top_addr, ok_conds)
+    return z3.If(
+        z3.Not(valid_op),
+        r.regs[0] == bv64(MAKO_ERR_INVALID_OP),
+        z3.If(
+            z3.Not(ok_gas),
+            r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+            z3.If(
+                z3.Not(ok_len),
+                r.regs[0] == bv64(MAKO_ERR_STACK_UDF),
+                z3.And(
+                    r.regs[0] == bv64(MAKO_OK),
+                    r.mem.load(f + bv64(EVM_F_GAS_REM), 8, extra_conds=r.path_conds)
+                    == gas - bv64(EVM_GAS_VERYLOW),
+                    r.mem.load(f + bv64(EVM_F_STACK_LEN), 8, extra_conds=r.path_conds) == slen,
+                    got == exp,
+                ),
+            ),
+        ),
+    )
+
+register_spec(ProofSpec(
+    name="mako_evm_exec_add_sub_inplace",
+    setup=_setup_frame_stack,
+    precond=_pre_frame_stack,
+    postcond=_post_add_sub,
+))
+register_spec(ProofSpec(
+    name="mako_evm_exec_bit_eq_inplace",
+    setup=_setup_frame_stack,
+    precond=_pre_frame_stack,
+    postcond=_post_bit_eq,
+))
+register_spec(ProofSpec(
+    name="mako_evm_exec_un_inplace",
+    setup=_setup_frame_stack,
+    precond=_pre_frame_stack,
+    postcond=_post_un,
+))

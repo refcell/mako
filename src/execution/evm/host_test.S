@@ -16,6 +16,12 @@ L_ht_addr_a:
 L_ht_addr_b:
     .fill 19, 1, 0x00
     .byte 0xB0
+L_ht_addr_c:
+    .fill 19, 1, 0x00
+    .byte 0xC0
+L_ht_addr_d:
+    .fill 19, 1, 0x00
+    .byte 0xD0
 
 /* Contract B (reverter): writes storage[1]=0x99, tstore[2]=0x88, emits LOG0, REVERTs {0xEE}!
  *  0: 60 99 60 01 55       PUSH1 0x99; PUSH1 1; SSTORE
@@ -104,6 +110,38 @@ L_ht_code_factory:
     .byte 0x5F, 0x52, 0x60, 0x01, 0x60, 0x10, 0x60, 0x10, 0x5F, 0xF5
     .byte 0x60, 0x20, 0x60, 0x40, 0x5F, 0x5F, 0x5F, 0x85, 0x61, 0x50, 0x00, 0xF1
     .byte 0x50, 0x60, 0x20, 0x60, 0x40, 0xF3
+
+/* Scenario 5: STATICCALL write rejection (B0) + read success (C0). */
+L_ht_code_static_writer:
+    .byte 0x60, 0x99, 0x60, 0x01, 0x55, 0x00
+L_ht_code_static_reader:
+    .byte 0x60, 0x01, 0x54, 0x5F, 0x52, 0x60, 0x20, 0x5F, 0xF3
+L_ht_code_static_caller:
+    .byte 0x5F, 0x5F, 0x5F, 0x5F, 0x60, 0xB0, 0x61, 0x80, 0x00, 0xFA
+    .byte 0x60, 0x20, 0x5F, 0x5F, 0x5F, 0x60, 0xC0, 0x61, 0x80, 0x00, 0xFA
+    .byte 0x60, 0x20, 0x52, 0x60, 0x40, 0x52, 0x60, 0x60, 0x5F, 0xF3
+
+/* Scenario 6: EIP-6780 SELFDESTRUCT to 0xD0 (3 bytes). */
+L_ht_code_sd:
+    .byte 0x60, 0xD0, 0xFF
+
+/* Scenario 7: EIP-7702 delegation designator 0xef0100 || 0xC0 (23B) + impl (13B) + caller (17B). */
+L_ht_code_7702_deleg:
+    .byte 0xEF, 0x01, 0x00
+    .fill 19, 1, 0x00
+    .byte 0xC0
+L_ht_code_7702_impl:
+    .byte 0x60, 0x77, 0x60, 0x01, 0x55, 0x60, 0x77, 0x5F, 0x52, 0x60, 0x20, 0x5F, 0xF3
+L_ht_code_7702_caller:
+    .byte 0x60, 0x20, 0x5F, 0x5F, 0x5F, 0x5F, 0x60, 0xB0, 0x61, 0x80, 0x00, 0xF1
+    .byte 0x50, 0x60, 0x20, 0x5F, 0xF3
+
+/* Scenario 8: Live CALL to BN254 ECADD (0x06) computing G1 + G1 = 2*G1 (39 bytes). */
+L_ht_code_call_ecadd:
+    .byte 0x60, 0x01, 0x5F, 0x52, 0x60, 0x02, 0x60, 0x20, 0x52
+    .byte 0x60, 0x01, 0x60, 0x40, 0x52, 0x60, 0x02, 0x60, 0x60, 0x52
+    .byte 0x60, 0x40, 0x60, 0x80, 0x60, 0x80, 0x5F, 0x5F, 0x60, 0x06, 0x61, 0x20, 0x00, 0xF1
+    .byte 0x50, 0x60, 0x40, 0x60, 0x80, 0xF3
 
 SECTION_BSS
 .p2align 4
@@ -216,6 +254,7 @@ FN_LOCAL L_ht_deploy_acct
     stp     x19, x20, [x3, #EVM_AE_CODE_PTR]
     mov     x4, #EVM_AF_EXISTS
     str     x4, [x3, #EVM_AE_FLAGS]
+    mov     x0, x3
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #48
     ret
@@ -360,3 +399,288 @@ FN_BEGIN mako_test_evm_multicontract_e2e
     ldp     x29, x30, [sp], #256
     ret
 FN_END mako_test_evm_multicontract_e2e
+
+/* Test 2: STATICCALL write rejection + EIP-6780 SELFDESTRUCT + EIP-7702 + BN254 ECADD CALL. */
+FN_BEGIN mako_test_evm_multicontract_security_e2e
+    stp     x29, x30, [sp, #-448]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* spec=[sp,#48..207], res=[sp,#208..271], tmp=[sp,#272..447] (176B), out=L_ht_out(128B). */
+    ADR_PAGE(x20, L_ht_out)
+    ADD_PAGEOFF(x20, L_ht_out)
+    ADR_PAGE(x21, L_ht_state)
+    ADD_PAGEOFF(x21, L_ht_state)
+
+    /* === Scenario 5: STATICCALL rejects SSTORE on B0, allows SLOAD on C0 (returns 0x55). === */
+    bl      L_ht_reset_host
+    mov     x19, x0
+    ADR_PAGE(x0, L_ht_addr_b)
+    ADD_PAGEOFF(x0, L_ht_addr_b)
+    ADR_PAGE(x1, L_ht_code_static_writer)
+    ADD_PAGEOFF(x1, L_ht_code_static_writer)
+    mov     x2, #6
+    bl      L_ht_deploy_acct
+    ADR_PAGE(x0, L_ht_addr_c)
+    ADD_PAGEOFF(x0, L_ht_addr_c)
+    ADR_PAGE(x1, L_ht_code_static_reader)
+    ADD_PAGEOFF(x1, L_ht_code_static_reader)
+    mov     x2, #9
+    bl      L_ht_deploy_acct
+    /* Seed storage[C0, slot 1] = 0x55 (info_out at [sp,#336..415]) */
+    add     x0, sp, #272
+    mov     x1, #1
+    bl      SYM(mako_u256_from_u64)
+    add     x0, sp, #304
+    mov     x1, #0x55
+    bl      SYM(mako_u256_from_u64)
+    mov     x0, x21
+    ADR_PAGE(x1, L_ht_addr_c)
+    ADD_PAGEOFF(x1, L_ht_addr_c)
+    add     x2, sp, #272
+    add     x3, sp, #304
+    add     x4, sp, #336
+    bl      SYM(mako_evm_state_sstore)
+    /* Build spec for static caller at A0 */
+    add     x0, sp, #48
+    mov     x1, #EVM_CS_TOTAL_SIZE
+    bl      SYM(mako_bytes_zero)
+    add     x0, sp, #(48 + EVM_CS_CALLER)
+    ADR_PAGE(x1, L_ht_caller)
+    ADD_PAGEOFF(x1, L_ht_caller)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    add     x0, sp, #(48 + EVM_CS_ADDR)
+    ADR_PAGE(x1, L_ht_addr_a)
+    ADD_PAGEOFF(x1, L_ht_addr_a)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x2, L_ht_code_static_caller)
+    ADD_PAGEOFF(x2, L_ht_code_static_caller)
+    mov     x3, #31
+    stp     x2, x3, [sp, #(48 + EVM_CS_CODE_PTR)]
+    movz    x2, #0x0000
+    movk    x2, #0x0010, lsl #16
+    str     x2, [sp, #(48 + EVM_CS_GAS)]
+    mov     x2, #EVM_SPEC_ISTHMUS
+    str     x2, [sp, #(48 + EVM_CS_SPEC_ID)]
+    mov     x3, #128
+    stp     x20, x3, [sp, #(48 + EVM_CS_OUT_PTR)]
+    mov     x0, x19
+    add     x1, sp, #48
+    add     x2, sp, #208
+    bl      SYM(mako_evm_host_run_child)
+    cbnz    x0, .Lmse_fail
+    ldr     x2, [sp, #(208 + EVM_CRES_STATUS)]
+    cmp     x2, #EVM_STATUS_RETURN
+    b.ne    .Lmse_fail
+    ldrb    w2, [x20, #31]
+    cmp     w2, #0x55
+    b.ne    .Lmse_fail
+    ldrb    w2, [x20, #63]
+    cmp     w2, #1
+    b.ne    .Lmse_fail
+    ldrb    w2, [x20, #95]
+    cbnz    w2, .Lmse_fail
+    /* Verify B0 slot 1 stayed 0! */
+    mov     x0, x21
+    ADR_PAGE(x1, L_ht_addr_b)
+    ADD_PAGEOFF(x1, L_ht_addr_b)
+    add     x2, sp, #272
+    add     x3, sp, #304
+    add     x4, sp, #336
+    bl      SYM(mako_evm_state_sload)
+    add     x0, sp, #304
+    bl      SYM(mako_u256_is_zero)
+    cmp     x0, #1
+    b.ne    .Lmse_fail
+
+    /* === Scenario 6: EIP-6780 SELFDESTRUCT (existing stays live, created gets DESTROYED). === */
+    bl      L_ht_reset_host
+    mov     x19, x0
+    ADR_PAGE(x0, L_ht_addr_a)
+    ADD_PAGEOFF(x0, L_ht_addr_a)
+    ADR_PAGE(x1, L_ht_code_sd)
+    ADD_PAGEOFF(x1, L_ht_code_sd)
+    mov     x2, #3
+    bl      L_ht_deploy_acct
+    mov     x22, x0
+    add     x0, x22, #EVM_AE_BALANCE
+    mov     x1, #1000
+    bl      SYM(mako_u256_from_u64)
+    ADR_PAGE(x2, L_ht_code_sd)
+    ADD_PAGEOFF(x2, L_ht_code_sd)
+    mov     x3, #3
+    stp     x2, x3, [sp, #(48 + EVM_CS_CODE_PTR)]
+    mov     x0, x19
+    add     x1, sp, #48
+    add     x2, sp, #208
+    bl      SYM(mako_evm_host_run_child)
+    cbnz    x0, .Lmse_fail
+    ldr     x2, [sp, #(208 + EVM_CRES_STATUS)]
+    cmp     x2, #EVM_STATUS_SELFDESTRUCT
+    b.ne    .Lmse_fail
+    /* Existing A0 MUST NOT have EVM_AF_SELFDESTRUCT set; D0 balance MUST be 1000! */
+    ldr     x2, [x22, #EVM_AE_FLAGS]
+    tst     x2, #EVM_AF_SELFDESTRUCT
+    b.ne    .Lmse_fail
+    mov     x0, x21
+    ADR_PAGE(x1, L_ht_addr_d)
+    ADD_PAGEOFF(x1, L_ht_addr_d)
+    bl      SYM(mako_evm_state_find_acct)
+    cmp     x0, #0
+    b.lt    .Lmse_fail
+    ADR_PAGE(x3, L_ht_accts)
+    ADD_PAGEOFF(x3, L_ht_accts)
+    add     x0, x3, x0, lsl #7
+    ldr     x2, [x0, #EVM_AE_BALANCE]
+    cmp     x2, #1000
+    b.ne    .Lmse_fail
+    /* Now mark B0 as CREATED in same tx with balance 777 -> MUST set SELFDESTRUCT! */
+    ADR_PAGE(x0, L_ht_addr_b)
+    ADD_PAGEOFF(x0, L_ht_addr_b)
+    ADR_PAGE(x1, L_ht_code_sd)
+    ADD_PAGEOFF(x1, L_ht_code_sd)
+    mov     x2, #3
+    bl      L_ht_deploy_acct
+    mov     x22, x0
+    mov     x2, #(EVM_AF_EXISTS | EVM_AF_CREATED)
+    str     x2, [x22, #EVM_AE_FLAGS]
+    add     x0, x22, #EVM_AE_BALANCE
+    mov     x1, #777
+    bl      SYM(mako_u256_from_u64)
+    add     x0, sp, #(48 + EVM_CS_ADDR)
+    ADR_PAGE(x1, L_ht_addr_b)
+    ADD_PAGEOFF(x1, L_ht_addr_b)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    mov     x0, x19
+    add     x1, sp, #48
+    add     x2, sp, #208
+    bl      SYM(mako_evm_host_run_child)
+    cbnz    x0, .Lmse_fail
+    ldr     x2, [x22, #EVM_AE_FLAGS]
+    tst     x2, #EVM_AF_SELFDESTRUCT
+    b.eq    .Lmse_fail
+    mov     x0, x21
+    ADR_PAGE(x1, L_ht_addr_d)
+    ADD_PAGEOFF(x1, L_ht_addr_d)
+    bl      SYM(mako_evm_state_find_acct)
+    ADR_PAGE(x3, L_ht_accts)
+    ADD_PAGEOFF(x3, L_ht_accts)
+    add     x0, x3, x0, lsl #7
+    ldr     x2, [x0, #EVM_AE_BALANCE]
+    cmp     x2, #1777
+    b.ne    .Lmse_fail
+
+    /* === Scenario 7: EIP-7702 single-hop delegated CALL (B0 -> C0, writes B0 slot 1). === */
+    bl      L_ht_reset_host
+    mov     x19, x0
+    ADR_PAGE(x0, L_ht_addr_b)
+    ADD_PAGEOFF(x0, L_ht_addr_b)
+    ADR_PAGE(x1, L_ht_code_7702_deleg)
+    ADD_PAGEOFF(x1, L_ht_code_7702_deleg)
+    mov     x2, #23
+    bl      L_ht_deploy_acct
+    ADR_PAGE(x0, L_ht_addr_c)
+    ADD_PAGEOFF(x0, L_ht_addr_c)
+    ADR_PAGE(x1, L_ht_code_7702_impl)
+    ADD_PAGEOFF(x1, L_ht_code_7702_impl)
+    mov     x2, #13
+    bl      L_ht_deploy_acct
+    add     x0, sp, #(48 + EVM_CS_ADDR)
+    ADR_PAGE(x1, L_ht_addr_a)
+    ADD_PAGEOFF(x1, L_ht_addr_a)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x2, L_ht_code_7702_caller)
+    ADD_PAGEOFF(x2, L_ht_code_7702_caller)
+    mov     x3, #17
+    stp     x2, x3, [sp, #(48 + EVM_CS_CODE_PTR)]
+    mov     x0, x19
+    add     x1, sp, #48
+    add     x2, sp, #208
+    bl      SYM(mako_evm_host_run_child)
+    cbnz    x0, .Lmse_fail
+    ldr     x2, [sp, #(208 + EVM_CRES_STATUS)]
+    cmp     x2, #EVM_STATUS_RETURN
+    b.ne    .Lmse_fail
+    ldrb    w2, [x20, #31]
+    cmp     w2, #0x77
+    b.ne    .Lmse_fail
+    /* Verify slot 1 of B0 == 0x77 and slot 1 of C0 == 0! */
+    add     x0, sp, #272
+    mov     x1, #1
+    bl      SYM(mako_u256_from_u64)
+    mov     x0, x21
+    ADR_PAGE(x1, L_ht_addr_b)
+    ADD_PAGEOFF(x1, L_ht_addr_b)
+    add     x2, sp, #272
+    add     x3, sp, #304
+    add     x4, sp, #336
+    bl      SYM(mako_evm_state_sload)
+    ldr     x2, [sp, #304]
+    cmp     x2, #0x77
+    b.ne    .Lmse_fail
+    mov     x0, x21
+    ADR_PAGE(x1, L_ht_addr_c)
+    ADD_PAGEOFF(x1, L_ht_addr_c)
+    add     x2, sp, #272
+    add     x3, sp, #304
+    add     x4, sp, #336
+    bl      SYM(mako_evm_state_sload)
+    add     x0, sp, #304
+    bl      SYM(mako_u256_is_zero)
+    cmp     x0, #1
+    b.ne    .Lmse_fail
+
+    /* === Scenario 8: Live CALL to BN254 ECADD (0x06) from EVM bytecode (G1+G1=2*G1)! === */
+    bl      L_ht_reset_host
+    mov     x19, x0
+    ADR_PAGE(x2, L_ht_code_call_ecadd)
+    ADD_PAGEOFF(x2, L_ht_code_call_ecadd)
+    mov     x3, #39
+    stp     x2, x3, [sp, #(48 + EVM_CS_CODE_PTR)]
+    mov     x0, x19
+    add     x1, sp, #48
+    add     x2, sp, #208
+    bl      SYM(mako_evm_host_run_child)
+    cbnz    x0, .Lmse_fail
+    ldr     x2, [sp, #(208 + EVM_CRES_STATUS)]
+    cmp     x2, #EVM_STATUS_RETURN
+    b.ne    .Lmse_fail
+    ldr     x2, [sp, #(208 + EVM_CRES_OUT_LEN)]
+    cmp     x2, #64
+    b.ne    .Lmse_fail
+    /* Compare 64-byte EVM return against direct mako_bn254_ecadd_precompile(G1, G1)! */
+    add     x0, sp, #272
+    mov     x1, #128
+    bl      SYM(mako_bytes_zero)
+    mov     w2, #1
+    strb    w2, [sp, #(272 + 31)]
+    strb    w2, [sp, #(272 + 95)]
+    mov     w2, #2
+    strb    w2, [sp, #(272 + 63)]
+    strb    w2, [sp, #(272 + 127)]
+    add     x0, x20, #64
+    add     x1, sp, #272
+    mov     x2, #128
+    bl      SYM(mako_bn254_ecadd_precompile)
+    cbnz    x0, .Lmse_fail
+    mov     x0, x20
+    add     x1, x20, #64
+    mov     x2, #64
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lmse_fail
+
+    mov     x0, #0
+    b       .Lmse_done
+.Lmse_fail:
+    mov     x0, #1
+.Lmse_done:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #448
+    ret
+FN_END mako_test_evm_multicontract_security_e2e
