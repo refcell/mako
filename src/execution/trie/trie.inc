@@ -7,6 +7,7 @@
 #define TRIE_NODE_LEAF         1
 #define TRIE_NODE_EXT          2
 #define TRIE_NODE_BRANCH       3
+#define TRIE_NODE_HASH         4
 
 /* MPT bounds (Yellow Paper Appendix D: 32-byte keys = 64 nibbles) */
 #define TRIE_MAX_KEY_BYTES     32
