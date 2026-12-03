@@ -88,4 +88,20 @@
 #define CORS_DEC_VARY_ORIGIN  24
 #define CORS_DEC_SIZE         32
 
+/* WHATWG HTML §9.2 Server-Sent Events (text/event-stream) constants & MakoSseField (32B). */
+#define SSE_MAX_LINE_LEN      4096
+#define SSE_RESP_HDR_LEN      101
+#define SSE_FLD_DISPATCH      0
+#define SSE_FLD_COMMENT       1
+#define SSE_FLD_EVENT         2
+#define SSE_FLD_DATA          3
+#define SSE_FLD_ID            4
+#define SSE_FLD_RETRY         5
+#define SSE_FLD_UNKNOWN       6
+#define SSE_F_KIND            0
+#define SSE_F_VAL_PTR         8
+#define SSE_F_VAL_LEN         16
+#define SSE_F_RETRY_MS        24
+#define SSE_F_SIZE            32
+
 #endif /* MAKO_HTTP_DEFS_INC */
