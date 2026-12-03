@@ -394,6 +394,23 @@
 #define MAKO_OPRPC_OUTPUT_AT_BLOCK   3
 #define MAKO_OPRPC_SAFE_HEAD_AT_L1   4
 #define MAKO_OPRPC_JSON_W_SIZE       24
+#define MAKO_OPRPC_ADMIN_SEQ_ACTIVE  5
+#define MAKO_OPRPC_ADMIN_START_SEQ   6
+#define MAKO_OPRPC_ADMIN_STOP_SEQ    7
+#define MAKO_OPRPC_ERR_SERVER        -32000
+
+/* OpRpcCtx (80 bytes, 8-byte aligned; live CL component pointers for JSON-RPC dispatch). */
+#define OPRPC_CTX_CUR_L1             0
+#define OPRPC_CTX_HEAD_L1            8
+#define OPRPC_CTX_ENG                16
+#define OPRPC_CTX_CFG                24
+#define OPRPC_CTX_SAFEDB             32
+#define OPRPC_CTX_SEQ                40
+#define OPRPC_CTX_OUT_STATE          48
+#define OPRPC_CTX_OUT_BRIDGE         56
+#define OPRPC_CTX_OUT_BLK            64
+#define OPRPC_CTX_ADMIN_EN           72
+#define OPRPC_CTX_SIZE               80
 
 /* P2P SeenCache anti-replay & max-5-per-height guard (64 x 40B + 16B = 2576 bytes). */
 #define MAKO_SEEN_CAP                64

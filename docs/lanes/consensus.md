@@ -33,7 +33,14 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - [x] `src/consensus/protocol/`: `SystemConfig` L1 `ConfigUpdate` log decoder & updater (batcher, gasConfig, gasLimit, EIP-1559 Holocene, operatorFee Isthmus, minBaseFee/DAFootprint Jovian) + Holocene/Jovian `extra_data` codec + Z3 proofs
 - [x] `src/consensus/protocol/`: `SingleBatch` canonical RLP encoder + `SpanBatch` full `SpanBatchTransactions` column decoder (contract creation bits, sigs, `to` addresses, tx_data, nonces, gases, protected bits) + Z3 proofs & fuzz
 - [x] `src/consensus/derive/`: Unified 7-stage `DerivePipeline` driver + `mako_ch_assemble` zero-alloc channel byte reassembler + full E2E L1-to-L2 derivation & reorg recovery DST tests + Z3 proofs
-- [ ] `src/consensus/rpc/`: Full JSON-RPC 2.0 request parser & response router for `optimism_*` and `admin_*Sequencer` methods with RFC 8259 error envelopes + Z3 proofs
+- [x] `src/consensus/rpc/`: Full JSON-RPC 2.0 request parser & response router for `optimism_*` and `admin_*Sequencer` methods with RFC 8259 error envelopes + Z3 proofs
+
+## Phase 3 Backlog (SpanBatch Derivation, Engine API Wire, Upgrades, & Unified CL Node)
+- [ ] `src/consensus/derive/`: `SpanBatch` derivation validator (`Drop`/`Accept`/`Future`/`Undecided` rules, L1 origin checks, drift/overlap checks) & zero-alloc `SpanBatch` -> `SingleBatch` expander + Z3 proofs & fuzz
+- [ ] `src/consensus/derive/`: Stateful `BatchQueue` / `BatchMux` ring buffer (`FUTURE` buffering, sequencing-window empty-block auto-generation, Holocene strict in-order discard mode) + Z3 proofs
+- [ ] `src/consensus/protocol/`: Hardfork network upgrade activation predicates & upgrade deposit tx builders (Ecotone, Fjord, Isthmus, Jovian) matching `crates/consensus/upgrades/` + Z3 proofs
+- [ ] `src/consensus/engine/`: Engine API JSON-RPC wire codec (`engine_forkchoiceUpdatedV2/V3`, `engine_newPayloadV2/V3/V4`, `engine_getPayloadV2/V3/V4` request builders + `PayloadStatusV1` parser) + Z3 proofs
+- [ ] `src/consensus/service/`: Unified `ConsensusNode` step loop wiring `DerivePipeline`, `EngineDriver`, 200 ms `Sequencer`, P2P gossip auth, `SafeDb`, and JSON-RPC 2.0 server over `IoVtable` + DST E2E test + Z3 proofs
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -51,3 +58,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - 2026-12-02: Shipped verified `protocol/sysconfig.S` (8 functions: all 8 L1 `ConfigUpdate` log kinds incl. Ecotone scalar validation & Jovian DA footprint default, plus Holocene/Jovian `extra_data` codecs).
 - 2026-12-02: Shipped verified `protocol/batch_codec.S` (9 functions: branchless canonical RLP u64/hdr encoders, SingleBatch RLP encoder w/ 512-iter encode->decode fuzz, full 7-column SpanBatchTransactions zero-copy decoder).
 - 2026-12-03: Shipped verified `derive/pipeline.S` (9 functions: `mako_ch_assemble` frame payload reassembler + unified 7-stage `DerivePipeline` driver + full cross-lane E2E EIP-4844 blob -> Brotli -> 2 frames -> DerivePipeline -> Stage 6 drop/accept -> 0x7e L1BlockInfo deposit tx + L1 reorg reset test).
+- 2026-12-03: Shipped verified `rpc/server.S` (8 functions, 591 SMT obligations: strict Ethereum hex QUANTITY & B256 param decoders, 1-element array extractor, 7-method `optimism_*` + `admin_*Sequencer` router, admin-gate & unsafe-tip guard, full JSON-RPC 2.0 RFC 8259 request handler + 256-iter hex fuzz); completed all Phase 2 items and opened Phase 3.
