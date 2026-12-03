@@ -28,7 +28,7 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] OP Stack deposit `source_hash` (domains 0..3) and EIP-155/2930/1559/4844/7702 transaction signing digests (`src/common/consensus/signing.S`)
 - [x] EIP-2930 AccessList, EIP-4844 BlobVersionedHashes, and EIP-7702 AuthorizationTuple strict RLP codecs & gas counters (`src/common/consensus/access_list.S`)
 - [x] OP Stack L1 `SystemConfig` `ConfigUpdate` log decoder & validator (types 0..7: Batcher, GasConfig, GasLimit, Signer, EIP-1559, OperatorFee, MinBaseFee, DAFootprint) (`src/common/genesis/sysconfig.S`)
-- [ ] Depth-bounded recursive-free canonical RLP tree validator (`src/common/rlp/validate.S`) and `U512` core arithmetic (`src/common/primitives/u512.S`)
+- [x] Depth-bounded recursive-free canonical RLP tree validator (`src/common/rlp/validate.S`) and `U512` core arithmetic (`src/common/primitives/u512.S`)
 - [ ] OP Stack / Base L2 predeploy address registry (`0x4200...`) and O(1) classifier (`src/common/consensus/predeploys.S`)
 
 ## Log
@@ -47,3 +47,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-02: Landed `src/common/consensus/signing.S` (10 functions: deposit source_hash domains 0..3, EIP-155/2930/1559/4844/7702 tx signing hashes, EIP-7702 MAGIC=0x05 auth signing hash; 100% Z3 verified, 368 obligations in 30s).
 - 2026-12-03: Landed `src/common/consensus/access_list.S` (8 functions: EIP-2930 AccessList entry/keys/gas=2400a+1900k, EIP-4844 BlobVersionedHashes 0x01 validator + blob gas, EIP-7702 AuthTuple encode/decode/y_parity<=1 + gas=25000n; 100% Z3 verified, 285 obligations UNSAT).
 - 2026-12-03: Landed `src/common/genesis/sysconfig.S` (8 functions: OP Stack L1 `SystemConfig` `ConfigUpdate` topic0/v0/kind + strict ABI wrapper + Ecotone v0/v1 scalar check + types 0..7 including MinBaseFee & Jovian DA footprint default 400; 100% Z3 verified, 223 obligations UNSAT in 3.6s).
+- 2026-12-03: Landed `src/common/primitives/u512.S` (10 functions: alias-safe 512-bit add/sub/cmp/eq/is_zero/from_be/to_be/shl1/shr1/bitlen; 144 SMT obligations UNSAT + 256-iter fuzz) and `src/common/rlp/validate.S` (5 functions: zero-recursion depth-64 canonical RLP tree validator with ranking variant `2*(len-pos)+depth`, `skip_item`, `item_count`; 134 SMT obligations UNSAT + exact depth 64/65 tests).
