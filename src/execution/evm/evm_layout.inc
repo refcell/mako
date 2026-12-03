@@ -223,4 +223,34 @@
 #define EVM_PCR_GAS_USED          0
 #define EVM_PCR_OUT_LEN           8
 
+/* Transaction type constants & EIP-7702 / EIP-7623 / OP-Stack gas constants. */
+#define EVM_TX_TYPE_DEPOSIT       0x7E
+#define EVM_GAS_TX_BASE           21000
+#define EVM_GAS_ACCESS_ADDR       2400
+#define EVM_GAS_ACCESS_KEY        1900
+#define EVM_GAS_EIP7702_EMPTY     25000
+#define EVM_GAS_EIP7702_AUTH      12500
+#define EVM_EIP7702_CODE_LEN      23
+
+/* EvmTxGasInput layout: 64 bytes. */
+#define EVM_TXG_SIZE              64
+#define EVM_TXG_SPEC_ID           0
+#define EVM_TXG_DATA_PTR          8
+#define EVM_TXG_DATA_LEN          16
+#define EVM_TXG_IS_CREATE         24
+#define EVM_TXG_ACCESS_ADDRS      32
+#define EVM_TXG_ACCESS_KEYS       40
+#define EVM_TXG_AUTH_COUNT        48
+#define EVM_TXG_IS_DEPOSIT        56
+
+/* EvmDepositTx layout: 112 bytes. */
+#define EVM_DEP_SIZE              112
+#define EVM_DEP_FROM              0
+#define EVM_DEP_TO                24
+#define EVM_DEP_VALUE             48
+#define EVM_DEP_DATA_PTR          80
+#define EVM_DEP_DATA_LEN          88
+#define EVM_DEP_IS_CREATE         96
+#define EVM_DEP_IS_SYSTEM         104
+
 #endif /* MAKO_EVM_LAYOUT_INC */
