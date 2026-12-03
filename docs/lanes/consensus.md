@@ -32,7 +32,7 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - [x] `src/consensus/p2p/`: Real constant-time secp256k1 ECDSA P2P envelope signing & ecrecover verification (`src/common/crypto/secp256k1`) + bounded seen-hash LRU anti-replay cache (max 5 blocks/height) + Z3 proofs
 - [x] `src/consensus/protocol/`: `SystemConfig` L1 `ConfigUpdate` log decoder & updater (batcher, gasConfig, gasLimit, EIP-1559 Holocene, operatorFee Isthmus, minBaseFee/DAFootprint Jovian) + Holocene/Jovian `extra_data` codec + Z3 proofs
 - [x] `src/consensus/protocol/`: `SingleBatch` canonical RLP encoder + `SpanBatch` full `SpanBatchTransactions` column decoder (contract creation bits, sigs, `to` addresses, tx_data, nonces, gases, protected bits) + Z3 proofs & fuzz
-- [ ] `src/consensus/derive/`: Unified 7-stage `DerivePipeline` driver + `mako_ch_assemble` zero-alloc channel byte reassembler + full E2E L1-to-L2 derivation & reorg recovery DST tests + Z3 proofs
+- [x] `src/consensus/derive/`: Unified 7-stage `DerivePipeline` driver + `mako_ch_assemble` zero-alloc channel byte reassembler + full E2E L1-to-L2 derivation & reorg recovery DST tests + Z3 proofs
 - [ ] `src/consensus/rpc/`: Full JSON-RPC 2.0 request parser & response router for `optimism_*` and `admin_*Sequencer` methods with RFC 8259 error envelopes + Z3 proofs
 
 ## Log
@@ -50,3 +50,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - 2026-12-02: Shipped verified `p2p/auth.S` (5 functions: real constant-time secp256k1 P2P envelope sign & low-S ecrecover verification + 64-entry SeenCache anti-replay / max-5-per-height guard + E2E test).
 - 2026-12-02: Shipped verified `protocol/sysconfig.S` (8 functions: all 8 L1 `ConfigUpdate` log kinds incl. Ecotone scalar validation & Jovian DA footprint default, plus Holocene/Jovian `extra_data` codecs).
 - 2026-12-02: Shipped verified `protocol/batch_codec.S` (9 functions: branchless canonical RLP u64/hdr encoders, SingleBatch RLP encoder w/ 512-iter encode->decode fuzz, full 7-column SpanBatchTransactions zero-copy decoder).
+- 2026-12-03: Shipped verified `derive/pipeline.S` (9 functions: `mako_ch_assemble` frame payload reassembler + unified 7-stage `DerivePipeline` driver + full cross-lane E2E EIP-4844 blob -> Brotli -> 2 frames -> DerivePipeline -> Stage 6 drop/accept -> 0x7e L1BlockInfo deposit tx + L1 reorg reset test).
