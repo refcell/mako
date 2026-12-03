@@ -40,6 +40,20 @@
 #define MAKO_JOVIAN_EXTRA_LEN    17
 #define MAKO_JOVIAN_VERSION      1
 
+/* OP Stack L1 & Operator fee constants (base-ref crates/common/{l1-fees,flz}). */
+#define MAKO_TX_TYPE_DEPOSIT        0x7E
+#define MAKO_ZERO_BYTE_GAS          4
+#define MAKO_NONZERO_BYTE_GAS       16
+#define MAKO_PRE_REGOLITH_SIG_GAS   1088       /* 68 * 16 */
+#define MAKO_FJORD_FASTLZ_COEF      836500
+#define MAKO_FJORD_INTERCEPT        42585600
+#define MAKO_FJORD_MIN_TX_SCALED    100000000  /* 100 * 1_000_000 */
+#define MAKO_L1_FEE_SCALE_1E6       1000000
+#define MAKO_L1_FEE_SCALE_16E6      16000000
+#define MAKO_L1_FEE_SCALE_1E12      1000000000000
+#define MAKO_OP_FEE_SCALAR_DEC      1000000
+#define MAKO_OP_FEE_JOVIAN_MUL      100
+
 /* MakoBaseFeeCtx (56 bytes, flat POD, 8-byte aligned). */
 #define BF_CTX_CHAIN_ID          0
 #define BF_CTX_MODE              8
@@ -55,5 +69,35 @@
 #define JOVIAN_OUT_DENOM         8
 #define JOVIAN_OUT_MIN_BASE_FEE  16
 #define JOVIAN_OUT_SIZE          24
+
+/* MakoVaultLedger: 5 x U256 = 160 bytes (caller + 4 OP Stack fee sinks). */
+#define LEDGER_CALLER            0
+#define LEDGER_COINBASE          32
+#define LEDGER_BASE_FEE_VAULT    64
+#define LEDGER_L1_FEE_VAULT      96
+#define LEDGER_OP_FEE_VAULT      128
+#define LEDGER_SIZE              160
+
+/* MakoTxFeeReq: 104 bytes, flat POD transaction fee settlement parameters. */
+#define FEEREQ_GAS_LIMIT         0
+#define FEEREQ_GAS_USED          8
+#define FEEREQ_BASE_FEE          16
+#define FEEREQ_MAX_FEE           24
+#define FEEREQ_MAX_PRIORITY      32
+#define FEEREQ_IS_DEPOSIT        40
+#define FEEREQ_TX_VALUE          48   /* U256 (32 bytes: 48..79) */
+#define FEEREQ_L1_FEE            80
+#define FEEREQ_OP_FEE_LIMIT      88
+#define FEEREQ_OP_FEE_USED       96
+#define FEEREQ_SIZE              104
+
+/* MakoFeeCharge: 72 bytes, upfront charge receipt passed into vault settlement. */
+#define CHARGE_EFF_TIP           0
+#define CHARGE_BASE_FEE          8
+#define CHARGE_GAS_LIMIT         16
+#define CHARGE_L1_FEE            24
+#define CHARGE_OP_FEE_LIMIT      32
+#define CHARGE_UPFRONT           40   /* U256 (32 bytes: 40..71) */
+#define CHARGE_SIZE              72
 
 #endif /* MAKO_EXEC_CHAINSPEC_INC */
