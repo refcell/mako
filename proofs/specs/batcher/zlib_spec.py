@@ -1065,7 +1065,7 @@ def _deflate_decode_call_handler(
         ))
         st.regs[0] = z3.If(ok, opos1, bv64(-1))
         st.regs[1] = bpos1
-    elif target == "mako_deflate_decode_fixed_block":
+    elif target in ("mako_deflate_decode_fixed_block", "mako_deflate_decode_dyn_block"):
         src_p, slen, bpos, bnb, dst_p, opos, dcap = (
             st.regs[0], st.regs[1], st.regs[2], st.regs[4], st.regs[5], st.regs[6], st.regs[7]
         )

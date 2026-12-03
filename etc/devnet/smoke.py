@@ -66,7 +66,12 @@ def _verify_external_codecs(asm: MakoAsm) -> str:
     for s in samples:
         z_asm = asm.zlib_compress(s)
         assert zlib.decompress(z_asm) == s, "Python zlib.decompress rejected mako_zlib_compress"
-        for strat, lvl in ((zlib.Z_DEFAULT_STRATEGY, 0), (zlib.Z_FIXED, 6)):
+        for strat, lvl in (
+            (zlib.Z_DEFAULT_STRATEGY, 0),
+            (zlib.Z_FIXED, 6),
+            (zlib.Z_DEFAULT_STRATEGY, 6),
+            (zlib.Z_DEFAULT_STRATEGY, 9),
+        ):
             co = zlib.compressobj(level=lvl, strategy=strat)
             z_py = co.compress(s) + co.flush()
             assert asm.zlib_decompress(z_py, len(s) + 64) == s, "mako_zlib_decompress mismatch"

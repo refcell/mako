@@ -263,19 +263,36 @@ FN_BEGIN mako_deflate_decode
     mov     x22, x2
     mov     x23, x3
     and     x28, x0, #1         /* bfinal */
-    lsr     x5, x0, #1          /* btype */
-    cbz     x5, .Ldd_stored
-    cmp     x5, #1
-    b.eq    .Ldd_fixed
-    mov     x0, #MAKO_ERR_UNSUPPORTED
-    mov     x1, #MAKO_ERR_INVALID
-    cmp     x5, #2
-    csel    x0, x0, x1, eq
-    b       .Ldd_ret
-.Ldd_stored:
+    lsr     x8, x0, #1          /* btype */
     mov     x0, x19
     mov     x1, x20
     mov     x2, x21
+    cbz     x8, .Ldd_stored
+    cmp     x8, #3
+    b.hs    .Ldd_inv
+    mov     x3, x22
+    mov     x4, x23
+    mov     x5, x24
+    mov     x6, x25
+    mov     x7, x26
+    cmp     x8, #2
+    b.eq    .Ldd_dyn
+    bl      SYM(mako_deflate_decode_fixed_block)
+    b       .Ldd_hdone
+.Ldd_dyn:
+    bl      SYM(mako_deflate_decode_dyn_block)
+.Ldd_hdone:
+    cmp     x0, #0
+    b.lt    .Ldd_ret
+    mov     x25, x0
+    mov     x21, x1
+    mov     x22, x2
+    mov     x23, x3
+    b       .Ldd_chk_fin
+.Ldd_inv:
+    mov     x0, #MAKO_ERR_INVALID
+    b       .Ldd_ret
+.Ldd_stored:
     mov     x3, x23
     mov     x4, x24
     mov     x5, x25
@@ -287,23 +304,6 @@ FN_BEGIN mako_deflate_decode
     mov     x21, x1
     mov     x22, #0
     mov     x23, #0
-    b       .Ldd_chk_fin
-.Ldd_fixed:
-    mov     x0, x19
-    mov     x1, x20
-    mov     x2, x21
-    mov     x3, x22
-    mov     x4, x23
-    mov     x5, x24
-    mov     x6, x25
-    mov     x7, x26
-    bl      SYM(mako_deflate_decode_fixed_block)
-    cmp     x0, #0
-    b.lt    .Ldd_ret
-    mov     x25, x0
-    mov     x21, x1
-    mov     x22, x2
-    mov     x23, x3
 .Ldd_chk_fin:
     cbz     x28, .Ldd_loop
     mov     x0, x21
@@ -312,7 +312,6 @@ FN_BEGIN mako_deflate_decode
     mov     x1, x0
     mov     x0, x27
     bl      SYM(mako_batcher_store_u64_opt)
-.Ldd_ok:
     mov     x0, x25
 .Ldd_ret:
     ldp     x27, x28, [sp, #80]
