@@ -426,4 +426,21 @@
 #define MAKO_FEAT_SINGULAR_BATCH_ONLY  60
 #define MAKO_FEAT_COUNT                61
 
+/* MakoBlobParams: 48 bytes (6 x u64) — EIP-4844/7691/7840/7892/7918 schedule. */
+#define BPARAMS_SIZE                   48
+#define BPARAMS_TARGET_BLOBS           0   /* u64: target_blob_count */
+#define BPARAMS_MAX_BLOBS              8   /* u64: max_blob_count */
+#define BPARAMS_UPDATE_FRACTION        16  /* u64: base_fee_update_fraction (nonzero) */
+#define BPARAMS_MIN_BLOB_FEE           24  /* u64: min_blob_fee (1 wei) */
+#define BPARAMS_MAX_BLOBS_PER_TX       32  /* u64: max_blobs_per_tx */
+#define BPARAMS_BLOB_BASE_COST         40  /* u64: EIP-7918 reserve gas (0 or 8192) */
+
+#define MAKO_BLOB_SCHED_CANCUN         0
+#define MAKO_BLOB_SCHED_PRAGUE         1
+#define MAKO_BLOB_SCHED_OSAKA          2
+#define MAKO_BLOB_SCHED_BPO1           3
+#define MAKO_BLOB_SCHED_BPO2           4
+#define MAKO_BLOB_SCHED_COUNT          5
+#define MAKO_EIP7918_BLOB_BASE_COST    8192
+
 #endif /* MAKO_LAYOUT_INC */
