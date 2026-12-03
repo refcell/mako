@@ -1261,6 +1261,38 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
             postcond=lambda e, r: z3.And(r.regs[0] == e.regs[0], r.regs[1] == e.regs[1]),
         ),
     )
+    # 4. Symbolic Z3 proof of NEON ZIP/UZP bijection over all 2^256 input pairs!
+    zip_src = td / "p2_5_neon_ext.S"
+    zip_obj = td / "p2_5_neon_ext.o"
+    zip_src.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_zip_uzp_id\n"
+        "    fmov d0, x0\n    fmov v0.d[1], x1\n"
+        "    fmov d1, x2\n    fmov v1.d[1], x3\n"
+        "    zip1 v2.16b, v0.16b, v1.16b\n"
+        "    zip2 v3.16b, v0.16b, v1.16b\n"
+        "    uzp1 v4.16b, v2.16b, v3.16b\n"
+        "    uzp2 v5.16b, v2.16b, v3.16b\n"
+        "    fmov x0, d4\n    fmov x1, v4.d[1]\n"
+        "    fmov x2, d5\n    fmov x3, v5.d[1]\n"
+        "    ret\nFN_END selftest_zip_uzp_id\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(zip_src), "-o", str(zip_obj),
+    ])
+    z_fns = load_object(zip_obj)
+    verify_function(
+        z_fns["selftest_zip_uzp_id"],
+        ProofSpec(
+            name="selftest_zip_uzp_id",
+            postcond=lambda e, r: z3.And(
+                r.regs[0] == e.regs[0], r.regs[1] == e.regs[1],
+                r.regs[2] == e.regs[2], r.regs[3] == e.regs[3],
+            ),
+        ),
+    )
+    checks += 1
     checks += 1
     return checks
 
