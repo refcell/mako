@@ -229,10 +229,31 @@ def _post_f1600(e: SymState, r: SymState) -> z3.BoolRef:
 
 
 register_spec(ProofSpec(
-    name="mako_keccak_f1600",
+    name="mako_keccak_f1600_scalar",
     setup=_setup_state,
     call_handler=_f1600_call_handler,
     postcond=_post_f1600,
+))
+
+
+def _f1600_dispatch_handler(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target not in ("mako_keccak_f1600_sha3", "mako_keccak_f1600_scalar"):
+        raise AssertionError(f"unexpected call target {target} in mako_keccak_f1600")
+    ptr = st.regs[0]
+    check_mem_access(st, ptr, 200, True, obligations, f"f1600d_st_0x{st.pc:x}")
+    st.mem = st.mem.store(ptr, _UF_F1600(_load_state_bv(st.mem, ptr)), 200)
+    clobber_caller_saved(st, f"f1600d_{st.steps}")
+
+
+register_spec(ProofSpec(
+    name="mako_keccak_f1600",
+    setup=_setup_state,
+    call_handler=_f1600_dispatch_handler,
+    postcond=lambda e, r: _load_state_bv(r.mem, e.regs[0]) == _UF_F1600(
+        _load_state_bv(e.mem, e.regs[0])
+    ),
 ))
 
 

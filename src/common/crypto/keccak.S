@@ -241,8 +241,8 @@ FN_BEGIN mako_keccak_4rounds
     ret
 FN_END mako_keccak_4rounds
 
-/* void mako_keccak_f1600(u64 state[25]). Runs 6 x 4 = 24 Keccak-f[1600] rounds. */
-FN_BEGIN mako_keccak_f1600
+/* void mako_keccak_f1600_scalar(u64 state[25]). Scalar 6 x 4 = 24 Keccak-f[1600] rounds. */
+FN_BEGIN mako_keccak_f1600_scalar
     stp     x29, x30, [sp, #-48]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -261,6 +261,19 @@ FN_BEGIN mako_keccak_f1600
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_keccak_f1600_scalar
+
+/* void mako_keccak_f1600(u64 state[25]). Dispatches to ARMv8.2 SHA3 when available. */
+FN_BEGIN mako_keccak_f1600
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+#if defined(__APPLE__) || defined(__ARM_FEATURE_SHA3)
+    bl      SYM(mako_keccak_f1600_sha3)
+#else
+    bl      SYM(mako_keccak_f1600_scalar)
+#endif
+    ldp     x29, x30, [sp], #16
     ret
 FN_END mako_keccak_f1600
 
