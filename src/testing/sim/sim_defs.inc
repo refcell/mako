@@ -58,4 +58,24 @@
 #define SIMIO_WORLD         64
 #define SIMIO_NODE_ID       72
 
+/* MakoChallengeEpoch (64 bytes): multi-game Proposer/Challenger/DelayedWETH DST state.
+ *  [0]  seed (u64)
+ *  [8]  l1_now (u64 L1 timestamp seconds)
+ *  [16] hold_delay (u64 DelayedWETH hold period seconds)
+ *  [24] anchor_l2 (u64 finalized anchor L2 block number)
+ *  [32] games_proposed (u64)
+ *  [40] bad_challenged (u64)
+ *  [48] bonds_settled (u64)
+ *  [56] bad_finalized (u64 — safety invariant: MUST stay 0) */
+#define CHEP_SIZE           64
+#define CHEP_SEED           0
+#define CHEP_L1_NOW         8
+#define CHEP_HOLD_DELAY     16
+#define CHEP_ANCHOR_L2      24
+#define CHEP_PROPOSED       32
+#define CHEP_CHALLENGED     40
+#define CHEP_SETTLED        48
+#define CHEP_BAD_FINAL      56
+
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */

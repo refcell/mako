@@ -35,6 +35,7 @@ jobs:
           build/bin/mako-sim dispute 1 16
           build/bin/mako-sim reorg 1 16
           build/bin/mako-sim partition 1 16
+          build/bin/mako-sim challenge 1 16
       - name: LOC and proof-coverage metrics
         run: just metrics
       - name: official Ethereum Foundation test vectors

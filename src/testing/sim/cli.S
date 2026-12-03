@@ -16,6 +16,7 @@ L_sc_fail:  .ascii " FAIL\n"
 L_sc_disp:  .ascii "mako-sim: dispute first="
 L_sc_reorg: .ascii "mako-sim: reorg seed="
 L_sc_part:  .ascii "mako-sim: partition first="
+L_sc_chal:  .ascii "mako-sim: challenge first="
 
 /* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
 FN_BEGIN mako_sim_parse_u64_cstr
@@ -194,7 +195,7 @@ FN_BEGIN mako_sim_write_u64_dec
     ret
 FN_END mako_sim_write_u64_dec
 
-/* u64 mako_sim_parse_mode(u64 ch, u64 *out_v2_def) -> mode (0=seed..5=partition). */
+/* u64 mako_sim_parse_mode(u64 ch, u64 *out_v2_def) -> mode (0=seed..6=challenge). */
 FN_BEGIN mako_sim_parse_mode
     mov     x2, #16
     mov     x3, #0
@@ -222,9 +223,15 @@ FN_BEGIN mako_sim_parse_mode
     b       .Lspm_done
 .Lspm_p:
     cmp     x0, #112                           /* 'p' -> partition */
-    b.ne    .Lspm_done
+    b.ne    .Lspm_c
     mov     x2, #8
     mov     x3, #5
+    b       .Lspm_done
+.Lspm_c:
+    cmp     x0, #99                            /* 'c' -> challenge */
+    b.ne    .Lspm_done
+    mov     x2, #8
+    mov     x3, #6
 .Lspm_done:
     str     x2, [x1]
     mov     x0, x3
@@ -247,6 +254,8 @@ FN_BEGIN mako_sim_print_banner
     b.eq    .Lspb_rg
     cmp     x3, #5
     b.eq    .Lspb_pt
+    cmp     x3, #6
+    b.eq    .Lspb_ch
     ADR_PAGE(x1, L_sc_seed)
     ADD_PAGEOFF(x1, L_sc_seed)
     mov     x2, #15
@@ -275,6 +284,11 @@ FN_BEGIN mako_sim_print_banner
     ADR_PAGE(x1, L_sc_part)
     ADD_PAGEOFF(x1, L_sc_part)
     mov     x2, #26
+    b       .Lspb_wr
+.Lspb_ch:
+    ADR_PAGE(x1, L_sc_chal)
+    ADD_PAGEOFF(x1, L_sc_chal)
+    mov     x2, #26
 .Lspb_wr:
     bl      SYM(mako_os_write)
     ldp     x29, x30, [sp], #16
@@ -300,6 +314,8 @@ FN_BEGIN mako_sim_dispatch_pair
     b.eq    .Lsdp_reorg
     cmp     x4, #5
     b.eq    .Lsdp_part
+    cmp     x4, #6
+    b.eq    .Lsdp_chal
     bl      SYM(mako_sim_run_swarm)
     b       .Lsdp_ret
 .Lsdp_min:
@@ -316,6 +332,9 @@ FN_BEGIN mako_sim_dispatch_pair
     b       .Lsdp_ret
 .Lsdp_part:
     bl      SYM(mako_sim_partition_swarm)
+    b       .Lsdp_ret
+.Lsdp_chal:
+    bl      SYM(mako_sim_challenge_swarm)
 .Lsdp_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
