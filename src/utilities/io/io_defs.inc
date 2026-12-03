@@ -47,4 +47,16 @@
 #define MAKO_EV_READY_EOF     4
 #define MAKO_EV_READY_ERR     8
 
+/* MakoSlabPool: 48 bytes (O(1) 64-slot bitmap slab allocator over static backing memory). */
+#define SLAB_BASE             0   /* u8* backing memory */
+#define SLAB_SLOT_SIZE        8   /* u64: 1 << slot_shift (8..=65536) */
+#define SLAB_SLOT_SHIFT       16  /* u64: 3..=16 */
+#define SLAB_CAP              24  /* u64: 1..=64 */
+#define SLAB_FREE_MASK        32  /* u64: bit i == 1 iff slot i is free */
+#define SLAB_IN_USE           40  /* u64: 0..=cap */
+#define SLAB_SIZE             48
+#define SLAB_MIN_SHIFT        3
+#define SLAB_MAX_SHIFT        16
+#define SLAB_MAX_CAP          64
+
 #endif /* MAKO_IO_DEFS_INC */
