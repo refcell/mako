@@ -16,8 +16,8 @@
 /* Maximum depth / nibbles in a 32-byte Keccak256 key trie. */
 #define MPT_MAX_NIBBLES  64
 
-/* WitnessEntry (48 bytes): fixed record inside arena-backed witness store. */
-#define WENT_SIZE        48
+/* WitnessEntry (64 bytes, cache-line aligned): fixed record inside witness store. */
+#define WENT_SIZE        64
 #define WENT_KEY         0
 #define WENT_OFF         32
 #define WENT_LEN         40
@@ -45,5 +45,15 @@
 #define MPT_NODE_VAL_LEN    24
 #define MPT_NODE_NIBBLES    32
 #define MPT_NODE_CHILDREN   96
+
+/* MptWalkState (80 bytes): cursor and output state for mako_mpt_step_node. */
+#define MPT_WALK_SIZE      80
+#define MPT_WALK_HASH      0
+#define MPT_WALK_PTR       32
+#define MPT_WALK_LEN       40
+#define MPT_WALK_CURSOR    48
+#define MPT_WALK_MODE      56
+#define MPT_WALK_VAL_PTR   64
+#define MPT_WALK_VAL_LEN   72
 
 #endif /* MAKO_PROOF_MPT_DEFS_INC */

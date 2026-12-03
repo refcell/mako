@@ -21,7 +21,7 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 ## Backlog
 - [x] `src/testing/prng.S` (SplitMix64 + xoshiro256**) + `bin/mako-{sim,bench,test}` + 100% Z3 proofs
 - [x] `src/proof/preimage/`: OP Stack Preimage Oracle key encoding (`key_type || hash[1..31]` for Local=1, Keccak256=2, GlobalGeneric=3, Sha256=4, Blob=5, Precompile=6) + hint/preimage streaming protocol (length-prefixed frames over `IoVtable`) + Z3 framing & bounds proofs
-- [ ] `src/proof/mpt/`: Fault-proof stateless MPT witness store & verification wrapper (preimage-backed account/storage/code lookup) + Z3 proofs
+- [x] `src/proof/mpt/`: Fault-proof stateless MPT witness store & verification wrapper (preimage-backed account/storage/code lookup) + Z3 proofs
 - [ ] `src/proof/client/`: Fault-proof stateless L2 state-transition program (`BootInfo` parsing -> L1 derivation -> L2 block execution -> output root `keccak256(0x00 || state_root || withdrawals_root || block_hash)` verification)
 - [ ] `src/proof/host/`: Preimage host server feeding hints & preimages to `client` (works offline in `mako-sim` and live against L1/L2 RPC)
 - [ ] `src/proof/proposer/` & `src/proof/challenger/`: L2 output-root proposer & fault dispute game bisect/claim state machine + Z3 game-tree invariant proofs
@@ -34,3 +34,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 ## Log
 - 2026-12-02: Bootstrap landed — `prng.S` (3 functions) and `bin/mako-{sim,bench,test}` 100% verified; `u256_add` measured at 1.25 ns/op.
 - 2026-12-02: `src/proof/preimage/` landed — 19 verified AArch64 functions (key codec, wire frames, IoVtable streaming hint/oracle client & server), 332 new SMT obligations UNSAT (100% coverage), unit+vector+fuzz tests passing.
+- 2026-12-02: `src/proof/mpt/` landed — 23 verified AArch64 functions (HP/nibble/RLP codecs, cache-aligned witness store, oracle-backed Keccak/code fetcher with hash check, full stateless Extension/Branch/Leaf MPT inclusion+exclusion+tamper verifier), 709 SMT obligations UNSAT (100% coverage), tests passing.
