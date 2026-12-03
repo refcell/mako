@@ -479,4 +479,44 @@
 #define BQ_ENTRIES                   1400
 #define BQ_SIZE                      7040
 
+/* Network upgrade deposit tx builders (Ecotone, Fjord, Isthmus, Jovian). */
+#define MAKO_UPGRADE_ECOTONE         0
+#define MAKO_UPGRADE_FJORD           1
+#define MAKO_UPGRADE_ISTHMUS         2
+#define MAKO_UPGRADE_JOVIAN          3
+#define MAKO_UPGRADE_COUNT           4
+#define MAKO_UPGRADE_TX_ECOTONE      6
+#define MAKO_UPGRADE_TX_FJORD        3
+#define MAKO_UPGRADE_TX_ISTHMUS      8
+#define MAKO_UPGRADE_TX_JOVIAN       5
+#define MAKO_UPGRADE_TX_TOTAL        22
+#define MAKO_UPGRADE_BIT_ECOTONE     1
+#define MAKO_UPGRADE_BIT_FJORD       2
+#define MAKO_UPGRADE_BIT_ISTHMUS     4
+#define MAKO_UPGRADE_BIT_JOVIAN      8
+#define MAKO_UPGRADE_DEPOSIT_DOMAIN  2
+#define MAKO_UPGRADE_CALLDATA_LEN    36
+#define MAKO_UPGRADE_MAX_INPUT_LEN   1048576
+
+#define MAKO_UPG_FROM_ZERO           0
+#define MAKO_UPG_FROM_DEPOSITOR      1
+#define MAKO_UPG_FROM_DEPLOYER       2
+#define MAKO_UPG_FROM_EXTRA          3
+#define MAKO_UPG_TO_CREATE           0
+#define MAKO_UPG_TO_PREDEPLOY        1
+#define MAKO_UPG_IN_BYTECODE         0
+#define MAKO_UPG_IN_UPGRADE_TO       1
+#define MAKO_UPG_IN_SELECTOR         2
+
+/* UpgradeDepositDesc (144 bytes, 8-byte aligned; self-contained upgrade TxDeposit). */
+#define UPG_DESC_SOURCE_HASH         0
+#define UPG_DESC_FROM                32
+#define UPG_DESC_HAS_TO              52
+#define UPG_DESC_TO                  56
+#define UPG_DESC_GAS_LIMIT           80
+#define UPG_DESC_INPUT_PTR           88
+#define UPG_DESC_INPUT_LEN           96
+#define UPG_DESC_DATA_INLINE         104
+#define UPG_DESC_SIZE                144
+
 #endif /* MAKO_CONSENSUS_INC */
