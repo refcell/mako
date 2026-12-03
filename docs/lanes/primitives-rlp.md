@@ -26,7 +26,7 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] Base Mainnet (8453), Base Sepolia (84532), and Devnet (901) chainspecs & hardfork activation tables (Bedrock, Regolith, Canyon, Delta, Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian, Denim 200 ms blocks) (`src/common/chains/`, `src/common/genesis/`)
 - [x] OP Stack L1 data fee calculators (Bedrock, Ecotone, Fjord FastLZ estimator, Isthmus/Jovian operator fee) (`src/common/consensus/l1_fee.S`)
 - [x] OP Stack deposit `source_hash` (domains 0..3) and EIP-155/2930/1559/4844/7702 transaction signing digests (`src/common/consensus/signing.S`)
-- [ ] EIP-2930 AccessList, EIP-4844 BlobVersionedHashes, and EIP-7702 AuthorizationTuple strict RLP codecs & gas counters (`src/common/consensus/access_list.S`)
+- [x] EIP-2930 AccessList, EIP-4844 BlobVersionedHashes, and EIP-7702 AuthorizationTuple strict RLP codecs & gas counters (`src/common/consensus/access_list.S`)
 - [ ] OP Stack L1 `SystemConfig` `ConfigUpdate` log decoder & validator (types 0..7: Batcher, GasConfig, GasLimit, Signer, EIP-1559, OperatorFee, MinBaseFee, DAFootprint) (`src/common/genesis/sysconfig.S`)
 - [ ] Depth-bounded recursive-free canonical RLP tree validator (`src/common/rlp/validate.S`) and `U512` core arithmetic (`src/common/primitives/u512.S`)
 - [ ] OP Stack / Base L2 predeploy address registry (`0x4200...`) and O(1) classifier (`src/common/consensus/predeploys.S`)
@@ -45,3 +45,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-02: Landed `src/common/{chains/chains,genesis/genesis}.S` (11 functions: Base Mainnet 8453, Sepolia 84532, Devnet 901/84538453 specs, Bedrock..Denim 200ms activation tables, Eth SpecId mapping, L1/L2 genesis anchors; 100% Z3 verified in 3.8s).
 - 2026-12-02: Landed `src/common/consensus/l1_fee.S` (12 functions: exact op-geth/base-ref Fjord FastLZ `flz_compress_len` + Bedrock/Ecotone/Fjord/Isthmus/Jovian L1 & operator fees; 100% Z3 verified, 243 obligations, all base-ref vectors passing). Completed Phase 1 backlog; extended Phase 2.
 - 2026-12-02: Landed `src/common/consensus/signing.S` (10 functions: deposit source_hash domains 0..3, EIP-155/2930/1559/4844/7702 tx signing hashes, EIP-7702 MAGIC=0x05 auth signing hash; 100% Z3 verified, 368 obligations in 30s).
+- 2026-12-03: Landed `src/common/consensus/access_list.S` (8 functions: EIP-2930 AccessList entry/keys/gas=2400a+1900k, EIP-4844 BlobVersionedHashes 0x01 validator + blob gas, EIP-7702 AuthTuple encode/decode/y_parity<=1 + gas=25000n; 100% Z3 verified, 285 obligations UNSAT).

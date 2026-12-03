@@ -238,4 +238,28 @@
 #define L1FEE_FLAGS              64
 #define L1FEE_FLAG_EMPTY_ECOTONE 1
 
+/* MakoAccessListEntry: 48 bytes — zero-copy EIP-2930 access-list entry. */
+#define AL_ENTRY_SIZE            48
+#define AL_ENTRY_ADDR            0
+#define AL_ENTRY_KEYS_PTR        24
+#define AL_ENTRY_KEYS_LEN        32
+#define AL_ENTRY_NUM_KEYS        40
+
+/* MakoAuthTuple: 144 bytes — EIP-7702 set-code authorization tuple. */
+#define AUTH_SIZE                144
+#define AUTH_CHAIN_ID            0
+#define AUTH_ADDR                32
+#define AUTH_NONCE               56
+#define AUTH_Y_PARITY            64
+#define AUTH_SIG_R               72
+#define AUTH_SIG_S               104
+
+/* EIP-2930 / EIP-4844 / EIP-7702 protocol constants. */
+#define MAKO_AL_ADDR_GAS         2400
+#define MAKO_AL_KEY_GAS          1900
+#define MAKO_BLOB_GAS_PER_BLOB   131072
+#define MAKO_BLOB_KZG_VERSION    1
+#define MAKO_AUTH_EMPTY_ACC_GAS  25000
+#define MAKO_AUTH_BASE_GAS       12500
+
 #endif /* MAKO_LAYOUT_INC */
