@@ -347,4 +347,35 @@
 #define MAKO_SEQ_ORIGIN_CURRENT      0
 #define MAKO_SEQ_ORIGIN_ADVANCED     1
 
+/* P2P unsafe L2 block gossip envelope, Snappy framing, and bounded peer scoring. */
+#define MAKO_P2P_MAX_GOSSIP_BYTES    10485760
+#define MAKO_P2P_SIG_LEN             65
+#define MAKO_P2P_MAX_FUTURE_SEC      5
+#define MAKO_P2P_MAX_PAST_SEC        60
+
+/* P2pEnvelopeView (24 bytes, 8-byte aligned; zero-copy pointers into decompressed frame). */
+#define P2PENV_SIG_PTR               0
+#define P2PENV_PAYLOAD_PTR           8
+#define P2PENV_PAYLOAD_LEN           16
+#define P2PENV_SIZE                  24
+
+/* Bounded PeerTable (32 peers x 48 bytes + 16-byte header = 1552 bytes; fixed-point x1000). */
+#define MAKO_PEER_CAP                32
+#define MAKO_PEER_GOSSIP_THRESH      (-10000)
+#define MAKO_PEER_GRAYLIST_THRESH    (-40000)
+#define MAKO_PEER_MAX_SCORE          34000
+#define MAKO_PEER_MIN_SCORE          (-1000000)
+
+#define PEER_ID                      0
+#define PEER_SCORE                   16
+#define PEER_INVALID_MSGS            24
+#define PEER_VALID_MSGS              32
+#define PEER_ACTIVE                  40
+#define PEER_ENTRY_SIZE              48
+
+#define PT_COUNT                     0
+#define PT_GRAYLISTED                8
+#define PT_ENTRIES                   16
+#define PT_SIZE                      1552
+
 #endif /* MAKO_CONSENSUS_INC */
