@@ -22,6 +22,7 @@ from obj_loader import load_object  # noqa: E402
 from spec_api import (  # noqa: E402
     LoopInvariant,
     ProofSpec,
+    _abstract_selects_norm,
     _try_qflia_unsat,
     assert_only_modified,
     check_contract_cycles,
@@ -870,6 +871,22 @@ def run_soundness_suite(td: Path | None = None) -> int:
     )
     if not _try_qflia_unsat(nm_ok, timeout_ms=500, allow_nia=True):
         raise AssertionError("QF_NIA failed to prove valid bounded nonlinear BMUL inequality")
+    n += 1
+
+    # 54. Z3 AST get_id() refcount recycling must never alias distinct Select indices.
+    rc_m = z3.Array("rc_mem", z3.BitVecSort(64), z3.BitVecSort(8))
+    rc_a, rc_b = z3.BitVecs("rc_a rc_b", 64)
+    rc_sels = [z3.Select(rc_m, rc_a + z3.BitVecVal(i, 64) + rc_b) for i in range(32)]
+    rc_false = z3.Implies(
+        z3.And(*[rc_sels[i] == z3.BitVecVal(i & 0xFF, 8) for i in range(31)]),
+        rc_sels[31] == z3.BitVecVal(0, 8),
+    )
+    rc_sv = z3.SolverFor("QF_BV")
+    rc_sv.add(z3.Not(_abstract_selects_norm(rc_false)))
+    if rc_sv.check() != z3.sat:
+        raise AssertionError("soundness failure: AST get_id() recycling aliased Select in norm")
+    if _try_qflia_unsat(rc_false, timeout_ms=500, allow_nia=True):
+        raise AssertionError("soundness failure: AST get_id() recycling aliased Select in qflia")
     n += 1
 
     return n

@@ -623,6 +623,7 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
     """Sound over-approximation: abstract Select & array-taking UFs to fresh BV/Bool."""
     cache: Dict[int, z3.ExprRef] = {}
     sel_map: Dict[Tuple[object, ...], z3.ExprRef] = {}
+    keep: List[z3.ExprRef] = []
 
     def _rec(n: z3.ExprRef) -> z3.ExprRef:
         nid = n.get_id()
@@ -634,6 +635,8 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
             if dk == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
                 arr = _rec(n.arg(0))
                 idx = z3.simplify(_rec(n.arg(1)))
+                keep.append(arr)
+                keep.append(idx)
                 skey: Tuple[object, ...] = ("sel", arr.get_id(), idx.get_id())
                 vf = sel_map.get(skey)
                 if vf is None:
@@ -648,9 +651,11 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
                 and any(z3.is_array(c) for c in ch)
                 and (z3.is_bv_sort(n.sort()) or z3.is_bool(n))
             ):
-                norm_ids = tuple(
-                    (_rec(c) if z3.is_array(c) else z3.simplify(_rec(c))).get_id() for c in ch
+                norm_exprs = tuple(
+                    _rec(c) if z3.is_array(c) else z3.simplify(_rec(c)) for c in ch
                 )
+                keep.extend(norm_exprs)
+                norm_ids = tuple(e.get_id() for e in norm_exprs)
                 ukey: Tuple[object, ...] = ("uf", n.decl().get_id(), norm_ids)
                 uv = sel_map.get(ukey)
                 if uv is None:
@@ -686,6 +691,7 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
     bounds: List[z3.BoolRef] = []
     cache: Dict[int, z3.ExprRef] = {}
     has_nia = [False]
+    keep: List[z3.ExprRef] = []
 
     def _fresh_int(key: Tuple[object, ...], width: int) -> z3.ArithRef:
         iv = vars_map.get(key)
@@ -721,7 +727,9 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
         k = n.decl().kind()
         ch = n.children()
         if k == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
-            skey = ("sel", ch[0].get_id(), z3.simplify(ch[1]).get_id())
+            idx_s = z3.simplify(ch[1])
+            keep.append(idx_s)
+            skey = ("sel", ch[0].get_id(), idx_s.get_id())
             res = _fresh_int(skey, n.sort().size())
         elif (
             k == z3.Z3_OP_UNINTERPRETED
@@ -729,7 +737,9 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
             and (z3.is_bv_sort(n.sort()) or z3.is_bool(n))
         ):
             if any(z3.is_array(c) for c in ch):
-                norm = tuple((c if z3.is_array(c) else z3.simplify(c)).get_id() for c in ch)
+                norm_exprs = tuple(c if z3.is_array(c) else z3.simplify(c) for c in ch)
+                keep.extend(norm_exprs)
+                norm = tuple(e.get_id() for e in norm_exprs)
                 ukey: Tuple[object, ...] = ("ufa", n.decl().get_id(), norm)
                 if z3.is_bool(n):
                     bv = vars_map.get(ukey)

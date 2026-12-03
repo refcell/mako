@@ -223,8 +223,8 @@ FN_BEGIN mako_p2p_ssz_encode_txs
     str     w25, [x19, x24, lsl #2]
     add     x4, x21, x24, lsl #4
     ldp     x1, x26, [x4, #0]               /* tx_ptr, tx_len */
-    add     x5, x25, x26
-    cmp     x5, x23
+    sub     x5, x23, x25
+    cmp     x26, x5
     b.hi    .Lset_bnd
     cbz     x26, .Lset_next
     add     x0, x19, x25

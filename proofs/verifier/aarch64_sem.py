@@ -83,9 +83,14 @@ _DisjIndex = Tuple[
     Dict[Tuple[int, int], List[_DisjPair]],
     Dict[int, z3.BitVecRef],
     z3.Solver,
-    Dict[Tuple[int, int, int, int], bool],
+    Dict[Tuple[int, int, int, int], Tuple[z3.ExprRef, Optional[z3.ExprRef], bool]],
 ]
-_DisjEntry = Tuple[z3.Solver, Dict[Tuple[int, int, int, int], bool], _DisjIndex]
+_DisjEntry = Tuple[
+    z3.Solver,
+    Dict[Tuple[int, int, int, int], Tuple[z3.ExprRef, z3.ExprRef, bool]],
+    _DisjIndex,
+    Tuple[Tuple[z3.BoolRef, ...], Tuple[z3.BoolRef, ...]],
+]
 _DISJOINT_SOLVER_CACHE: Dict[Tuple[int, ...], _DisjEntry] = {}
 _DISJOINT_BSEL_SOLVER_CACHE: Dict[Tuple[int, ...], z3.Solver] = {}
 _BASE_SEL_BV: Dict[Tuple[int, int], Tuple[z3.ExprRef, z3.ExprRef, z3.BitVecRef]] = {}
@@ -456,7 +461,7 @@ def _in_span_offset(
     lo: int,
     hi: _HiBound,
     s_idx: z3.Solver,
-    span_memo: Dict[Tuple[int, int, int, int], bool],
+    span_memo: Dict[Tuple[int, int, int, int], Tuple[z3.ExprRef, Optional[z3.ExprRef], bool]],
 ) -> bool:
     if isinstance(hi, int):
         if off_c is not None:
@@ -466,13 +471,15 @@ def _in_span_offset(
         key = (off_sym.get_id(), length, lo, hi)
         cached = span_memo.get(key)
         if cached is not None:
-            return cached
+            return cached[2]
         shifted = z3.simplify(off_sym - bv64(lo)) if lo != 0 else off_sym
         s_idx.push()
         s_idx.add(z3.UGT(shifted, bv64((hi - lo) - length)))
         ok = s_idx.check() == z3.unsat
         s_idx.pop()
-        span_memo[key] = ok
+        if len(span_memo) >= 4096:
+            span_memo.clear()
+        span_memo[key] = (off_sym, None, ok)
         return ok
     # Symbolic upper bound `hi: BitVecRef` with lo == 0.
     if lo != 0:
@@ -483,12 +490,14 @@ def _in_span_offset(
     key = (off_bv.get_id(), length, -1, hi.get_id())
     cached = span_memo.get(key)
     if cached is not None:
-        return cached
+        return cached[2]
     s_idx.push()
     s_idx.add(z3.Or(z3.ULT(hi, bv64(length)), z3.UGT(off_bv, hi - bv64(length))))
     ok = s_idx.check() == z3.unsat
     s_idx.pop()
-    span_memo[key] = ok
+    if len(span_memo) >= 4096:
+        span_memo.clear()
+    span_memo[key] = (off_bv, hi, ok)
     return ok
 
 
@@ -547,22 +556,26 @@ def _ranges_disjoint(
             _DISJOINT_BSEL_SOLVER_CACHE.clear()
         s = z3.SolverFor("QF_BV")
         s.add(*bv_conds)
-        entry = (s, {}, _build_disjoint_index(bv_conds, ic))
+        entry = (s, {}, _build_disjoint_index(bv_conds, ic), (bv_conds, ic))
         _DISJOINT_SOLVER_CACHE[bvc_key] = entry
-    s, res_memo, disj_idx = entry
+    s, res_memo, disj_idx, _ = entry
     q_key = (a1.get_id(), l1, a2.get_id(), l2)
     cached = res_memo.get(q_key)
     if cached is not None:
-        return cached
+        return cached[2]
     qa1 = _abstract_base_selects(a1) if _has_array(a1) else a1
     qa2 = _abstract_base_selects(a2) if _has_array(a2) else a2
     if qa1 is None or qa2 is None:
-        res_memo[q_key] = False
+        if len(res_memo) >= 4096:
+            res_memo.clear()
+        res_memo[q_key] = (a1, a2, False)
         return False
     qa1_bv: z3.BitVecRef = qa1  # type: ignore[assignment]
     qa2_bv: z3.BitVecRef = qa2  # type: ignore[assignment]
     if _fast_interval_disjoint(qa1_bv, l1, qa2_bv, l2, disj_idx):
-        res_memo[q_key] = True
+        if len(res_memo) >= 4096:
+            res_memo.clear()
+        res_memo[q_key] = (a1, a2, True)
         return True
     used_bsel = qa1_bv.get_id() != a1.get_id() or qa2_bv.get_id() != a2.get_id()
     q_diff = z3.simplify(qa1_bv - qa2_bv) if used_bsel else diff
@@ -588,7 +601,9 @@ def _ranges_disjoint(
         sb.add(overlap)
         disj = sb.check() == z3.unsat
         sb.pop()
-    res_memo[q_key] = disj
+    if len(res_memo) >= 4096:
+        res_memo.clear()
+    res_memo[q_key] = (a1, a2, disj)
     return disj
 
 

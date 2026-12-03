@@ -322,6 +322,7 @@ def _inv_find_match(e: SymState, st: SymState) -> z3.BoolRef:
         st.regs[20] == e.regs[1],
         st.regs[21] == e.regs[2],
         z3.ULE(e.regs[1], bv64(_MAX_BLOBS)),
+        load_le(e.mem, e.regs[2], 1) == z3.BitVecVal(_KZG_VER, 8),
         z3.ULE(idx, e.regs[1]),
         st.regs[23] == e.regs[0] + idx * bv64(_BSIDE_SIZE),
         load_le(st.mem, sp_f + bv64(0), 8) == e.regs[29],

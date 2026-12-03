@@ -587,6 +587,7 @@ def _set_inv(e: SymState, st: SymState) -> z3.BoolRef:
         st.regs[20] == e.regs[1],
         st.regs[21] == e.regs[2],
         st.regs[22] == e.regs[3],
+        st.regs[22] != bv64(0),
         z3.ULE(st.regs[22], bv64(_MAX_TXS)),
         z3.ULE(st.regs[23], st.regs[20]),
         z3.ULE(st.regs[23], bv64(_MAX_GOSSIP)),
