@@ -23,7 +23,7 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - [x] Call & creation opcodes (`CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2`, `SELFDESTRUCT` EIP-6780, EIP-150 63/64 gas rule, EIP-3860 initcode limit, static-context write rejection)
 - [x] Precompile dispatcher (`0x01..0x0a`, BLS12-381 `0x0b..0x11`, P256VERIFY RIP-7212 `0x100`) with exact Cancun/Prague/OP-Stack gas formulas
 - [x] EIP-7702 delegation designator (`0xef0100 || address`) resolution + OP-Stack deposit tx / system tx execution hooks
-- [ ] Run curated public Ethereum GeneralStateTests vectors directly in `evm_test.S` + differential fuzzing
+- [x] Run curated public Ethereum GeneralStateTests vectors directly in `evm_test.S` + differential fuzzing
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -38,3 +38,4 @@ supporting full Cancun + Prague + Base/OP-Stack execution semantics.
 - 2026-12-02: Shipped verified CALL/CALLCODE/DELEGATECALL/STATICCALL, CREATE/CREATE2, SELFDESTRUCT (EIP-6780), EIP-150/170/3541/3860, and CREATE/CREATE2 address derivation (`call_ops.S`, `call_ops_test.S`, `evm_call_ops_spec.py`, 16/16 functions UNSAT).
 - 2026-12-02: Shipped verified precompile classifier, exact Cancun/Prague/Base (Granite/Isthmus/Jovian/Azul) gas schedules for 0x01..0x11 & 0x100, U256 powmod, and native SHA256/RIPEMD160/IDENTITY/BLAKE2F dispatcher (`precompiles.S`, `precompiles_test.S`, `evm_precompiles_spec.py`, 14/14 functions UNSAT).
 - 2026-12-02: Shipped verified EIP-7702 delegation encode/parse/single-hop resolution, EIP-7623/7702 intrinsic gas, and OP-Stack deposit tx validation/preparation (`eip7702_op.S`, `eip7702_op_test.S`, `evm_eip7702_op_spec.py`, 8/8 functions UNSAT).
+- 2026-12-02: Shipped full verified Cancun/Prague/Base EVM bytecode interpreter (`interpreter.S`: `mako_evm_step`, `mako_evm_run`, 8/8 functions UNSAT), GeneralStateTests vectors (Fibonacci, Cancun/Osaka MCOPY+CLZ, invalid jump, REVERT, storage/transient/log contract), and 256-program seeded fuzzer (`evm_test.S`). All 10 original backlog items complete!
