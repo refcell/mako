@@ -50,4 +50,24 @@
 #define URL_QUERY_LEN         56  /* u64 */
 #define URL_SIZE              64
 
+/* Deterministic token-bucket rate limiter & LRU peer quota table. */
+#define RL_MAX_CAP_LO         0x0000
+#define RL_MAX_CAP_HI         0x0100    /* RL_MAX_CAP = 1 << 40 via lsl #40 */
+#define RL_MAX_PEERS          64
+
+/* MakoTokenBucket: 48 bytes. */
+#define RL_CAP                0
+#define RL_REFILL_AMT         8
+#define RL_INTERVAL_MS        16
+#define RL_TOKENS             24
+#define RL_LAST_MS            32
+#define RL_DENIED             40
+#define RL_BUCKET_SIZE        48
+
+/* MakoPeerQuotaEntry: 64 bytes (16B header + 48B embedded MakoTokenBucket). */
+#define RL_PEER_KEY           0
+#define RL_PEER_IN_USE        8
+#define RL_PEER_BUCKET        16
+#define RL_PEER_SIZE          64
+
 #endif /* MAKO_NET_DEFS_INC */
