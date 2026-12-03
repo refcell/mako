@@ -292,6 +292,8 @@ def _pc_call_handler(
         "mako_bls_g2add_precompile",
         "mako_bls_g2msm_precompile",
         "mako_bls_pairing_precompile",
+        "mako_bls_map_fp_to_g1_precompile",
+        "mako_bls_map_fp2_to_g2_precompile",
     ):
         clobber_caller_saved(st, f"bn_{st.steps}")
         ret = z3.BitVec(f"bn_r_{st.steps}", 64)
@@ -303,6 +305,7 @@ def _pc_call_handler(
         "mako_evm_precompile_pair_bls",
         "mako_evm_precompile_basic",
         "mako_evm_precompile_kzg_g2",
+        "mako_evm_precompile_bls_map",
     ):
         check_mem_access(st, st.regs[0], 64, False, obligations, f"pbn_r_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 8, True, obligations, f"pbn_o_0x{st.pc:x}")
@@ -530,6 +533,21 @@ register_spec(ProofSpec(
 
 register_spec(ProofSpec(
     name="mako_evm_precompile_kzg_g2",
+    setup=lambda st: st.regions.extend([
+        MemRegion("req", st.regs[0], bv64(64), writable=False),
+        MemRegion("out_len", st.regs[1], bv64(8), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], 64, st.regs[1], 8),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_BOUNDS),
+        r.regs[0] == bv64(-15),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_bls_map",
     setup=lambda st: st.regions.extend([
         MemRegion("req", st.regs[0], bv64(64), writable=False),
         MemRegion("out_len", st.regs[1], bv64(8), writable=True),

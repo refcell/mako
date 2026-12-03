@@ -866,6 +866,51 @@ FN_BEGIN mako_evm_precompile_kzg_g2
     ret
 FN_END mako_evm_precompile_kzg_g2
 
+/* i64 mako_evm_precompile_bls_map(const EvmPrecompileReq *req, u64 *out_len_out).
+ * Native EIP-2537 0x10 (MAP_FP_TO_G1, 128B out) and 0x11 (MAP_FP2_TO_G2, 256B out). */
+FN_BEGIN mako_evm_precompile_bls_map
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, xzr, [sp, #32]
+    mov     x19, x0                          // req
+    mov     x20, x1                          // out_len_out
+    ldr     x3, [x19, #EVM_PC_ID]
+    mov     x21, #128                        // 128B for MAP_FP_TO_G1 (0x10)
+    mov     x4, #256                         // 256B for MAP_FP2_TO_G2 (0x11)
+    cmp     x3, #0x11
+    csel    x21, x4, x21, eq
+    ldr     x2, [x19, #EVM_PC_OUT_CAP]
+    cmp     x2, x21
+    b.lo    .Lpbm_bounds
+    ldr     x0, [x19, #EVM_PC_OUT_PTR]
+    ldr     x1, [x19, #EVM_PC_IN_PTR]
+    ldr     x2, [x19, #EVM_PC_IN_LEN]
+    cmp     x3, #0x11
+    b.eq    .Lpbm_g2
+    bl      SYM(mako_bls_map_fp_to_g1_precompile)
+    b       .Lpbm_chk
+.Lpbm_g2:
+    bl      SYM(mako_bls_map_fp2_to_g2_precompile)
+.Lpbm_chk:
+    cbnz    x0, .Lpbm_done
+    mov     x1, x21
+    mov     x2, x20
+    ldp     x21, xzr, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    str     x1, [x2]
+    mov     x0, #MAKO_OK
+    ret
+.Lpbm_bounds:
+    mov     x0, #MAKO_ERR_BOUNDS
+.Lpbm_done:
+    ldp     x21, xzr, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_evm_precompile_bls_map
+
 /* void mako_evm_modexp_load_u256(U256 *dst, const u8 *in, u64 in_len, u64 off, u64 n).
  * Reads n <= 32 BE bytes from in[off..] (right-zero-padded past in_len) into LE U256. */
 FN_BEGIN mako_evm_modexp_load_u256
@@ -1107,7 +1152,7 @@ FN_BEGIN mako_evm_precompile_basic
 FN_END mako_evm_precompile_basic
 
 /* i64 mako_evm_precompile_exec_native(const EvmPrecompileReq *req, u64 *out_len_out).
- * Dispatches all 15 native verified precompiles: 0x01..0x0f. */
+ * Dispatches all 17 native verified precompiles: 0x01..0x11. */
 FN_BEGIN mako_evm_precompile_exec_native
     stp     x29, x30, [sp, #-32]!
     mov     x29, sp
@@ -1142,6 +1187,10 @@ FN_BEGIN mako_evm_precompile_exec_native
     b.eq    .Lpn_kg2
     cmp     x2, #0x0f
     b.eq    .Lpn_kg2
+    cmp     x2, #0x10
+    b.eq    .Lpn_bmap
+    cmp     x2, #0x11
+    b.eq    .Lpn_bmap
     mov     x0, #MAKO_ERR_UNSUPPORTED
     b       .Lpn_done
 .Lpn_ecrec:
@@ -1161,6 +1210,9 @@ FN_BEGIN mako_evm_precompile_exec_native
     b       .Lpn_done
 .Lpn_kg2:
     bl      SYM(mako_evm_precompile_kzg_g2)
+    b       .Lpn_done
+.Lpn_bmap:
+    bl      SYM(mako_evm_precompile_bls_map)
 .Lpn_done:
     ldp     x29, x30, [sp], #32
     ret
