@@ -498,6 +498,7 @@ FN_BEGIN mako_bench_run_all
     bl      SYM(mako_bench_run_core)
     bl      SYM(mako_bench_run_stack)
     bl      SYM(mako_bench_run_full)
+    bl      SYM(mako_bench_run_phase3)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_bench_run_all
