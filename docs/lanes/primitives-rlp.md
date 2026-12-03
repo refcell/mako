@@ -19,7 +19,7 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - [x] `U256` full multiplication (`mako_u256_mul`, `mako_u256_mul_wide` -> `U512`) using `MUL`/`UMULH` + 100% Z3 proofs
 - [x] `U256` unsigned & signed division/modulo (`mako_u256_udivmod`, `mako_u256_sdivmod`), `addmod`, `mulmod`, `exp`, `signextend`, `byte`
 - [x] `B256`, `Address`, `Bytes` slice helpers: constant-time compare, zero check, hex encode/decode (0x-prefixed + EIP-55 checksum)
-- [ ] Canonical RLP encoder (`src/common/rlp/encode.S`): single byte, short/long string, short/long list, `u64`, `U256`, `Address`, `B256` + bijection proofs
+- [x] Canonical RLP encoder (`src/common/rlp/encode.S`): single byte, short/long string, short/long list, `u64`, `U256`, `Address`, `B256` + bijection proofs
 - [ ] Canonical RLP decoder (`src/common/rlp/decode.S`): zero-copy header parser, strict canonicality enforcement, `u64`/`U256`/bytes/list cursor + round-trip proofs + seeded fuzz
 - [ ] OP Stack & Ethereum transaction codecs (`src/common/consensus/tx.S`): Legacy (`0x00`), EIP-2930 (`0x01`), EIP-1559 (`0x02`), EIP-4844 (`0x03`), EIP-7702 (`0x04`), OP Deposit (`0x7e`)
 - [ ] Block header, receipt, log, withdrawal, and 2048-bit logs bloom encoder/decoder (`src/common/consensus/header.S`, `receipt.S`, `bloom.S`)
@@ -32,3 +32,4 @@ receipts, logs, and Base chain configs (200 ms subsecond blocks, no flashblocks)
 - 2026-12-02: Landed `u256_mul.S` (`mako_u64_mul128`, `mako_u256_mul_u64`, `mako_u512_add_u320`, `mako_u256_mul_wide`, `mako_u256_mul`; 100% Z3 verified, vectors + 2048-iter ring fuzz).
 - 2026-12-02: Landed `u256_arith.S` (10 functions: neg, byte, signextend, div_step, udivmod, sdivmod, addmod, u512_rem_u256, mulmod, exp; 100% Z3 verified, Yellow Paper vectors + 512-iter Euclidean fuzz).
 - 2026-12-02: Landed `bytes.S` (18 functions: B256/Address/Bytes eq, is_zero, cmp, copy, zero, hex encode/decode, EIP-55 encode+verify using mako_keccak256; 100% Z3 verified, official EIP-55 vectors + 512-iter fuzz).
+- 2026-12-02: Landed `src/common/rlp/encode.S` (14 functions: be_u64, header, list_header, u64, u256, addr, b256, bytes, list + length helpers; 100% Z3 bijection/canonicality verified, Yellow Paper vectors + 1024-iter fuzz).
