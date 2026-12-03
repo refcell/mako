@@ -40,4 +40,12 @@
 #define CLICB_DERIVE          8
 #define CLICB_EXEC            16
 
+/* MakoRootSampler (40 bytes): intermediate output-root checkpoint sampler. */
+#define SAMP_SIZE      40
+#define SAMP_INTERVAL  0
+#define SAMP_BLOCKS    8
+#define SAMP_ROOTS_PTR 16
+#define SAMP_ROOTS_CAP 24
+#define SAMP_ROOTS_LEN 32
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
