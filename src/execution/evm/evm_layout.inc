@@ -444,4 +444,32 @@
 #define EVM_TXO_OP_FEE_WEI        120
 #define EVM_TXO_BLOOM             128
 
+/* System contract constants (EIP-4788 / EIP-2935 ring window = 8191). */
+#define EVM_SYS_RING_WINDOW       8191
+
+/* EvmBlockReq (128B): block execution request for mako_evm_exec_block. */
+#define EVM_BREQ_SIZE             128
+#define EVM_BREQ_SPEC_ID          0
+#define EVM_BREQ_HAS_BEACON       8
+#define EVM_BREQ_HAS_PARENT_HASH  16
+#define EVM_BREQ_BEACON_ROOT      24
+#define EVM_BREQ_PARENT_HASH      56
+#define EVM_BREQ_TXS_PTR          88
+#define EVM_BREQ_TX_COUNT         96
+#define EVM_BREQ_RECEIPTS_PTR     104
+#define EVM_BREQ_L1_FEE_OUT       112
+#define EVM_BREQ_RESERVED         120
+
+/* EvmBlockRes (320B): cumulative block execution outcome and LogsBloom. */
+#define EVM_BRES_SIZE             320
+#define EVM_BRES_TXS_EXECUTED     0
+#define EVM_BRES_GAS_USED         8
+#define EVM_BRES_DA_FOOTPRINT     16
+#define EVM_BRES_TOTAL_LOGS       24
+#define EVM_BRES_BEACON_APPLIED   32
+#define EVM_BRES_EIP2935_APPLIED  40
+#define EVM_BRES_L1INFO_APPLIED   48
+#define EVM_BRES_RESERVED         56
+#define EVM_BRES_BLOOM            64
+
 #endif /* MAKO_EVM_LAYOUT_INC */
