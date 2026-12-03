@@ -65,4 +65,8 @@
 #define WS_HDR_LEN            40  /* u64: wire header length 2..=14 */
 #define WS_HDR_SIZE           48
 
+/* RFC 9112 §7.1 Transfer-Encoding: chunked limits. */
+#define HTTP_CHUNK_MAX_EXT    256
+#define HTTP_MAX_CHUNKS       4096
+
 #endif /* MAKO_HTTP_DEFS_INC */
