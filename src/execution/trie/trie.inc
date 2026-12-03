@@ -242,4 +242,42 @@
 #define TCUR_SIZE              64
 
 
+/* Versioned AccountTrieHistory / StorageTrieHistory entry (1024B = 1 << 10, 16B aligned):
+ *   +0:   u64 block_number      (monotonically non-decreasing across appends)
+ *   +8:   u64 path_len          (0..64 unpacked nibbles)
+ *   +16:  u64 flags             (bit 0: LIVE=1, bit 1: STORAGE=2, bit 2: DELETED=4)
+ *   +24:  u64 reserved          (0)
+ *   +32:  u8  addr_hash[32]     (zero for AccountTrieHistory, keccak(addr) for StorageTrieHistory)
+ *   +64:  u8  path[64]          (unpacked nibbles 0..15)
+ *   +128: MakoBranchCompact node (576 bytes -> ends at 704, padded to 1024)
+ */
+#define THIST_ENT_BLOCK        0
+#define THIST_ENT_PLEN         8
+#define THIST_ENT_FLAGS        16
+#define THIST_ENT_ADDR         32
+#define THIST_ENT_PATH         64
+#define THIST_ENT_NODE         128
+#define THIST_ENT_F_LIVE       1
+#define THIST_ENT_F_STORAGE    2
+#define THIST_ENT_F_DELETED    4
+#define THIST_ENT_SHIFT        10
+#define THIST_ENT_SIZE         1024
+#define THIST_VER_HDR          8
+#define THIST_VER_MAX          558
+
+/* Versioned BranchNodeCompact history store header (64 bytes, 16-byte aligned):
+ *   +0:  MakoTrieHistEntry *entries   +8:  u64 cap            +16: u64 len
+ *   +24: u64 earliest_block           +32: u64 latest_block   +40: u64 has_window
+ *   +48: u64 total_pruned             +56: u64 reserved
+ */
+#define THIST_ENTRIES          0
+#define THIST_CAP              8
+#define THIST_LEN              16
+#define THIST_EARLIEST         24
+#define THIST_LATEST           32
+#define THIST_HAS_WIN          40
+#define THIST_PRUNED           48
+#define THIST_SIZE             64
+
+
 #endif /* MAKO_TRIE_INC */
