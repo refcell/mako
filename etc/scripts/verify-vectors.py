@@ -11,6 +11,7 @@ import platform
 import subprocess
 import sys
 import zlib
+import struct
 from pathlib import Path
 from typing import Any, List, Tuple
 
@@ -510,6 +511,469 @@ def _run_eip4844_and_2935_vectors(lib: ctypes.CDLL) -> Tuple[int, int]:
     return n_4844, n_2935
 
 
+def _fp2_add(p: int, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[int, int]:
+    return ((a[0] + b[0]) % p, (a[1] + b[1]) % p)
+
+
+def _fp2_sub(p: int, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[int, int]:
+    return ((a[0] - b[0]) % p, (a[1] - b[1]) % p)
+
+
+def _fp2_mul(p: int, a: Tuple[int, int], b: Tuple[int, int]) -> Tuple[int, int]:
+    return ((a[0] * b[0] - a[1] * b[1]) % p, (a[0] * b[1] + a[1] * b[0]) % p)
+
+
+def _fp2_inv(p: int, a: Tuple[int, int]) -> Tuple[int, int]:
+    n_inv = pow((a[0] * a[0] + a[1] * a[1]) % p, p - 2, p)
+    return ((a[0] * n_inv) % p, (-a[1] * n_inv) % p)
+
+
+def _g2_add(
+    p: int,
+    a: Tuple[Tuple[int, int], Tuple[int, int]] | None,
+    b: Tuple[Tuple[int, int], Tuple[int, int]] | None,
+) -> Tuple[Tuple[int, int], Tuple[int, int]] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    x1, y1 = a
+    x2, y2 = b
+    if x1 == x2:
+        if _fp2_add(p, y1, y2) == (0, 0):
+            return None
+        num = _fp2_mul(p, (3, 0), _fp2_mul(p, x1, x1))
+        den = _fp2_mul(p, (2, 0), y1)
+        lam = _fp2_mul(p, num, _fp2_inv(p, den))
+    else:
+        lam = _fp2_mul(p, _fp2_sub(p, y2, y1), _fp2_inv(p, _fp2_sub(p, x2, x1)))
+    x3 = _fp2_sub(p, _fp2_sub(p, _fp2_mul(p, lam, lam), x1), x2)
+    y3 = _fp2_sub(p, _fp2_mul(p, lam, _fp2_sub(p, x1, x3)), y1)
+    return (x3, y3)
+
+
+def _g2_mul(
+    p: int,
+    pt: Tuple[Tuple[int, int], Tuple[int, int]] | None,
+    k: int,
+) -> Tuple[Tuple[int, int], Tuple[int, int]] | None:
+    acc, cur = None, pt
+    while k > 0:
+        if k & 1:
+            acc = _g2_add(p, acc, cur)
+        cur = _g2_add(p, cur, cur)
+        k >>= 1
+    return acc
+
+
+def _run_eip2537_phase4_vectors(lib: ctypes.CDLL) -> int:
+    """Official EIP-2537 BLS12-381 G2ADD (0x0d), G2MSM (0x0e), PAIRING (0x0f), MAP (0x10/0x11)."""
+    p = int(
+        "1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f624"
+        "1eabfffeb153ffffb9feffffffffaaab",
+        16,
+    )
+    r = 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001
+    g1 = (
+        int(
+            "17f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac58"
+            "6c55e83ff97a1aeffb3af00adb22c6bb",
+            16,
+        ),
+        int(
+            "08b3f481e3aaa0f1a09e30ed741d8ae4fcf5e095d5d00af600db18cb2c04b3ed"
+            "d03cc744a2888ae40caa232946c5e7e1",
+            16,
+        ),
+    )
+    g2 = (
+        (
+            int(
+                "024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d177"
+                "0bac0326a805bbefd48056c8c121bdb8",
+                16,
+            ),
+            int(
+                "13e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049"
+                "334cf11213945d57e5ac7d055d042b7e",
+                16,
+            ),
+        ),
+        (
+            int(
+                "0ce5d527727d6e118cc9cdc6da2e351aadfd9baa8cbdd3a76d429a695160d12c"
+                "923ac9cc3baca289e193548608b82801",
+                16,
+            ),
+            int(
+                "0606c4a02ea734cc32acd2b02bc28b99cb3e287e85a763af267492ab572e99ab"
+                "3f370d275cec1da1aaa9075ff05f79be",
+                16,
+            ),
+        ),
+    )
+
+    def enc_g1(pt: Tuple[int, int] | None) -> bytes:
+        if pt is None:
+            return bytes(128)
+        return bytes(16) + pt[0].to_bytes(48, "big") + bytes(16) + pt[1].to_bytes(48, "big")
+
+    def enc_g2(pt: Tuple[Tuple[int, int], Tuple[int, int]] | None) -> bytes:
+        if pt is None:
+            return bytes(256)
+        (x0, x1), (y0, y1) = pt
+        return b"".join(bytes(16) + c.to_bytes(48, "big") for c in (x0, x1, y0, y1))
+
+    checked = 0
+    out256 = (ctypes.c_uint8 * 256)()
+    out128 = (ctypes.c_uint8 * 128)()
+    out32 = (ctypes.c_uint8 * 32)()
+
+    for k1, k2 in ((0, 1), (1, 1), (1, r - 1), (2, 3)):
+        p1, p2 = _g2_mul(p, g2, k1), _g2_mul(p, g2, k2)
+        inp = enc_g2(p1) + enc_g2(p2)
+        ibuf = (ctypes.c_uint8 * 512).from_buffer_copy(inp)
+        rc = lib.mako_bls_g2add_precompile(out256, ibuf, 512)
+        if rc != 0 or bytes(out256) != enc_g2(_g2_add(p, p1, p2)):
+            raise AssertionError(f"BLS G2 add ({k1},{k2}) failed: rc={rc}")
+        checked += 1
+    bad_g2 = b"\x01" + enc_g2(g2)[1:] + enc_g2(g2)
+    bbuf = (ctypes.c_uint8 * 512).from_buffer_copy(bad_g2)
+    if lib.mako_bls_g2add_precompile(out256, bbuf, 512) == 0:
+        raise AssertionError("BLS G2 add accepted non-zero padding")
+    checked += 1
+
+    for idx, (terms, exp) in enumerate([
+        ([(g2, 1)], g2),
+        ([(g2, 5)], _g2_mul(p, g2, 5)),
+        ([(g2, 3), (_g2_mul(p, g2, 2), 4)], _g2_mul(p, g2, 11)),
+        ([(g2, r)], None),
+    ]):
+        inp = b"".join(enc_g2(pt) + sc.to_bytes(32, "big") for pt, sc in terms)
+        ibuf = (ctypes.c_uint8 * len(inp)).from_buffer_copy(inp)
+        rc = lib.mako_bls_g2msm_precompile(out256, ibuf, len(inp))
+        if rc != 0 or bytes(out256) != enc_g2(exp):
+            raise AssertionError(f"BLS G2 MSM case {idx} failed: rc={rc}")
+        checked += 1
+    if lib.mako_bls_g2msm_precompile(out256, (ctypes.c_uint8 * 287)(), 287) == 0:
+        raise AssertionError("BLS G2 MSM accepted bad length")
+    checked += 1
+
+    one32, zero32 = bytes(31) + b"\x01", bytes(32)
+    pair_cases = [
+        (enc_g1(g1) + enc_g2(g2) + enc_g1(_ec_mul(p, g1, r - 1)) + enc_g2(g2), one32),
+        (
+            enc_g1(_ec_mul(p, g1, 3)) + enc_g2(_g2_mul(p, g2, 5))
+            + enc_g1(_ec_mul(p, g1, r - 15)) + enc_g2(g2),
+            one32,
+        ),
+        (enc_g1(g1) + enc_g2(g2), zero32),
+        (enc_g1(None) + enc_g2(g2), one32),
+    ]
+    for idx, (inp, exp) in enumerate(pair_cases):
+        ibuf = (ctypes.c_uint8 * len(inp)).from_buffer_copy(inp)
+        rc = lib.mako_bls_pairing_precompile(out32, ibuf, len(inp))
+        if rc != 0 or bytes(out32) != exp:
+            raise AssertionError(f"BLS pairing case {idx} failed: rc={rc}")
+        checked += 1
+    for blen in (0, 383):
+        if lib.mako_bls_pairing_precompile(out32, (ctypes.c_uint8 * max(1, blen))(), blen) == 0:
+            raise AssertionError(f"BLS pairing accepted bad len {blen}")
+        checked += 1
+
+    for u_val in (0, 1, 2):
+        inp = bytes(16) + u_val.to_bytes(48, "big")
+        ibuf = (ctypes.c_uint8 * 64).from_buffer_copy(inp)
+        rc = lib.mako_bls_map_fp_to_g1_precompile(out128, ibuf, 64)
+        if rc != 0:
+            raise AssertionError(f"BLS map_fp_to_g1({u_val}) rc={rc}")
+        x = int.from_bytes(bytes(out128[16:64]), "big")
+        y = int.from_bytes(bytes(out128[80:128]), "big")
+        if (y * y - (x * x * x + 4)) % p != 0:
+            raise AssertionError(f"BLS map_fp_to_g1({u_val}) not on curve")
+        chk = bytes(out128) + r.to_bytes(32, "big")
+        res = (ctypes.c_uint8 * 128)()
+        cbuf = (ctypes.c_uint8 * 160).from_buffer_copy(chk)
+        if lib.mako_bls_g1msm_precompile(res, cbuf, 160) != 0:
+            raise AssertionError(f"BLS map_fp_to_g1({u_val}) subgroup check failed")
+        if bytes(res) != bytes(128):
+            raise AssertionError(f"BLS map_fp_to_g1({u_val}) not in G1[r]")
+        checked += 1
+    bad_u = bytes(16) + p.to_bytes(48, "big")
+    bbuf = (ctypes.c_uint8 * 64).from_buffer_copy(bad_u)
+    if lib.mako_bls_map_fp_to_g1_precompile(out128, bbuf, 64) == 0:
+        raise AssertionError("BLS map_fp_to_g1 accepted u == p")
+    if lib.mako_bls_map_fp_to_g1_precompile(out128, (ctypes.c_uint8 * 63)(), 63) == 0:
+        raise AssertionError("BLS map_fp_to_g1 accepted len 63")
+    checked += 2
+
+    for c0, c1 in ((0, 0), (1, 2)):
+        inp = bytes(16) + c0.to_bytes(48, "big") + bytes(16) + c1.to_bytes(48, "big")
+        rc = lib.mako_bls_map_fp2_to_g2_precompile(
+            out256, (ctypes.c_uint8 * 128).from_buffer_copy(inp), 128
+        )
+        if rc != 0:
+            raise AssertionError(f"BLS map_fp2_to_g2({c0},{c1}) rc={rc}")
+        x = (
+            int.from_bytes(bytes(out256[16:64]), "big"),
+            int.from_bytes(bytes(out256[80:128]), "big"),
+        )
+        y = (
+            int.from_bytes(bytes(out256[144:192]), "big"),
+            int.from_bytes(bytes(out256[208:256]), "big"),
+        )
+        lhs = _fp2_mul(p, y, y)
+        rhs = _fp2_add(p, _fp2_mul(p, _fp2_mul(p, x, x), x), (4, 4))
+        if lhs != rhs:
+            raise AssertionError(f"BLS map_fp2_to_g2({c0},{c1}) not on twist curve")
+        chk = bytes(out256) + r.to_bytes(32, "big")
+        res = (ctypes.c_uint8 * 256)()
+        cbuf = (ctypes.c_uint8 * 288).from_buffer_copy(chk)
+        if lib.mako_bls_g2msm_precompile(res, cbuf, 288) != 0:
+            raise AssertionError(f"BLS map_fp2_to_g2({c0},{c1}) subgroup check failed")
+        if bytes(res) != bytes(256):
+            raise AssertionError(f"BLS map_fp2_to_g2({c0},{c1}) not in G2[r]")
+        checked += 1
+    bad_fp2 = bytes(16) + p.to_bytes(48, "big") + bytes(64)
+    if lib.mako_bls_map_fp2_to_g2_precompile(
+        out256, (ctypes.c_uint8 * 128).from_buffer_copy(bad_fp2), 128
+    ) == 0:
+        raise AssertionError("BLS map_fp2_to_g2 accepted c0 == p")
+    return checked + 1
+
+
+def _run_eip4844_kzg_vectors(lib: ctypes.CDLL) -> int:
+    """Official Ethereum mainnet EIP-4844 KZG point evaluation (0x0a) vectors."""
+    r = 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001
+    exp_out = (4096).to_bytes(32, "big") + r.to_bytes(32, "big")
+    mainnet_4_4 = bytes.fromhex(
+        "01e798154708fe7789429634053cbf9f99b619f9f084048927333fce637f549b"
+        "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000"
+        "1522a4a7f34e1ea350ae07c29c96c7e79655aa926122e95fe69fcbd932ca49e9"
+        "8f59a8d2a1a625a17f3fea0fe5eb8c896db3764f3185481bc22f91b4aaffcca2"
+        "5f26936857bc3a7c2539ea8ec3a952b7"
+        "a62ad71d14c5719385c0686f1871430475bf3a00f0aa3f7b8dd99a9abc216074"
+        "4faf0070725e00b60ad9a026a15b1a8c"
+    )
+    inf48 = b"\xc0" + bytes(47)
+    vh_inf = b"\x01" + hashlib.sha256(inf48).digest()[1:]
+    zero_poly = vh_inf + (12345).to_bytes(32, "big") + bytes(32) + inf48 + inf48
+    c5 = bytes.fromhex(
+        "b0e7791fb972fe014159aa33a98622da3cdc98ff707965e5"
+        "36d8636b5fcc5ac7a91a8c46e59a00dca575af0f18fb13dc"
+    )
+    const5 = (
+        b"\x01" + hashlib.sha256(c5).digest()[1:]
+        + (3).to_bytes(32, "big") + (5).to_bytes(32, "big") + c5 + inf48
+    )
+
+    out64 = (ctypes.c_uint8 * 64)()
+    checked = 0
+    for idx, vec in enumerate((mainnet_4_4, zero_poly, const5)):
+        vbuf = (ctypes.c_uint8 * 192).from_buffer_copy(vec)
+        rc = lib.mako_kzg_point_eval_precompile(out64, vbuf, 192)
+        if rc != 0 or bytes(out64) != exp_out:
+            raise AssertionError(f"KZG valid vector {idx} failed: rc={rc}")
+        checked += 1
+    bad_ver = b"\x02" + mainnet_4_4[1:]
+    bad_y = mainnet_4_4[:95] + bytes([mainnet_4_4[95] ^ 1]) + mainnet_4_4[96:]
+    bad_z = mainnet_4_4[:32] + r.to_bytes(32, "big") + mainnet_4_4[64:]
+    for idx, bad in enumerate((bad_ver, bad_y, bad_z)):
+        bbuf = (ctypes.c_uint8 * 192).from_buffer_copy(bad)
+        if lib.mako_kzg_point_eval_precompile(out64, bbuf, 192) == 0:
+            raise AssertionError(f"KZG negative vector {idx} wrongly accepted")
+        checked += 1
+    if lib.mako_kzg_point_eval_precompile(out64, (ctypes.c_uint8 * 191)(), 191) == 0:
+        raise AssertionError("KZG accepted wrong length 191")
+    return checked + 1
+
+
+def _run_eip198_modexp_vectors(lib: ctypes.CDLL) -> int:
+    """Official EIP-198/2565/7883 ModExp (0x05) vectors vs Python pow(b, e, m)."""
+    cases: List[Tuple[bytes, bytes, bytes]] = [
+        (b"\x03", b"\x05", b"\x07"),
+        (b"\x00", b"\x00", b"\x05"),
+        (b"\x02", (256).to_bytes(2, "big"), ((1 << 256) - 189).to_bytes(32, "big")),
+        (b"\x07", b"\x09", b"\x00"),
+        (b"\x07", b"\x09", b"\x01"),
+        (bytes(range(1, 65)), b"\x01\x00\x01", bytes([0xFF] * 63 + [0xC5])),
+        (
+            bytes((i * 37 + 11) & 0xFF for i in range(128)),
+            b"\x01\x00\x01",
+            bytes([0x80] + [0x55] * 126 + [0x03]),
+        ),
+        (bytes((i * 53 + 7) & 0xFF for i in range(256)), b"\x03", bytes([0x99] * 255 + [0x01])),
+        (b"\x02", bytes([0x00] * 40 + [0x20]), ((1 << 384) - 317).to_bytes(48, "big")),
+        (b"\xde\xad\xbe\xef", b"", b"\x00\x11"),
+    ]
+    out = (ctypes.c_uint8 * 1024)()
+    out_len = ctypes.c_uint64(0)
+    checked = 0
+    for idx, (bb, eb, mb) in enumerate(cases):
+        hdr = (
+            len(bb).to_bytes(32, "big")
+            + len(eb).to_bytes(32, "big")
+            + len(mb).to_bytes(32, "big")
+        )
+        inp = hdr + bb + eb + mb
+        rc = lib.mako_modexp_precompile(
+            out, ctypes.byref(out_len), (ctypes.c_uint8 * len(inp)).from_buffer_copy(inp), len(inp)
+        )
+        m_int = int.from_bytes(mb, "big")
+        b_int, e_int = int.from_bytes(bb, "big"), int.from_bytes(eb, "big")
+        exp_val = 0 if m_int == 0 else pow(b_int, e_int, m_int)
+        exp_bytes = exp_val.to_bytes(len(mb), "big") if mb else b""
+        if rc != 0 or out_len.value != len(mb) or bytes(out[: out_len.value]) != exp_bytes:
+            raise AssertionError(f"ModExp case {idx} failed: rc={rc} len={out_len.value}")
+        checked += 1
+    # EIP-198 truncated input right-padded with zeros: 0x0200^2 mod 0x0100 == 0.
+    trunc = (
+        (2).to_bytes(32, "big") + (1).to_bytes(32, "big") + (2).to_bytes(32, "big")
+        + b"\x02\x00\x02\x01"
+    )
+    tbuf = (ctypes.c_uint8 * len(trunc)).from_buffer_copy(trunc)
+    rc = lib.mako_modexp_precompile(out, ctypes.byref(out_len), tbuf, len(trunc))
+    if rc != 0 or out_len.value != 2 or bytes(out[:2]) != b"\x00\x00":
+        raise AssertionError("ModExp EIP-198 truncated zero-pad failed")
+    checked += 1
+    bad = (1025).to_bytes(32, "big") + bytes(64)
+    bbuf = (ctypes.c_uint8 * 96).from_buffer_copy(bad)
+    if lib.mako_modexp_precompile(out, ctypes.byref(out_len), bbuf, 96) == 0:
+        raise AssertionError("ModExp accepted Blen > 1024")
+    return checked + 1
+
+
+def _ref_blake2f(rounds: int, h: List[int], m: List[int], t0: int, t1: int, f: int) -> bytes:
+    iv = [
+        0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
+        0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179,
+    ]
+    sigma = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+        [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+        [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+        [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+        [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+        [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+        [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+        [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+        [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+    ]
+    mask = (1 << 64) - 1
+
+    def rotr(x: int, n: int) -> int:
+        return ((x >> n) | ((x << (64 - n)) & mask)) & mask
+
+    v = list(h) + list(iv)
+    v[12] ^= t0
+    v[13] ^= t1
+    if f:
+        v[14] ^= mask
+
+    def g(a: int, b: int, c: int, d: int, x: int, y: int) -> None:
+        v[a] = (v[a] + v[b] + x) & mask
+        v[d] = rotr(v[d] ^ v[a], 32)
+        v[c] = (v[c] + v[d]) & mask
+        v[b] = rotr(v[b] ^ v[c], 24)
+        v[a] = (v[a] + v[b] + y) & mask
+        v[d] = rotr(v[d] ^ v[a], 16)
+        v[c] = (v[c] + v[d]) & mask
+        v[b] = rotr(v[b] ^ v[c], 63)
+
+    for r_idx in range(rounds):
+        s = sigma[r_idx % 10]
+        g(0, 4, 8, 12, m[s[0]], m[s[1]])
+        g(1, 5, 9, 13, m[s[2]], m[s[3]])
+        g(2, 6, 10, 14, m[s[4]], m[s[5]])
+        g(3, 7, 11, 15, m[s[6]], m[s[7]])
+        g(0, 5, 10, 15, m[s[8]], m[s[9]])
+        g(1, 6, 11, 12, m[s[10]], m[s[11]])
+        g(2, 7, 8, 13, m[s[12]], m[s[13]])
+        g(3, 4, 9, 14, m[s[14]], m[s[15]])
+    return struct.pack("<8Q", *(h[i] ^ v[i] ^ v[i + 8] for i in range(8)))
+
+
+def _run_eip152_blake2f_vectors(lib: ctypes.CDLL) -> int:
+    """Official EIP-152 BLAKE2f (0x09) vectors vs pure-Python RFC 7693 reference."""
+    iv = [
+        0x6A09E667F3BCC908 ^ 0x01010040, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B,
+        0xA54FF53A5F1D36F1, 0x510E527FADE682D1, 0x9B05688C2B3E6C1F,
+        0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179,
+    ]
+    m_abc = [0x636261] + [0] * 15
+    out64 = (ctypes.c_uint8 * 64)()
+    checked = 0
+    b2_cases = ((12, 3, 0, 1), (0, 3, 0, 0), (1, 128, 0, 0), (12, 64, 1, 0), (20, 7, 9, 1))
+    for rounds, t0, t1, f in b2_cases:
+        inp = (
+            struct.pack(">I", rounds)
+            + struct.pack("<8Q", *iv)
+            + struct.pack("<16Q", *m_abc)
+            + struct.pack("<2Q", t0, t1)
+            + bytes([f])
+        )
+        rc = lib.mako_blake2f_precompile(out64, (ctypes.c_uint8 * 213).from_buffer_copy(inp), 213)
+        exp = _ref_blake2f(rounds, iv, m_abc, t0, t1, f)
+        if rc != 0 or bytes(out64) != exp:
+            raise AssertionError(f"BLAKE2f (r={rounds},f={f}) mismatch: rc={rc}")
+        if rounds == 12 and t0 == 3 and f == 1:
+            if bytes(out64) != hashlib.blake2b(b"abc").digest():
+                raise AssertionError("BLAKE2f 'abc' disagrees with hashlib.blake2b")
+        checked += 1
+    bad_f = struct.pack(">I", 12) + bytes(208) + b"\x02"
+    if lib.mako_blake2f_precompile(out64, (ctypes.c_uint8 * 213).from_buffer_copy(bad_f), 213) == 0:
+        raise AssertionError("BLAKE2f accepted f=2")
+    for blen in (212, 214):
+        if lib.mako_blake2f_precompile(out64, (ctypes.c_uint8 * blen)(), blen) == 0:
+            raise AssertionError(f"BLAKE2f accepted len={blen}")
+        checked += 1
+    return checked + 1
+
+
+def _run_rfc8439_chacha_vectors(lib: ctypes.CDLL) -> int:
+    """Official RFC 8439 Section 2.8.2 ChaCha20-Poly1305 AEAD vector + tamper rejections."""
+    key = bytes.fromhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+    nonce = bytes.fromhex("070000004041424344454647")
+    aad = bytes.fromhex("50515253c0c1c2c3c4c5c6c7")
+    pt = (
+        b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip "
+        b"for the future, sunscreen would be it."
+    )
+    exp_ct = bytes.fromhex(
+        "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6"
+        "3dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36"
+        "92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc"
+        "3ff4def08e4b7a9de576d26586cec64b6116"
+    )
+    exp_tag = bytes.fromhex("1ae10b594f09e26a7e902ecbd0600691")
+
+    ct = (ctypes.c_uint8 * len(pt))()
+    tag = (ctypes.c_uint8 * 16)()
+    kbuf = (ctypes.c_uint8 * 32).from_buffer_copy(key)
+    nbuf = (ctypes.c_uint8 * 12).from_buffer_copy(nonce)
+    abuf = (ctypes.c_uint8 * len(aad)).from_buffer_copy(aad)
+    pbuf = (ctypes.c_uint8 * len(pt)).from_buffer_copy(pt)
+    lib.mako_chacha20_poly1305_seal(ct, tag, kbuf, nbuf, abuf, len(aad), pbuf, len(pt))
+    if bytes(ct) != exp_ct or bytes(tag) != exp_tag:
+        raise AssertionError("RFC 8439 AEAD seal mismatch")
+    dec = (ctypes.c_uint8 * len(pt))()
+    rc = lib.mako_chacha20_poly1305_open(dec, kbuf, nbuf, abuf, len(aad), ct, len(pt), tag)
+    if rc != 0 or bytes(dec) != pt:
+        raise AssertionError(f"RFC 8439 AEAD open failed: rc={rc}")
+    bad_tag = (ctypes.c_uint8 * 16).from_buffer_copy(bytes([exp_tag[0] ^ 1]) + exp_tag[1:])
+    if lib.mako_chacha20_poly1305_open(dec, kbuf, nbuf, abuf, len(aad), ct, len(pt), bad_tag) == 0:
+        raise AssertionError("ChaCha20-Poly1305 accepted tampered tag")
+    bad_ct = (ctypes.c_uint8 * len(pt)).from_buffer_copy(bytes([exp_ct[0] ^ 1]) + exp_ct[1:])
+    if lib.mako_chacha20_poly1305_open(dec, kbuf, nbuf, abuf, len(aad), bad_ct, len(pt), tag) == 0:
+        raise AssertionError("ChaCha20-Poly1305 accepted tampered ciphertext")
+    bad_aad = (ctypes.c_uint8 * len(aad)).from_buffer_copy(bytes([aad[0] ^ 1]) + aad[1:])
+    if lib.mako_chacha20_poly1305_open(dec, kbuf, nbuf, bad_aad, len(aad), ct, len(pt), tag) == 0:
+        raise AssertionError("ChaCha20-Poly1305 accepted tampered AAD")
+    return 5
+
+
+
 def main() -> int:
     vec_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (REPO_ROOT / ".cache" / "vectors")
     if not (vec_dir / "rlptest.json").exists():
@@ -530,6 +994,15 @@ def main() -> int:
         "mako_bls_g1add_precompile",
         "mako_bls_g1msm_precompile",
         "mako_p256_verify_precompile",
+        "mako_bls_g2add_precompile",
+        "mako_bls_g2msm_precompile",
+        "mako_bls_pairing_precompile",
+        "mako_bls_map_fp_to_g1_precompile",
+        "mako_bls_map_fp2_to_g2_precompile",
+        "mako_kzg_point_eval_precompile",
+        "mako_modexp_precompile",
+        "mako_blake2f_precompile",
+        "mako_chacha20_poly1305_open",
     ):
         getattr(lib, fn).restype = ctypes.c_int64
     for fn in ("mako_bfp_fake_exp", "mako_eip2935_ring_slot"):
@@ -549,18 +1022,25 @@ def main() -> int:
     n_crypto, n_zlib = _run_diff_crypto_and_zlib(lib)
     n_op = _run_op_proof_vectors(lib)
     n_bn = _run_eip196_197_vectors(lib)
-    n_bls = _run_eip2537_vectors(lib)
+    n_bls = _run_eip2537_vectors(lib) + _run_eip2537_phase4_vectors(lib)
     n_p256 = _run_p256_vectors(lib)
     n_4844, n_2935 = _run_eip4844_and_2935_vectors(lib)
+    n_kzg = _run_eip4844_kzg_vectors(lib)
+    n_modexp = _run_eip198_modexp_vectors(lib)
+    n_blake2f = _run_eip152_blake2f_vectors(lib)
+    n_chacha = _run_rfc8439_chacha_vectors(lib)
     total = (
         n_rlp_ok + n_rlp_bad + n_trie + n_trie_any + n_trie_sec + n_tx
-        + n_crypto + n_zlib + n_op + n_bn + n_bls + n_p256 + n_4844 + n_2935
+        + n_crypto + n_zlib + n_op + n_bn + n_bls + n_p256
+        + n_4844 + n_2935 + n_kzg + n_modexp + n_blake2f + n_chacha
     )
     print(
         f"vectors: PASS — {total} vectors verified against AArch64 libmako "
         f"(RLP={n_rlp_ok}+{n_rlp_bad}, MPT={n_trie}+{n_trie_any}+{n_trie_sec}, "
         f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, OPProof={n_op}, "
-        f"BN254={n_bn}, BLS12-381={n_bls}, P256={n_p256}, EIP4844={n_4844}, EIP2935={n_2935})"
+        f"BN254={n_bn}, BLS12-381={n_bls}, P256={n_p256}, EIP4844={n_4844}, "
+        f"KZG={n_kzg}, ModExp={n_modexp}, BLAKE2f={n_blake2f}, ChaCha={n_chacha}, "
+        f"EIP2935={n_2935})"
     )
     return 0
 
