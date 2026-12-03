@@ -29,7 +29,14 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - [x] `StateDB` <-> `EvmHostVtable` bridge (`src/execution/db/evm_host.S`): wire journaled `StateDB` directly to EVM host callbacks (`sload`/`sstore`/`tload`/`tstore`/account/balance/code/transfer/selfdestruct) + end-to-end EVM-to-state-root tests + Z3 proofs
 - [x] Crash-safe WAL compaction (`src/execution/db/kv_compact.S`): compact live non-tombstoned `MakoKvStore` entries into clean WAL reclaiming overwrite/delete dead space + DST fuzz + Z3 proofs
 - [x] EIP-1186 `eth_getProof` bundle generator & verifier (`src/execution/trie/eth_proof.S`): end-to-end account proof + multi-slot storage proofs verified against `state_root` + Z3 proofs
-- [ ] `StateDB` <-> `MakoKvStore` checkpoint persistence (`src/execution/db/persist.S`): persist & reload full `StateDB` across DST crash/restart preserving exact Ethereum `state_root` + Z3 proofs
+- [x] `StateDB` <-> `MakoKvStore` checkpoint persistence (`src/execution/db/persist.S`): persist & reload full `StateDB` across DST crash/restart preserving exact Ethereum `state_root` + Z3 proofs
+
+### Phase 3 — Base L2 Execution-Trie Production Readiness
+- [ ] Canonical Ethereum RLP-index ordered trie roots (`src/execution/trie/block_roots.S`): `rlp(i)`-keyed `transactionsRoot`, `receiptsRoot`, and EIP-4895 `withdrawalsRoot` (exact `rlp(0)=0x80` ordering) + Ethereum vectors + Z3 proofs
+- [ ] Per-tx & per-block `StateDB` lifecycle (`src/execution/db/block_lifecycle.S`): EIP-1153 transient clear, EIP-2929 warm-list clear, EIP-2200 `orig_value` sync, EIP-161/6780 destroyed-account & zero-slot compaction + Z3 proofs
+- [ ] Reorg-safe `StateDB` -> `ProofHistory` archival & unwind (`src/execution/db/diff_archive.S`): archive per-block dirty account/storage diffs into `MakoProofHistory`, historical state queries at arbitrary blocks, and L2 reorg unwind + Z3 proofs
+- [ ] Full EIP-170 (up to 24 KiB) chunked bytecode WAL persistence (`src/execution/db/code_chunks.S`): 4 KiB WAL chunk writer/reassembler with full-code Keccak-256 verification + DST crash tests + Z3 proofs
+- [ ] Stateless MPT state-transition witness verifier (`src/execution/trie/witness_diff.S`): verify `pre_state_root -> post_state_root` over proof-populated sparse MPT updates + differential fuzz + Z3 proofs
 
 ## Log
 - 2026-12-02: Lane initialized in bootstrap.
@@ -46,3 +53,4 @@ in-memory StateDB with nested revert/commit snapshots, and mmap persistent flat 
 - 2026-12-03: Shipped `src/execution/db/evm_host.S` (18 functions, 526 Z3 obligations in 69s wiring journaled `StateDB` directly to all 16 `EvmHostVtable` callbacks with exact EIP-2929/EIP-1052/EIP-1153/EIP-6780 semantics + real EVM bytecode-to-`state_root` & snapshot-revert E2E tests).
 - 2026-12-03: Shipped `src/execution/db/kv_compact.S` (7 functions, 219 Z3 obligations in 18s for crash-safe read-only-src WAL compaction, exact dead-byte reclamation accounting, and bidirectional store equivalence verifier + torn-tail recovery & 120-op DST fuzz).
 - 2026-12-03: Shipped `src/execution/trie/eth_proof.S` (9 functions, 252 Z3 obligations in <7s for EIP-1186 `eth_getProof` account + multi-slot storage proof generation & verification, canonical 4-item account RLP & non-zero storage RLP decoding, EIP-161 non-existent account defaults, tamper rejection & 12-account StateDB-to-proof fuzz).
+- 2026-12-03: Shipped `src/execution/db/persist.S` (14 functions, 363 Z3 obligations in 8.5s for crash-safe `StateDB` <-> `MakoKvStore` checkpoint save/reload with `'A'`/`'S'`/`'C'`/`"META"` schema, destroyed-account & zero-slot deletion, Keccak-256 bytecode tamper rejection, torn-tail crash recovery, compacted-WAL reload & 6-block multi-checkpoint DST fuzz). Completed all Phase 2 items and added Phase 3 backlog!

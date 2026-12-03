@@ -216,4 +216,22 @@
 #define DB_HOST_CREATE_FN      40
 #define DB_HOST_SIZE           64
 
+/* StateDB <-> MakoKvStore checkpoint persistence record schema:
+ *   Account: 'A' || addr[20] (klen=21) -> nonce(8) || balance(32) || sroot(32) || chash(32) (104B)
+ *   Slot:    'S' || addr[20] || key[32] (klen=53) -> val(32B)
+ *   Code:    'C' || code_hash[32] (klen=33) -> bytecode[0..4096] (verified keccak256 on load)
+ *   Meta:    "META" (klen=4) -> block_number(8) || state_root(32) (40B)
+ */
+#define DB_P_TAG_ACC           0x41
+#define DB_P_TAG_SLOT          0x53
+#define DB_P_TAG_CODE          0x43
+#define DB_P_TAG_META          0x4d
+#define DB_P_ACC_KLEN          21
+#define DB_P_ACC_VLEN          104
+#define DB_P_SLOT_KLEN         53
+#define DB_P_SLOT_VLEN         32
+#define DB_P_CODE_KLEN         33
+#define DB_P_META_KLEN         4
+#define DB_P_META_VLEN         40
+
 #endif /* MAKO_DB_INC */
