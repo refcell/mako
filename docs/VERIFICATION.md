@@ -84,8 +84,10 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    100% coverage gate, and checks Mach-O vs ELF64 symbol, instruction-count, call-target, and
    obligation-count parity (`--elf-parity` / `just verify-elf --parity-only`).
    `--audit-contracts` (`proofs/verifier/gen_contract.py`) audits full-repo call-graph contract
-   soundness (0 orphans, 0 recursive cycles, 100% BL coverage, transitive stack bounds), and
-   `--gen-contract <name>` emits ready-to-use `@contract` templates from decoded machine words.
+   soundness (0 orphans, 0 recursive cycles, 100% BL coverage, transitive stack bounds),
+   `--gen-contract <name>` emits ready-to-use `@contract` templates from decoded machine words,
+   and `--report` / `just verify-report` (`proofs/verifier/audit_report.py`) emits a complete
+   JSON/Markdown proof-coverage, ISA-plugin histogram, call-graph, and TCB SHA-256 audit report.
 
 ## Trusted Computing Base (TCB) & Hardware Self-Test
 
@@ -101,7 +103,7 @@ our formal AArch64 operational semantics directly against real Apple Silicon har
 across randomized + boundary inputs covering 100% of executable decoded opcodes (244 opcodes,
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, Crypto, LSE, LL/SC, CASP/LDXP/STXP,
 v8.5 flag-ops, PAC/BTI, scalar & SIMD IEEE-754 FP). In addition, `proofs/verifier/test_soundness.py`
-(invoked automatically by `just verify-selftest`) runs 36 fail-closed soundness regression checks
+(invoked automatically by `just verify-selftest`) runs 37 fail-closed soundness regression checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,

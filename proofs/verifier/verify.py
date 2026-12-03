@@ -488,6 +488,11 @@ def main() -> int:
         "--gen-contract", default="", help="Generate @contract template for one function"
     )
     ap.add_argument(
+        "--report", action="store_true", help="Print proof-coverage, ISA & TCB audit report"
+    )
+    ap.add_argument("--report-json", default="", help="Write audit report JSON to path")
+    ap.add_argument("--report-md", default="", help="Write audit report Markdown to path")
+    ap.add_argument(
         "--jobs", "-j", type=int, default=0, help="Worker processes (0 = CPU count)"
     )
     ap.add_argument("--no-cache", action="store_true", help="Bypass incremental proof cache")
@@ -519,6 +524,10 @@ def main() -> int:
         from gen_contract import run_gen_cli
 
         return run_gen_cli(args.gen_contract)
+    if args.report or args.report_json or args.report_md:
+        from audit_report import run_report_cli
+
+        return run_report_cli(args.report_json, args.report_md)
     smt2_dir = Path(args.smt2_dir) if args.smt2_dir else SMT2_DIR
     if args.check_smt2 and not args.emit_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)

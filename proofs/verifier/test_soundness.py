@@ -461,6 +461,20 @@ def run_soundness_suite(td: Path | None = None) -> int:
     assert s_chk.check() == z3.sat, "Select abstraction accepted false distinct-index read equality"
     n += 3
 
+    # 37. Proof-coverage & TCB audit report generator produces valid 100% metrics.
+    from audit_report import REPORT_VERSION, build_audit_report, format_markdown
+
+    rep = build_audit_report()
+    assert rep["version"] == REPORT_VERSION
+    assert rep["coverage"]["coverage_pct"] == 100.0
+    assert rep["coverage"]["proven_functions"] == rep["coverage"]["total_functions"] > 0
+    assert rep["machine_code"]["total_instructions"] > 0
+    assert len(rep["tcb"]["tcb_sha256"]) == 64
+    assert rep["smt_cache"]["total_obligations"] > 0 or rep["smt_cache"]["cached_functions"] == 0
+    md = format_markdown(rep)
+    assert "mako Formal Verification Audit Report" in md and rep["tcb"]["tcb_sha256"] in md
+    n += 1
+
     return n
 
 

@@ -73,6 +73,14 @@ verify-cert *args: build
     [ -x "$PY" ] || PY="$(command -v python3)"
     PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/verify.py "$@"
 
+# Generate proof-coverage, ISA usage, call-graph, and TCB audit report
+verify-report *args: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+    [ -x "$PY" ] || PY="$(command -v python3)"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/audit_report.py "$@"
+
 # Deterministic simulation testing
 sim seed='1': build
     build/bin/mako-sim "{{ seed }}"
