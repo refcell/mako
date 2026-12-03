@@ -29,7 +29,7 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [ ] Phase 2: ARMv8.1/v8.2 Crypto & Checksum ISA (`CRC32B/H/W/X`, `CRC32CB/H/W/X`, `AESE`/`AESD`/`AESMC`/`AESIMC`, `PMULL`/`PMULL2`, `SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`) + Apple Silicon hardware differential tests
 - [ ] Phase 2: Extended NEON/SIMD ALU & shuffles (`SHL`/`USHR`/`SSHR`, `CMEQ`/`CMGT`/`CMHI`, `UZP1`/`UZP2`/`ZIP1`/`ZIP2`/`TRN1`/`TRN2`, `LD1`/`ST1`, `SMOV`, `INS` elem-to-elem) + hardware fuzzer coverage
 - [ ] Phase 2: ARMv8.1 LSE atomics & memory barriers (`DMB`/`DSB`/`ISB`, `LDAR`/`STLR`, `CAS`/`LDADD`/`SWP`/`LDCLR`/`LDSET`) for lock-free ring buffers and concurrent RPC/sequencer state
-- [ ] Phase 2: Dedicated fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`) covering every safety, ABI, loop, frame, contract, relocation, and SMT2 tamper vector
+- [x] Phase 2: Dedicated fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`) covering every safety, ABI, loop, frame, contract, relocation, and SMT2 tamper vector
 
 ## Log
 - 2026-12-02: Bootstrap landed — 22/22 functions (100.0%), 202 SMT obligations UNSAT, 64 CPU differential checks passing.
@@ -45,3 +45,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - 2026-12-02: Added `QF_BV` pure bit-vector logic fast-path, flattened `And` + base-canceled `SymMem` disjointness index, live cache checkpointing, `--profile`, and adaptive auto-jobs (386/386 cold verify >540s -> 167.94s, 8,987 obligations UNSAT).
 - 2026-12-02: Replaced `nm`/`objdump` subprocesses in `obj_loader.py` with a pure-Python Mach-O 64-bit + ELF64 binary parser (60 `.o` files / 534 funcs loaded in 36.9 ms with 100% bit-exact parity).
 - 2026-12-02: Added `SMADDL`/`SMSUBL`/`UMADDL`/`UMSUBL` (`SMULL`/`UMULL`), `CLS` (32/64-bit), CFI-verified bounded jump-table `BR` dispatch with Mach-O `SUBTRACTOR`+`UNSIGNED` jump-table patching, and excluded test-only scripts from engine cache hash (selftest: 311 checks, 106 opcodes fuzzed on hardware).
+- 2026-12-02: Added standalone fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`, 24 attack vectors: OOB, rodata write, stack overflow, ABI/D8 clobber, SP alignment, BRK, loop base/step/variant, frame leak, contract cycles, BR CFI, bad words/objects, SMT2 tamper; selftest: 335 checks, 106 opcodes).

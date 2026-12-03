@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Fail-closed soundness regression suite for mako's AArch64 formal verifier."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+import z3
+
+sys.dont_write_bytecode = True
+
+VERIFIER_DIR = Path(__file__).resolve().parent
+REPO_ROOT = VERIFIER_DIR.parent.parent
+if str(VERIFIER_DIR) not in sys.path:
+    sys.path.insert(0, str(VERIFIER_DIR))
+
+from aarch64_decode import decode_aarch64  # noqa: E402
+from aarch64_sem import MemRegion, SymState, bv64  # noqa: E402
+from obj_loader import load_object  # noqa: E402
+from spec_api import (  # noqa: E402
+    LoopInvariant,
+    ProofSpec,
+    assert_only_modified,
+    check_contract_cycles,
+    check_smt2_file,
+    contract_return,
+    regions_disjoint,
+    verify_function,
+)
+
+_SOUNDNESS_ASM = r"""
+#include "mako/abi.inc"
+
+FN_BEGIN bad_read_oob
+    ldrb    w0, [x0, #8]
+    ret
+FN_END bad_read_oob
+
+FN_BEGIN bad_write_oob
+    strb    w1, [x0, #8]
+    ret
+FN_END bad_write_oob
+
+FN_BEGIN bad_write_ro
+    str     x1, [x0]
+    ret
+FN_END bad_write_ro
+
+FN_BEGIN bad_write_rodata
+    ADR_PAGE(x8, .Ls_const)
+    ADD_PAGEOFF(x8, .Ls_const)
+    str     x0, [x8]
+    ret
+FN_END bad_write_rodata
+
+FN_BEGIN bad_stack_overflow
+    sub     sp, sp, #512
+    str     x0, [sp]
+    add     sp, sp, #512
+    ret
+FN_END bad_stack_overflow
+
+FN_BEGIN bad_clobber_x19
+    mov     x19, #42
+    ret
+FN_END bad_clobber_x19
+
+FN_BEGIN bad_clobber_sp
+    sub     sp, sp, #16
+    ret
+FN_END bad_clobber_sp
+
+FN_BEGIN bad_clobber_d8
+    movi    v8.16b, #0x11
+    ret
+FN_END bad_clobber_d8
+
+FN_BEGIN bad_sp_unaligned_bl
+    stp     x29, x30, [sp, #-16]!
+    sub     sp, sp, #8
+    bl      SYM(good_leaf)
+    add     sp, sp, #8
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END bad_sp_unaligned_bl
+
+FN_BEGIN good_leaf
+    add     x0, x0, #1
+    ret
+FN_END good_leaf
+
+FN_BEGIN bad_reachable_brk
+    cbnz    x0, .Ltrap_hit
+    ret
+.Ltrap_hit:
+    brk     #0x1
+FN_END bad_reachable_brk
+
+FN_BEGIN bad_loop_cases
+    mov     x1, #20
+.Lbad_lp:
+    cbz     x1, .Lbad_lp_done
+    add     x1, x1, #0
+    b       .Lbad_lp
+.Lbad_lp_done:
+    ret
+FN_END bad_loop_cases
+
+FN_BEGIN bad_loop_step
+    mov     x1, #0
+.Lstep_lp:
+    cmp     x1, x0
+    b.hs    .Lstep_done
+    add     x1, x1, #1
+    b       .Lstep_lp
+.Lstep_done:
+    ret
+FN_END bad_loop_step
+
+FN_BEGIN bad_off_by_one
+    add     x0, x0, #2
+    ret
+FN_END bad_off_by_one
+
+FN_BEGIN bad_frame_leak
+    str     x2, [x0]
+    strb    w2, [x1]
+    ret
+FN_END bad_frame_leak
+
+FN_BEGIN bad_self_rec
+    stp     x29, x30, [sp, #-16]!
+    bl      SYM(bad_self_rec)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END bad_self_rec
+
+FN_BEGIN bad_mut_a
+    stp     x29, x30, [sp, #-16]!
+    bl      SYM(bad_mut_b)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END bad_mut_a
+
+FN_BEGIN bad_mut_b
+    stp     x29, x30, [sp, #-16]!
+    bl      SYM(bad_mut_a)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END bad_mut_b
+
+FN_BEGIN bad_br_oob
+    adr     x9, .Lbjt_slots
+    add     x9, x9, x0, lsl #2
+    br      x9
+.Lbjt_slots:
+    b       .Lbjt_0
+    b       .Lbjt_1
+.Lbjt_0:
+    mov     x0, #1
+    ret
+.Lbjt_1:
+    mov     x0, #2
+    ret
+FN_END bad_br_oob
+
+SECTION_RODATA
+.p2align 3
+.Ls_const:
+    .quad   0xdeadbeefcafebabe
+"""
+
+
+def _expect_fail(label: str, fn, exc_types=(AssertionError, ValueError, RuntimeError)) -> None:
+    try:
+        fn()
+    except exc_types:
+        return
+    raise AssertionError(f"SOUNDNESS VIOLATION: '{label}' was NOT rejected fail-closed!")
+
+
+def run_soundness_suite(td: Path | None = None) -> int:
+    """Execute all 20 fail-closed soundness regression checks. Returns check count."""
+    if td is None:
+        with tempfile.TemporaryDirectory() as tmp:
+            return run_soundness_suite(Path(tmp))
+
+    src = td / "soundness.S"
+    obj = td / "soundness.o"
+    src.write_text(_SOUNDNESS_ASM)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(src), "-o", str(obj),
+    ])
+    fns = load_object(obj)
+    n = 0
+
+    # 1-5. Memory safety: OOB read/write by 1B, write to RO region, write to rodata, stack overflow.
+    _expect_fail("read_oob_1b", lambda: verify_function(
+        fns["bad_read_oob"],
+        ProofSpec(
+            name="bad_read_oob",
+            setup=lambda st: st.regions.append(MemRegion("b", st.regs[0], bv64(8), writable=False)),
+        ),
+    ))
+    n += 1
+
+    _expect_fail("write_oob_1b", lambda: verify_function(
+        fns["bad_write_oob"],
+        ProofSpec(
+            name="bad_write_oob",
+            setup=lambda st: st.regions.append(MemRegion("b", st.regs[0], bv64(8), writable=True)),
+        ),
+    ))
+    n += 1
+
+    _expect_fail("write_to_ro_region", lambda: verify_function(
+        fns["bad_write_ro"],
+        ProofSpec(
+            name="bad_write_ro",
+            setup=lambda st: st.regions.append(MemRegion("b", st.regs[0], bv64(8), writable=False)),
+        ),
+    ))
+    n += 1
+
+    _expect_fail("write_to_rodata", lambda: verify_function(
+        fns["bad_write_rodata"], ProofSpec(name="bad_write_rodata"),
+    ))
+    n += 1
+
+    _expect_fail("stack_overflow", lambda: verify_function(
+        fns["bad_stack_overflow"], ProofSpec(name="bad_stack_overflow", stack_limit=256),
+    ))
+    n += 1
+
+    # 6-9. AAPCS64 ABI preservation: X19, SP, SIMD D8, and 16-byte SP alignment at BL.
+    _expect_fail("clobber_x19", lambda: verify_function(
+        fns["bad_clobber_x19"], ProofSpec(name="bad_clobber_x19"),
+    ))
+    n += 1
+
+    _expect_fail("clobber_sp", lambda: verify_function(
+        fns["bad_clobber_sp"], ProofSpec(name="bad_clobber_sp"),
+    ))
+    n += 1
+
+    _expect_fail("clobber_d8", lambda: verify_function(
+        fns["bad_clobber_d8"], ProofSpec(name="bad_clobber_d8"),
+    ))
+    n += 1
+
+    _expect_fail("sp_unaligned_at_bl", lambda: verify_function(
+        fns["bad_sp_unaligned_bl"],
+        ProofSpec(name="bad_sp_unaligned_bl"),
+        contracts={"good_leaf": lambda st, obs: contract_return(st, "gl", x0=st.regs[0] + bv64(1))},
+    ))
+    n += 1
+
+    # 10. Reachable BRK trap.
+    _expect_fail("reachable_brk", lambda: verify_function(
+        fns["bad_reachable_brk"], ProofSpec(name="bad_reachable_brk"),
+    ))
+    n += 1
+
+    # 11-13. Loop soundness: violated base case, violated inductive step, non-decreasing variant.
+    _expect_fail("loop_bad_base", lambda: verify_function(
+        fns["bad_loop_cases"],
+        ProofSpec(
+            name="bad_loop_cases",
+            loops=(LoopInvariant(
+                label=".Lbad_lp",
+                invariant=lambda e, st: z3.ULE(st.regs[1], bv64(10)),
+                variant=lambda e, st: st.regs[1],
+                havoc_regs=(1,),
+            ),),
+        ),
+    ))
+    n += 1
+
+    _expect_fail("loop_bad_variant", lambda: verify_function(
+        fns["bad_loop_cases"],
+        ProofSpec(
+            name="bad_loop_cases",
+            loops=(LoopInvariant(
+                label=".Lbad_lp",
+                invariant=lambda e, st: z3.ULE(st.regs[1], bv64(20)),
+                variant=lambda e, st: st.regs[1],
+                havoc_regs=(1,),
+            ),),
+        ),
+    ))
+    n += 1
+
+    _expect_fail("loop_bad_step", lambda: verify_function(
+        fns["bad_loop_step"],
+        ProofSpec(
+            name="bad_loop_step",
+            loops=(LoopInvariant(
+                label=".Lstep_lp",
+                invariant=lambda e, st: z3.And(st.regs[0] == e.regs[0], st.regs[1] == bv64(0)),
+                variant=lambda e, st: e.regs[0] - st.regs[1],
+                havoc_regs=(1,),
+            ),),
+        ),
+    ))
+    n += 1
+
+    # 14. Functional postcondition mismatch (off-by-one).
+    _expect_fail("postcond_off_by_one", lambda: verify_function(
+        fns["bad_off_by_one"],
+        ProofSpec(name="bad_off_by_one", postcond=lambda e, r: r.regs[0] == e.regs[0] + bv64(1)),
+    ))
+    n += 1
+
+    # 15. Frame condition leak (1 stray byte).
+    def _setup_leak(st: SymState) -> None:
+        st.regions.extend([
+            MemRegion("dst", st.regs[0], bv64(8), writable=True),
+            MemRegion("extra", st.regs[1], bv64(8), writable=True),
+        ])
+
+    _expect_fail("frame_leak_1b", lambda: verify_function(
+        fns["bad_frame_leak"],
+        ProofSpec(
+            name="bad_frame_leak",
+            setup=_setup_leak,
+            precond=lambda st: regions_disjoint(st.regs[0], 8, st.regs[1], 8),
+            postcond=lambda e, r: assert_only_modified(e, r, ["dst"]),
+        ),
+    ))
+    n += 1
+
+    # 16. Circular @contract self-recursion and mutual recursion.
+    _expect_fail("contract_self_rec", lambda: verify_function(
+        fns["bad_self_rec"],
+        ProofSpec(name="bad_self_rec"),
+        contracts={"bad_self_rec": lambda st, obs: contract_return(st, "sr")},
+    ))
+    _expect_fail("contract_mutual_cycle", lambda: check_contract_cycles(
+        {"bad_mut_a": fns["bad_mut_a"], "bad_mut_b": fns["bad_mut_b"]},
+        {"bad_mut_a": ProofSpec(name="bad_mut_a"), "bad_mut_b": ProofSpec(name="bad_mut_b")},
+        {
+            "bad_mut_a": lambda st, obs: contract_return(st, "ma"),
+            "bad_mut_b": lambda st, obs: contract_return(st, "mb"),
+        },
+    ))
+    n += 2
+
+    # 17. Out-of-bounds BR jump table target.
+    _expect_fail("cfi_br_oob", lambda: verify_function(
+        fns["bad_br_oob"],
+        ProofSpec(name="bad_br_oob", precond=lambda st: z3.ULT(st.regs[0], bv64(10))),
+    ))
+    n += 1
+
+    # 18. Decoder fail-closed on unmodeled/unallocated words.
+    _expect_fail("decode_zero_word", lambda: decode_aarch64(0x00000000, 0))
+    _expect_fail("decode_unalloc_rev32", lambda: decode_aarch64(0x5AC00C00, 0))
+    n += 2
+
+    # 19. Object loader fail-closed on truncated / invalid magic.
+    bad_obj = td / "bad.o"
+    bad_obj.write_bytes(b"NOT_AN_OBJECT_FILE_AT_ALL_00000000")
+    _expect_fail("loader_bad_magic", lambda: load_object(bad_obj))
+    trunc_obj = td / "trunc.o"
+    trunc_obj.write_bytes(b"\x7fELF")
+    _expect_fail("loader_truncated", lambda: load_object(trunc_obj))
+    n += 2
+
+    # 20. SMT-LIB2 proof-certificate tamper & empty checks.
+    sat_smt = td / "tamper_sat.smt2"
+    sat_smt.write_text(
+        "(set-logic QF_BV)\n(declare-fun a () (_ BitVec 64))\n(assert (= a a))\n(check-sat)\n"
+    )
+    _expect_fail("smt2_sat_tamper", lambda: check_smt2_file(sat_smt))
+    empty_smt = td / "tamper_empty.smt2"
+    empty_smt.write_text("(set-logic QF_BV)\n(check-sat)\n")
+    _expect_fail("smt2_empty", lambda: check_smt2_file(empty_smt))
+    n += 2
+
+    return n
+
+
+def main() -> int:
+    count = run_soundness_suite()
+    print(f"test_soundness: PASS ({count} fail-closed soundness regression checks)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

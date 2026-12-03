@@ -78,3 +78,8 @@ To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selfte
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
 across randomized + boundary inputs covering 100% of executable decoded opcodes (106 opcodes,
 GPRs, NZCV flags, memory modes, jump-table `BR`, rodata, NEON/SIMD, and ARMv8.2 SHA3/SHA256).
+In addition, `proofs/verifier/test_soundness.py` (invoked automatically by `just verify-selftest`)
+runs 24 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack
+overflow, callee-saved GPR/SIMD clobbers, misaligned `SP` at `BL`, reachable `BRK`, broken loop
+base/step/variant, frame leaks, circular `@contract`s, OOB `BR` CFI, unmodeled words, invalid
+objects, and tampered `.smt2` certificates are all rejected.

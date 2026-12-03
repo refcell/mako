@@ -30,6 +30,7 @@ from aarch64_sem import (  # noqa: E402
 )
 from obj_loader import load_object  # noqa: E402
 from fuzz_isa_cpu import run_isa_opcode_fuzzer  # noqa: E402
+from test_soundness import run_soundness_suite  # noqa: E402
 from spec_api import (  # noqa: E402
     LoopInvariant,
     ProofSpec,
@@ -1233,6 +1234,7 @@ def main() -> int:
             + _test_frame_and_slice_helpers(Path(td))
             + _test_linux_elf_cross_verify(Path(td))
             + _test_mul_cls_br(Path(td), rng)
+            + run_soundness_suite(Path(td))
         )
         fuzz_checks, fuzz_ops = run_isa_opcode_fuzzer(Path(td), REPO_ROOT / "include", rng)
     total = 64 + extra + fuzz_checks
