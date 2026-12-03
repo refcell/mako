@@ -63,6 +63,13 @@ def _tools_call_handler(
     if target == "mako_sim_parse_u64_cstr":
         clobber_caller_saved(st, f"spu_{st.steps}")
         return
+    if target == "mako_sim_parse_mode":
+        check_mem_access(st, st.regs[1], 8, True, obligations, f"spm_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"spm_{st.steps}")
+        res = z3.BitVec(f"spm_r_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(res, bv64(5)))
+        st.regs[0] = res
+        return
     if target in (
         "mako_sim_run_seed", "mako_sim_run_swarm", "mako_sim_minimize_seed",
         "mako_sim_dispute_swarm", "mako_sim_reorg_swarm",

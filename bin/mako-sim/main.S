@@ -1,5 +1,5 @@
 /* Deterministic simulation CLI:
- * `mako-sim <seed> | swarm <f> <n> | minimize <s> | dispute <f> <n> | reorg <s> [n]`. */
+ * `mako-sim <seed> | swarm | minimize | dispute | reorg | partition <f> [n]`. */
 #include "mako/abi.inc"
 
 FN_BEGIN main
@@ -8,25 +8,20 @@ FN_BEGIN main
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
     stp     x23, x24, [sp, #48]
-    /* [sp,#64]=digest_or_min */
+    /* [sp,#64]=digest_or_min, [sp,#72]=v2_def */
     mov     x19, x0             /* argc */
     mov     x20, x1             /* argv */
-    mov     x21, #0             /* mode: 0=seed, 1=swarm, 2=min, 3=dispute, 4=reorg */
+    mov     x21, #0             /* mode: 0=seed..5=partition */
     mov     x22, #1             /* v1: seed or first_seed */
     mov     x23, #16            /* v2: count or min_steps */
-    str     xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #64]
     cmp     w19, #2
     b.lt    .Lsim_run_single
     ldr     x24, [x20, #8]      /* argv[1] */
-    ldrb    w2, [x24]
-    cmp     w2, #115            /* 's' -> swarm */
-    b.eq    .Lsim_mode_swarm
-    cmp     w2, #109            /* 'm' -> minimize */
-    b.eq    .Lsim_mode_min
-    cmp     w2, #100            /* 'd' -> dispute */
-    b.eq    .Lsim_mode_disp
-    cmp     w2, #114            /* 'r' -> reorg */
-    b.eq    .Lsim_mode_reorg
+    ldrb    w0, [x24]
+    add     x1, sp, #72
+    bl      SYM(mako_sim_parse_mode)
+    cbnz    x0, .Lsim_mode_pair
     mov     x0, x24
     mov     x1, #1
     bl      SYM(mako_sim_parse_u64_cstr)
@@ -37,16 +32,9 @@ FN_BEGIN main
     add     x2, sp, #64
     bl      SYM(mako_sim_run_seed)
     b       .Lsim_finish
-.Lsim_mode_swarm:
-    mov     x21, #1
-    b       .Lsim_parse_pair
-.Lsim_mode_disp:
-    mov     x21, #3
-    mov     x23, #8
-    b       .Lsim_parse_pair
-.Lsim_mode_reorg:
-    mov     x21, #4
-    mov     x23, #1
+.Lsim_mode_pair:
+    mov     x21, x0
+    ldr     x23, [sp, #72]
 .Lsim_parse_pair:
     cmp     w19, #3
     b.lt    .Lsim_dispatch_pair
@@ -67,10 +55,6 @@ FN_BEGIN main
     add     x3, sp, #64
     bl      SYM(mako_sim_dispatch_pair)
     b       .Lsim_finish
-.Lsim_mode_min:
-    mov     x21, #2
-    mov     x23, #256
-    b       .Lsim_parse_pair
 .Lsim_finish:
     cmp     x0, #0
     cset    x24, ne             /* failed = 0 or 1 */

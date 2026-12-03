@@ -15,6 +15,7 @@ L_sc_ok:    .ascii " ok\n"
 L_sc_fail:  .ascii " FAIL\n"
 L_sc_disp:  .ascii "mako-sim: dispute first="
 L_sc_reorg: .ascii "mako-sim: reorg seed="
+L_sc_part:  .ascii "mako-sim: partition first="
 
 /* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
 FN_BEGIN mako_sim_parse_u64_cstr
@@ -193,6 +194,43 @@ FN_BEGIN mako_sim_write_u64_dec
     ret
 FN_END mako_sim_write_u64_dec
 
+/* u64 mako_sim_parse_mode(u64 ch, u64 *out_v2_def) -> mode (0=seed..5=partition). */
+FN_BEGIN mako_sim_parse_mode
+    mov     x2, #16
+    mov     x3, #0
+    cmp     x0, #115                           /* 's' -> swarm */
+    b.ne    .Lspm_m
+    mov     x3, #1
+    b       .Lspm_done
+.Lspm_m:
+    cmp     x0, #109                           /* 'm' -> minimize */
+    b.ne    .Lspm_d
+    mov     x2, #256
+    mov     x3, #2
+    b       .Lspm_done
+.Lspm_d:
+    cmp     x0, #100                           /* 'd' -> dispute */
+    b.ne    .Lspm_r
+    mov     x2, #8
+    mov     x3, #3
+    b       .Lspm_done
+.Lspm_r:
+    cmp     x0, #114                           /* 'r' -> reorg */
+    b.ne    .Lspm_p
+    mov     x2, #1
+    mov     x3, #4
+    b       .Lspm_done
+.Lspm_p:
+    cmp     x0, #112                           /* 'p' -> partition */
+    b.ne    .Lspm_done
+    mov     x2, #8
+    mov     x3, #5
+.Lspm_done:
+    str     x2, [x1]
+    mov     x0, x3
+    ret
+FN_END mako_sim_parse_mode
+
 /* void mako_sim_print_banner(u64 mode). Writes mode banner prefix to stdout. */
 FN_BEGIN mako_sim_print_banner
     stp     x29, x30, [sp, #-16]!
@@ -207,6 +245,8 @@ FN_BEGIN mako_sim_print_banner
     b.eq    .Lspb_dp
     cmp     x3, #4
     b.eq    .Lspb_rg
+    cmp     x3, #5
+    b.eq    .Lspb_pt
     ADR_PAGE(x1, L_sc_seed)
     ADD_PAGEOFF(x1, L_sc_seed)
     mov     x2, #15
@@ -230,6 +270,11 @@ FN_BEGIN mako_sim_print_banner
     ADR_PAGE(x1, L_sc_reorg)
     ADD_PAGEOFF(x1, L_sc_reorg)
     mov     x2, #21
+    b       .Lspb_wr
+.Lspb_pt:
+    ADR_PAGE(x1, L_sc_part)
+    ADD_PAGEOFF(x1, L_sc_part)
+    mov     x2, #26
 .Lspb_wr:
     bl      SYM(mako_os_write)
     ldp     x29, x30, [sp], #16
@@ -253,6 +298,8 @@ FN_BEGIN mako_sim_dispatch_pair
     b.eq    .Lsdp_min
     cmp     x4, #4
     b.eq    .Lsdp_reorg
+    cmp     x4, #5
+    b.eq    .Lsdp_part
     bl      SYM(mako_sim_run_swarm)
     b       .Lsdp_ret
 .Lsdp_min:
@@ -266,6 +313,9 @@ FN_BEGIN mako_sim_dispatch_pair
     b       .Lsdp_ret
 .Lsdp_reorg:
     bl      SYM(mako_sim_reorg_swarm)
+    b       .Lsdp_ret
+.Lsdp_part:
+    bl      SYM(mako_sim_partition_swarm)
 .Lsdp_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32

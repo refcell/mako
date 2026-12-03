@@ -9,6 +9,7 @@ from spec_api import LoopInvariant, ProofSpec, clobber_caller_saved, register_sp
 _MAKO_OK = bv64(0)
 _MAKO_ERR_INVALID = bv64(-1)
 _MAKO_ERR_OVERFLOW = bv64(-2)
+_MAKO_ERR_FULL = bv64(-14)
 
 
 def _saved_frame(
@@ -90,13 +91,17 @@ def _cli_call(
     if target == "mako_sim_print_banner":
         clobber_caller_saved(st, f"spb_{st.steps}")
         return
-    if target in ("mako_sim_run_swarm", "mako_sim_minimize_seed", "mako_sim_reorg_swarm"):
+    if target in (
+        "mako_sim_run_swarm", "mako_sim_minimize_seed",
+        "mako_sim_reorg_swarm", "mako_sim_partition_swarm",
+    ):
         check_mem_access(st, st.regs[2], 8, True, obligations, f"sw_o_0x{st.pc:x}")
         clobber_caller_saved(st, f"sw_{st.steps}")
         res = z3.BitVec(f"sw_r_{st.steps}", 64)
-        st.path_conds.append(
-            z3.Or(res == _MAKO_OK, res == _MAKO_ERR_INVALID, res == _MAKO_ERR_OVERFLOW)
-        )
+        st.path_conds.append(z3.Or(
+            res == _MAKO_OK, res == _MAKO_ERR_INVALID,
+            res == _MAKO_ERR_OVERFLOW, res == _MAKO_ERR_FULL,
+        ))
         st.regs[0] = res
         return
     if target == "mako_sim_dispute_swarm":
@@ -195,10 +200,17 @@ register_spec(ProofSpec(
 ))
 
 register_spec(ProofSpec(
+    name="mako_sim_parse_mode",
+    setup=lambda st: st.regions.append(MemRegion("out_def", st.regs[1], bv64(8), writable=True)),
+    postcond=lambda e, r: z3.ULE(r.regs[0], bv64(5)),
+))
+
+register_spec(ProofSpec(
     name="mako_sim_dispatch_pair",
     setup=lambda st: st.regions.append(MemRegion("out", st.regs[3], bv64(8), writable=True)),
     call_handler=_cli_call,
     postcond=lambda e, r: z3.Or(
-        r.regs[0] == _MAKO_OK, r.regs[0] == _MAKO_ERR_INVALID, r.regs[0] == _MAKO_ERR_OVERFLOW,
+        r.regs[0] == _MAKO_OK, r.regs[0] == _MAKO_ERR_INVALID,
+        r.regs[0] == _MAKO_ERR_OVERFLOW, r.regs[0] == _MAKO_ERR_FULL,
     ),
 ))

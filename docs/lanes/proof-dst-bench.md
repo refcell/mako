@@ -42,7 +42,7 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `bin/mako-sim/main.S` Phase 2: add `mako-sim dispute <first_seed> <count>` and `mako-sim reorg <seed>` CLI subcommands + CI wiring
 - [x] `src/proof/host/rpc_provider.S`: OP Stack Preimage Host JSON-RPC provider request builder & response parser (`eth_getBlockByNumber`, `eth_getProof`, `eth_getCode`) over `IoVtable` + Z3 proofs
 - [x] `src/proof/client/l2_transition.S`: Multi-block L2 fault-proof derivation-to-execution bridge (`BootInfo` -> batch transition -> `OutputV0` & `IntermediateRootSampler`) + Z3 proofs
-- [ ] `src/testing/sim/partition_dst.S`: Asymmetric network-partition, Byzantine-gossip rejection, and WAL crash/recovery DST scenario + Z3 proofs
+- [x] `src/testing/sim/partition_dst.S`: Asymmetric network-partition, Byzantine-gossip rejection, and WAL crash/recovery DST scenario + Z3 proofs
 - [ ] `src/testing/bench_phase3.S` + `docs/BENCHMARKS.md` Phase 3: expand verified benchmarks (`bn254_pairing`, `bls12_381_g1`, `flz_compress`, `deflate_ht`, `eip2935_lookup`, `reorg_dst`) and refresh measured metrics
 - [ ] `etc/scripts/verify-vectors.py` Phase 3: add official EIP-196/197 BN254 pairing, EIP-2537 BLS12-381 G1, EIP-4844 `fake_exponential`, and EIP-2935 vectors against AArch64 `libmako`
 
@@ -67,3 +67,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-03: `src/testing/sim/reorg_dst.S` & `bin/mako-sim` Phase 2 (`dispute`, `reorg`) + CI wiring landed — 6 verified L1-reorg/safe-head-rollback DST functions (with Z3 finalized-immutability theorem) + 2 verified CLI helpers, 191+21 new SMT obligations UNSAT (100% coverage); Phase 3 100% complete, Phase 4 queued.
 - 2026-12-03: `src/proof/host/rpc_provider.S` landed — 8 verified OP Stack Preimage Host JSON-RPC 2.0 provider functions (`eth_getBlockByNumber`, `eth_getCode`, `eth_getProof` builders, quoted-hex field parser, end-to-end IoVtable `fetch_code_to_store` seeding Keccak256 WitnessStore), 390 new SMT obligations UNSAT, `mako_test_proof_host_rpc_provider` passing.
 - 2026-12-03: `src/proof/client/l2_transition.S` landed — 5 verified multi-block L2 fault-proof bridge functions (`tr_validate_step` biconditional invariant, `tr_verify_output` MPT `L2ToL1MessagePasser` withdrawals check, `tr_apply_batch`, `tr_run_sampled` loop + epilogue, end-to-end `tr_prove_journal`), 219 new SMT obligations UNSAT, `mako_test_proof_l2_transition` passing.
+- 2026-12-03: `src/testing/sim/partition_dst.S` & `mako-sim partition` CLI/CI landed — 9 verified asymmetric-partition/Byzantine-gossip/WAL-crash DST functions + `mako_sim_parse_mode`, 353 new SMT obligations UNSAT, `mako_test_sim_partition_dst` & `mako-sim partition 1 16` passing.
