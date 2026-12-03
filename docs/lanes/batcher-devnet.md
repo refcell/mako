@@ -26,7 +26,7 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 
 ## Phase 2 Backlog (`base/base` Parity, Economics & Deep Devnet)
 - [x] `src/batcher/throttle/`: DA backlog throttle controller (matches `base/base/crates/batcher/core/src/throttle.rs`: step, linear, and quadratic DA limit curves + hysteresis bounds) + Z3 monotonicity & bound proofs + seeded fuzz
-- [ ] `src/batcher/encoder/`: Multi-blob EIP-4844 DA egress packer & calldata-vs-blob fee-economic selector (up to 6 blobs/tx, matches `base/base/crates/batcher/encoder/src/egress.rs`) + Z3 fee-comparison & blob-count bound proofs + fuzz
+- [x] `src/batcher/encoder/`: Multi-blob EIP-4844 DA egress packer & calldata-vs-blob fee-economic selector (up to 6 blobs/tx, matches `base/base/crates/batcher/encoder/src/egress.rs`) + Z3 fee-comparison & blob-count bound proofs + fuzz
 - [ ] `src/batcher/channel/`: Pure-ASM Delta+ `SpanBatch` (`0x01`) encoder (`rel_timestamp`, `l1_origin_num`, `parent_check[20]`, `l1_origin_check[20]`, bitlists, `tx_counts`, uvarints) cross-verified with `src/consensus/protocol/batch.S` + Z3 proofs
 - [ ] `src/batcher/devnet/`: Upgrade live 200 ms devnet & `just devnet smoke` to use pure-ASM `mako_trie_builder_*` Ethereum MPT state roots, `mako_l1_info_encode` `0x7e` deposit txs, and an L1 reorg + batcher requeue + verifier recovery smoke scenario
 
@@ -41,3 +41,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Added clean public-only devnet configs (`etc/devnet/l1-genesis.json`, `genesis.json`, `rollup.json`: L1 900 / L2 901, 200 ms blocks / 150 ms seal, test-junk dev accounts).
 - 2026-12-02: Completed live 5-service native 200ms devnet & verified pipeline (`src/batcher/devnet/pipeline.S`, `etc/devnet/{devnet.just,devnet_runtime.py,smoke.py}`, `docs/DEVNET.md`): 3 new Z3-proved functions, live smoke proved ~201ms block cadence, HS256 JWT Engine API, L1 deposit + L2 tx, 43 BLS12-381-checked EIP-4844 blobs, and 81 safe L2 blocks with 100% identical sequencer/verifier hashes & state roots.
 - 2026-12-02: Completed verified Q15 fixed-point DA backlog `ThrottleController` (`src/batcher/throttle/throttle.{inc,S}`, `throttle_test.S`, 8 Z3-proved functions in 7.1s covering Off/Step/Linear/Quadratic curves, `quad <= linear`, and `[lower, upper]` limit safety + 256-iter fuzz).
+- 2026-12-02: Completed verified multi-blob EIP-4844 DA egress packer & 128-bit fee-economic selector (`src/batcher/encoder/egress.S`, `egress_test.S`, 7 Z3-proved functions in 40s, 3-blob 270KB cross-lane consensus round-trip + 256-iter ceiling fuzz).
