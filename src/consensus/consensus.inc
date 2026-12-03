@@ -455,4 +455,28 @@
 #define DPIPE_INCL                   20568
 #define DPIPE_SIZE                   20656
 
+/* Stateful BatchQueue / BatchMux (7040 bytes, 16-byte aligned; static bounded buffers). */
+#define MAKO_BQ_L1_CAP               16
+#define MAKO_BQ_BATCH_CAP            32
+#define MAKO_BQ_ORIGIN_READY         0
+#define MAKO_BQ_ORIGIN_BEHIND        1
+#define MAKO_BQ_EMPTY_WAIT           0
+#define MAKO_BQ_EMPTY_GEN            1
+#define MAKO_BQ_EMPTY_ADVANCE        2
+
+/* BatchEntry (176 bytes, 8-byte aligned: SingleBatchView + inclusion BlockInfo). */
+#define BQE_BATCH                    0
+#define BQE_INCL                     96
+#define BQE_SIZE                     176
+
+#define BQ_L1_COUNT                  0
+#define BQ_BATCH_COUNT               8
+#define BQ_HOLOCENE_STRICT           16
+#define BQ_NEED_FLUSH                24
+#define BQ_HAS_ORIGIN                32
+#define BQ_ORIGIN                    40
+#define BQ_L1_BLOCKS                 120
+#define BQ_ENTRIES                   1400
+#define BQ_SIZE                      7040
+
 #endif /* MAKO_CONSENSUS_INC */
