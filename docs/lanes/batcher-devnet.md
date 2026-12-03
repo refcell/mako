@@ -15,7 +15,7 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - Native 200 ms L2 blocks (150 ms seal), zero flashblocks.
 
 ## Backlog
-- [ ] `src/batcher/compress/`: Pure-ASM RFC 1950/1951 zlib/DEFLATE encoder & decoder (stored + fixed Huffman + Adler-32 checksum) + Z3 Adler-32 & round-trip decompression proofs + seeded fuzz
+- [x] `src/batcher/compress/`: Pure-ASM RFC 1950/1951 zlib/DEFLATE encoder & decoder (stored + fixed Huffman + Adler-32 checksum) + Z3 Adler-32 & round-trip decompression proofs + seeded fuzz
 - [ ] `src/batcher/compress/`: Pure-ASM Brotli channel byte (`0x01`) framing + uncompressed/static-LZ77 encoder & decoder + Z3 round-trip proofs
 - [ ] `src/batcher/channel/`: `ChannelBuilder` state machine (accumulates L2 blocks into Singular/SpanBatch, tracks `max_channel_duration`, `target_frame_size`, `sub_safety_margin`, outputs ordered OP Stack frames) + Z3 frame-size bound proofs
 - [ ] `src/batcher/blob/`: EIP-4844 blob encoder/decoder (4096 field elements x 32 bytes, 31-byte payload packing per field element respecting BLS12-381 modulus `< r` with version byte `0x00`) + Z3 exact bijection & field-bound proofs!
@@ -27,3 +27,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 ## Log
 - 2026-12-02: Bootstrap landed — initial `etc/devnet/devnet.just` scaffold.
 - 2026-12-02: Added verified pure-ASM Adler-32 (`src/batcher/compress/adler32.S`) and RFC 1950/1951 table-free DEFLATE Fixed Huffman / LZ77 length+distance bijection codecs (`src/batcher/compress/deflate_codec.S`, 11 Z3-proved functions).
+- 2026-12-02: Completed RFC 1950/1951 pure-ASM zlib/DEFLATE stack (`bitstream.S`, `zlib.S`, `zlib_dec.S`, `zlib_test.S`, 27 new Z3-proved functions, Python zlib RFC interop + 160-iter seeded PRNG fuzz).
