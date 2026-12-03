@@ -36,4 +36,24 @@
 #define BLOB_FE_BYTES           32
 
 
+/* Host-side accelerated precompile oracle (OP Stack HintType::L1Precompile). */
+#define PCACC_HINT_HDR_LEN      28   /* addr[20] || gas_be[8] */
+#define PCACC_STATUS_ERR        0
+#define PCACC_STATUS_OK         1
+#define PCACC_SPEC_ISTHMUS      7    /* matches EVM_SPEC_ISTHMUS */
+
+/* EvmPrecompileReq (64B) / EvmPrecompileRes (16B) ABI offsets. */
+#define PCACC_REQ_SIZE          64
+#define PCACC_REQ_ID            0
+#define PCACC_REQ_SPEC_ID       8
+#define PCACC_REQ_IN_PTR        16
+#define PCACC_REQ_IN_LEN        24
+#define PCACC_REQ_GAS_LIMIT     32
+#define PCACC_REQ_OUT_PTR       40
+#define PCACC_REQ_OUT_CAP       48
+#define PCACC_REQ_EXT_FN        56
+#define PCACC_RES_SIZE          16
+#define PCACC_RES_GAS_USED      0
+#define PCACC_RES_OUT_LEN       8
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
