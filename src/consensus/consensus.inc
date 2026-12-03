@@ -261,4 +261,36 @@
 #define CB_SLOTS                     160
 #define CB_SIZE                      17568
 
+/* Derivation Stages 5-7: ChannelReader, BatchQueue validity, DepositLog, AttributesQueue. */
+#define MAKO_CH_COMP_BROTLI          1
+#define MAKO_CH_COMP_ZLIB_METHOD     8
+
+#define MAKO_BATCH_DROP              0
+#define MAKO_BATCH_ACCEPT            1
+#define MAKO_BATCH_UNDECIDED         2
+#define MAKO_BATCH_FUTURE            3
+#define MAKO_BATCH_PAST              4
+
+/* DepositLogView (144 bytes, 8-byte aligned; decoded TransactionDeposited v0 log). */
+#define DLOG_MINT                    0
+#define DLOG_VALUE                   32
+#define DLOG_FROM                    64
+#define DLOG_TO                      84
+#define DLOG_GAS_LIMIT               104
+#define DLOG_DATA_PTR                112
+#define DLOG_DATA_LEN                120
+#define DLOG_IS_CREATION             128
+#define DLOG_SIZE                    144
+
+/* PayloadAttrsView (64 bytes, 8-byte aligned; output of Stage 7 AttributesQueue). */
+#define PATTR_TIMESTAMP              0
+#define PATTR_L1_TX_PTR              8
+#define PATTR_L1_TX_LEN              16
+#define PATTR_BATCH_TXS_PTR          24
+#define PATTR_BATCH_TXS_LEN          32
+#define PATTR_NO_TX_POOL             40
+#define PATTR_INJECT_DEPOSITS        48
+#define PATTR_EPOCH_NUM              56
+#define PATTR_SIZE                   64
+
 #endif /* MAKO_CONSENSUS_INC */
