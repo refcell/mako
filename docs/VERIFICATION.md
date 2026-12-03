@@ -77,6 +77,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    per-obligation Z3 & `SymMem` diagnostic profile, and `--cross-elf` cross-assembles all `src/`
    and `bin/` sources to Linux AArch64 ELF64 objects (`-Wa,-L`) and verifies them under the same
    100% coverage gate.
+   `--audit-contracts` (`proofs/verifier/gen_contract.py`) audits full-repo call-graph contract
+   soundness (0 orphans, 0 recursive cycles, 100% BL coverage, transitive stack bounds), and
+   `--gen-contract <name>` emits ready-to-use `@contract` templates from decoded machine words.
 
 ## Trusted Computing Base (TCB) & Hardware Self-Test
 
@@ -92,7 +95,7 @@ our formal AArch64 operational semantics directly against real Apple Silicon har
 across randomized + boundary inputs covering 100% of executable decoded opcodes (206 opcodes,
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, Crypto, LSE, LL/SC, PAC/BTI, IEEE-754 FP).
 In addition, `proofs/verifier/test_soundness.py` (invoked automatically by `just verify-selftest`)
-runs 24 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack
+runs 28 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack
 overflow, callee-saved GPR/SIMD clobbers, misaligned `SP` at `BL`, reachable `BRK`, broken loop
 base/step/variant, frame leaks, circular `@contract`s, OOB `BR` CFI, unmodeled words, invalid
 objects, and tampered `.smt2` certificates are all rejected.

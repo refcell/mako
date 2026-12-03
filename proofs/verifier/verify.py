@@ -483,6 +483,12 @@ def main() -> int:
         "--cross-elf", action="store_true", help="Cross-assemble and verify Linux ELF64 objects"
     )
     ap.add_argument(
+        "--audit-contracts", action="store_true", help="Audit full call-graph contract soundness"
+    )
+    ap.add_argument(
+        "--gen-contract", default="", help="Generate @contract template for one function"
+    )
+    ap.add_argument(
         "--jobs", "-j", type=int, default=0, help="Worker processes (0 = CPU count)"
     )
     ap.add_argument("--no-cache", action="store_true", help="Bypass incremental proof cache")
@@ -502,6 +508,14 @@ def main() -> int:
         from cross_elf import run_cross_elf
 
         return run_cross_elf(args.filter, args.jobs, args.no_cache, args.verbose)
+    if args.audit_contracts:
+        from gen_contract import run_audit_cli
+
+        return run_audit_cli()
+    if args.gen_contract:
+        from gen_contract import run_gen_cli
+
+        return run_gen_cli(args.gen_contract)
     smt2_dir = Path(args.smt2_dir) if args.smt2_dir else SMT2_DIR
     if args.check_smt2 and not args.emit_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)

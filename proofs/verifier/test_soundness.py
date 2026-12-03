@@ -378,6 +378,27 @@ def run_soundness_suite(td: Path | None = None) -> int:
     empty_smt.write_text("(set-logic QF_BV)\n(check-sat)\n")
     _expect_fail("smt2_empty", lambda: check_smt2_file(empty_smt))
     n += 2
+    # 21. Call-graph contract soundness auditor fail-closed checks (orphan, cycle, unhandled BL).
+    from gen_contract import audit_call_graph, generate_contract_template
+
+    _expect_fail("audit_orphan_contract", lambda: audit_call_graph(
+        {"bad_mut_a": fns["bad_mut_a"]},
+        {"bad_mut_a": ProofSpec(name="bad_mut_a")},
+        {"nonexistent_fn": lambda st, obs: contract_return(st, "x")},
+    ))
+    _expect_fail("audit_unhandled_bl", lambda: audit_call_graph(
+        {"bad_mut_a": fns["bad_mut_a"], "bad_mut_b": fns["bad_mut_b"]},
+        {"bad_mut_a": ProofSpec(name="bad_mut_a"), "bad_mut_b": ProofSpec(name="bad_mut_b")},
+        {},
+    ))
+    _expect_fail("audit_stack_overflow", lambda: audit_call_graph(
+        {"bad_stack_overflow": fns["bad_stack_overflow"]},
+        {"bad_stack_overflow": ProofSpec(name="bad_stack_overflow", stack_limit=16)},
+        {},
+    ))
+    tmpl = generate_contract_template(fns["bad_clobber_x19"])
+    assert '@contract("bad_clobber_x19")' in tmpl and "contract_return" in tmpl
+    n += 4
 
     return n
 
