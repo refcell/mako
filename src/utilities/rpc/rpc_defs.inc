@@ -48,4 +48,25 @@
 #define RPC_RESP_FLAGS           56
 #define RPC_RESP_SIZE            64
 
+/* Standard Ethereum JSON-RPC WebSocket PubSub (eth_subscribe / eth_unsubscribe). */
+#define WSSUB_KIND_NONE          0
+#define WSSUB_KIND_NEW_HEADS     1
+#define WSSUB_KIND_LOGS          2
+#define WSSUB_KIND_PENDING_TXS   3
+#define WSSUB_KIND_SYNCING       4
+#define WSSUB_MAX_SUBS           32
+
+/* MakoWsSubEntry: 32 bytes per subscription slot. */
+#define WSSUB_ENT_ACTIVE         0
+#define WSSUB_ENT_ID             8
+#define WSSUB_ENT_KIND           16
+#define WSSUB_ENT_CONN_ID        24
+#define WSSUB_ENT_SIZE           32
+
+/* MakoWsSubReg: 1040 bytes (header 16B + 32 x 32B slots). */
+#define WSSUB_REG_NEXT_ID        0
+#define WSSUB_REG_ACTIVE_CNT     8
+#define WSSUB_REG_ENTRIES        16
+#define WSSUB_REG_SIZE           1040
+
 #endif /* MAKO_RPC_DEFS_INC */
