@@ -277,8 +277,8 @@ FN_BEGIN mako_sha512_rounds16
     ret
 FN_END mako_sha512_rounds16
 
-/* void mako_sha512_compress(u64 state[8], const u8 block[128]). */
-FN_BEGIN mako_sha512_compress
+/* void mako_sha512_compress_scalar(u64 state[8], const u8 block[128]). */
+FN_BEGIN mako_sha512_compress_scalar
     ldp     x2, x3, [x0, #0]
     ldp     x4, x5, [x0, #16]
     ldp     x6, x7, [x0, #32]
@@ -349,6 +349,20 @@ FN_BEGIN mako_sha512_compress
     stp     x4, x5, [x0, #16]
     stp     x6, x7, [x0, #32]
     stp     x8, x9, [x0, #48]
+    ret
+FN_END mako_sha512_compress_scalar
+
+/* void mako_sha512_compress(u64 state[8], const u8 block[128]).
+ * Dispatches to ARMv8.2 SHA-512 hardware compression when available. */
+FN_BEGIN mako_sha512_compress
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+#if defined(__APPLE__) || defined(__ARM_FEATURE_SHA512)
+    bl      SYM(mako_sha512_compress_hw)
+#else
+    bl      SYM(mako_sha512_compress_scalar)
+#endif
+    ldp     x29, x30, [sp], #16
     ret
 FN_END mako_sha512_compress
 

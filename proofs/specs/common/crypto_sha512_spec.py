@@ -305,7 +305,7 @@ def _inv_comp(e: SymState, st: SymState) -> z3.BoolRef:
 
 
 register_spec(ProofSpec(
-    name="mako_sha512_compress",
+    name="mako_sha512_compress_scalar",
     stack_limit=960,
     setup=_setup_compress,
     call_handler=_compress_call_handler,
@@ -321,6 +321,25 @@ register_spec(ProofSpec(
             havoc_sp=True,
         ),
     ),
+))
+
+
+def _compress_disp_handler(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target in ("mako_sha512_compress_hw", "mako_sha512_compress_scalar"):
+        check_mem_access(st, st.regs[0], 64, True, obligations, f"c512d_st_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 128, False, obligations, f"c512d_blk_0x{st.pc:x}")
+        clobber_caller_saved(st, f"c512d_{st.steps}")
+        return
+    raise AssertionError(f"unexpected call target {target} in mako_sha512_compress")
+
+
+register_spec(ProofSpec(
+    name="mako_sha512_compress",
+    stack_limit=32,
+    setup=_setup_compress,
+    call_handler=_compress_disp_handler,
 ))
 
 
