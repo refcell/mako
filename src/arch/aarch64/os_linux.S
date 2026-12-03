@@ -20,6 +20,7 @@
 #define SYS_sendto        206
 #define SYS_recvfrom      207
 #define SYS_setsockopt    208
+#define SYS_getsockname   204
 
 FN_BEGIN mako_os_write
     mov     x8, #SYS_write
@@ -137,3 +138,9 @@ FN_BEGIN mako_os_recvfrom
     svc     #0
     ret
 FN_END mako_os_recvfrom
+
+FN_BEGIN mako_os_getsockname
+    mov     x8, #SYS_getsockname
+    svc     #0
+    ret
+FN_END mako_os_getsockname

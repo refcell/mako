@@ -76,3 +76,7 @@ FN_END mako_os_sendto
 FN_BEGIN mako_os_recvfrom
     b       SYM(recvfrom)
 FN_END mako_os_recvfrom
+
+FN_BEGIN mako_os_getsockname
+    b       SYM(getsockname)
+FN_END mako_os_getsockname
