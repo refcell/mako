@@ -20,7 +20,7 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - [x] `src/batcher/channel/`: `ChannelBuilder` state machine (accumulates L2 blocks into Singular/SpanBatch, tracks `max_channel_duration`, `target_frame_size`, `sub_safety_margin`, outputs ordered OP Stack frames) + Z3 frame-size bound proofs
 - [x] `src/batcher/blob/`: EIP-4844 blob encoder/decoder (4096 field elements x 32 bytes, 31-byte payload packing per field element respecting BLS12-381 modulus `< r` with version byte `0x00`) + Z3 exact bijection & field-bound proofs!
 - [x] `src/batcher/submit/`: Batcher L1 submission state machine (tracks pending L1 txs, handles receipt confirmation, gas-price bump on stall, requeue on L1 reorg, safe-head progression) over `IoVtable`
-- [ ] `etc/devnet/genesis.json` & `rollup.json`: clean public-only devnet genesis (chain ID 901 L2, 900 L1, 200 ms L2 block time, well-known test-junk prefunded accounts)
+- [x] `etc/devnet/genesis.json` & `rollup.json`: clean public-only devnet genesis (chain ID 901 L2, 900 L1, 200 ms L2 block time, well-known test-junk prefunded accounts)
 - [ ] `etc/devnet/devnet.just` + `docs/DEVNET.md`: `just devnet up` launches native `mako` L1 dev node + L2 sequencer EL + L2 sequencer CL (200 ms blocks) + batcher + L2 verifier EL/CL
 - [ ] `just devnet smoke`: verifies L2 produces 200 ms blocks, processes deposits from L1, accepts user txs, batcher submits batches to L1, and verifier derives identical safe L2 block hashes & state roots from L1!
 
@@ -32,3 +32,4 @@ native local 200 ms L2 devnet (`just devnet up && just devnet smoke && just devn
 - 2026-12-02: Completed verified OP Stack `ChannelBuilder` (`src/batcher/channel/channel.{inc,S}`, `channel_test.S`, 14 Z3-proved functions incl. frame-size bounds `23 <= len <= target <= 1MB`, cross-lane `mako_frame_parse_v0` interop + 64-channel fuzz).
 - 2026-12-02: Completed verified EIP-4844 blob codec (`src/batcher/blob/blob.S`, `blob_test.S`, 10 Z3-proved functions in 10.5s incl. exact 24-bit<->4x6-bit bijection & 256-bit BLS12-381 `< r` field proofs, 130,044B max-size & 256-round fuzz).
 - 2026-12-02: Completed verified `BatcherSubmitter` state machine over `IoVtable` (`src/batcher/submit/submit.{inc,S}`, `submit_test.S`, 12 Z3-proved functions in 19.4s covering send, receipt confirm, safe-head advance, stall +12.5% fee bump, L1 reorg requeue, finalized GC).
+- 2026-12-02: Added clean public-only devnet configs (`etc/devnet/l1-genesis.json`, `genesis.json`, `rollup.json`: L1 900 / L2 901, 200 ms blocks / 150 ms seal, test-junk dev accounts).
