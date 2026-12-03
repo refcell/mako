@@ -32,3 +32,4 @@ verified cryptographic primitives for Ethereum & Base L2.
 - 2026-12-02: Shipped RIPEMD-160 and EVM precompile `0x03` (`src/common/crypto/ripemd160.S`, 10 verified fns, 359 SMT obligations UNSAT, ISO 10118-3 vectors + streaming fuzz).
 - 2026-12-02: Shipped BLAKE2b F compression and EIP-152 precompile `0x09` (`src/common/crypto/blake2f.S`, 7 verified fns, 190 SMT obligations UNSAT, RFC 7693 + EIP-152 vectors + fuzz).
 - 2026-12-02: Shipped constant-time `secp256k1` prime field $F_p$ (`src/common/crypto/secp256k1_fp.S`, 13 verified fns, 244 SMT obligations UNSAT, vectors + field-axiom fuzz).
+- 2026-12-02: Shipped constant-time `secp256k1` scalar field $F_n$ (`src/common/crypto/secp256k1_fn.S`, 11 verified fns, 163 SMT obligations UNSAT, EIP-2 high-s + vectors + field-axiom fuzz).
