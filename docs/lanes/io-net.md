@@ -12,6 +12,8 @@ metrics, and CLI/logging.
   identical assembly runs on live sockets/disk and inside `mako-sim`.
 - `src/arch/aarch64/os_darwin.S` remains strictly thin syscall tail-calls (<= 8 insns each,
   zero logic) verified by `os_shim_spec.py`.
+- Metrics use ARMv8-A single-copy atomic 64-bit aligned loads/stores with overflow saturation for
+  single-threaded event-loop & DST safety (upgradeable to LSE `LDADDAL` once modeled in verifier).
 
 ## Backlog
 - [x] Minimal OS syscall shims (`os_darwin.S`, `os_linux.S`) + `mako_hex_encode_u64` + `mako_cstr_len_bounded` + 100% Z3 proofs
@@ -23,7 +25,7 @@ metrics, and CLI/logging.
 - [x] `src/utilities/json/`: zero-alloc streaming RFC 8259 JSON lexer/parser (objects, arrays, strings, hex quantities, integers, booleans, null) & JSON writer + Z3 termination/bounds proofs + fuzz
 - [x] `src/utilities/rpc/`: JSON-RPC 2.0 envelope parser, method router, error formatter (`-32700..-32603`), batch support
 - [x] `src/utilities/jwt/`: HS256 JWT (RFC 7519) Engine API bearer token generator & verifier (Base64URL codec + HMAC-SHA256 + `iat` ±60 s window check) + Z3 constant-time compare proof
-- [ ] `src/utilities/metrics/`: atomic counters/gauges/histograms + Prometheus text exposition formatter
+- [x] `src/utilities/metrics/`: atomic counters/gauges/histograms + Prometheus text exposition formatter
 - [ ] `src/utilities/cli/`: CLI flag/subcommand parser (`node`, `consensus`, `batcher`, `proof`, `replay`, `version`) + structured key=value logger
 
 ## Log
@@ -36,3 +38,4 @@ metrics, and CLI/logging.
 - 2026-12-02: Landed `src/utilities/json/{json_defs.inc,lex,parse,write,json_test}.S` (21 verified RFC 8259 streaming lexer, depth<=32 PDA value validator, zero-copy object lookup, Ethereum hex quantity codec, escaping JSON writer) + 100% Z3 proofs & 2048-iter fuzz.
 - 2026-12-02: Landed `src/utilities/rpc/{rpc_defs.inc,rpc,rpc_test}.S` (10 verified JSON-RPC 2.0 routines: envelope parser, bounded route table lookup, result & `-32700..-32603` error formatters, streaming batch iterator) + 100% Z3 proofs (415 obs) & 512-iter fuzz.
 - 2026-12-02: Landed `src/utilities/jwt/{b64url,jwt,jwt_test}.S` (14 verified routines: branchless RFC 4648 §5 Base64URL codec with canonical tail check, constant-time `mako_jwt_ct_eq32`, overflow-safe ±60 s `mako_jwt_check_iat`, `jwt.hex` parser, HS256 JWT sign & verify with `alg=="HS256"` enforcement & MAC zeroization) + 100% Z3 proofs (467 obs) & 256-iter fuzz.
+- 2026-12-02: Landed `src/utilities/metrics/{metrics_defs.inc,metrics,prom,metrics_test}.S` (13 verified routines: saturating monotonic counters, signed-saturating gauges, 8-bucket cumulative histograms, Prometheus 0.0.4 text exposition formatter) + 100% Z3 proofs (364 obs) & 512-sample fuzz.
