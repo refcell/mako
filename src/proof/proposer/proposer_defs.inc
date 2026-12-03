@@ -91,4 +91,69 @@
 #define AV_ERR_NOT_PROPER_GAME    13    /* 0x7c3e4fdb */
 #define AV_ERR_INVALID_PARENT     14    /* 0x346119f7 */
 
+/* MakoIntervalCfg (64 bytes): Denim fork-aware cadence config.
+ *  [0]  denim_block (u64)        activation L2 block for fast cadence
+ *  [8]  slow_block_iv (u64)      pre-Denim BLOCK_INTERVAL (>0)
+ *  [16] slow_inter_iv (u64)      pre-Denim INTERMEDIATE_BLOCK_INTERVAL (>0)
+ *  [24] fast_block_iv (u64)      post-Denim BLOCK_INTERVAL (>0)
+ *  [32] fast_inter_iv (u64)      post-Denim INTERMEDIATE_BLOCK_INTERVAL (>0)
+ *  [40] finalized_head (u64)     latest finalized L2 block
+ *  [48] max_pending (u64)        max in-flight targets (clamped <= 16)
+ *  [56] reserved */
+#define PIV_SIZE                  64
+#define PIV_DENIM_BLOCK           0
+#define PIV_SLOW_BLOCK_IV         8
+#define PIV_SLOW_INTER_IV         16
+#define PIV_FAST_BLOCK_IV         24
+#define PIV_FAST_INTER_IV         32
+#define PIV_FINALIZED_HEAD        40
+#define PIV_MAX_PENDING           48
+#define PIV_MAX_QUEUE_CAP         16
+
+/* MakoProofTarget (32 bytes, power-of-2 stride <<5):
+ *  [0]  start_block (u64)
+ *  [8]  target_block (u64)
+ *  [16] block_interval (u64)
+ *  [24] inter_interval (u64) */
+#define PTGT_SIZE                 32
+#define PTGT_START_BLOCK          0
+#define PTGT_TARGET_BLOCK         8
+#define PTGT_BLOCK_IV             16
+#define PTGT_INTER_IV             24
+
+/* MakoRecoveryCache (64 bytes): ProofRecoveryCache parity.
+ *  [0]  valid (u64: 0=empty, 1=populated)
+ *  [8]  game_count (u64)
+ *  [16] tip_block (u64)
+ *  [24] anchor_block (u64)
+ *  [32..51] parent_addr[20]
+ *  [52..63] reserved */
+#define PRC_SIZE                  64
+#define PRC_VALID                 0
+#define PRC_GAME_COUNT            8
+#define PRC_TIP_BLOCK             16
+#define PRC_ANCHOR_BLOCK          24
+#define PRC_PARENT_ADDR           32
+
+/* Recovery cache decision codes (proof_recovery.rs). */
+#define PRC_ACT_USE_CACHED        0
+#define PRC_ACT_RESUME_WALK       1
+#define PRC_ACT_RESET_TO_ANCHOR   2
+
+/* KnownRevert submission classification (base-proof-submission classifier.rs). */
+#define SUBM_REV_RETRYABLE        0
+#define SUBM_REV_GAME_EXISTS      1     /* 0x014f6fe5 */
+#define SUBM_REV_ALREADY_PROVEN   2     /* 0x7141297a */
+#define SUBM_REV_L1_ORIGIN_OLD    3     /* 0x0f0b8f81 */
+#define SUBM_REV_INVALID_PARENT   4     /* 0x346119f7 */
+#define SUBM_REV_INVALID_SIGNER   5     /* 0xbf18af43 */
+#define SUBM_REV_INVALID_PROOF    6     /* 0x09bde339 */
+
+/* Submission pipeline action directives. */
+#define SUBM_ACT_RETRY            0
+#define SUBM_ACT_ADVANCE          1
+#define SUBM_ACT_REPROVE          2
+#define SUBM_ACT_RECOVER          3
+#define SUBM_ACT_ABORT            4
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
