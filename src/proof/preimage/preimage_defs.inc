@@ -24,4 +24,14 @@
 #define LOCAL_IDENT_L1_HEAD_NUM     10
 #define LOCAL_IDENT_L2_SCHED_BLOCK  11
 
+/* MakoCachingOracle (64 bytes): bounded preimage cache + hint writer wrapper. */
+#define CORA_SIZE       64
+#define CORA_ORACLE_VT  0
+#define CORA_HINT_VT    8
+#define CORA_STORE      16
+#define CORA_HITS       24
+#define CORA_MISSES     32
+#define CORA_EVICTIONS  40
+#define CORA_HINTS_SENT 48
+
 #endif /* MAKO_PROOF_PREIMAGE_DEFS_INC */

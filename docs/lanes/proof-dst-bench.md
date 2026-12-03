@@ -30,7 +30,7 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `bin/mako-test/main.S`: add optional substring filter (`just test <filter>`) + per-test timing in microseconds
 - [x] `bin/mako-bench/main.S` + `docs/BENCHMARKS.md`: comprehensive microbenchmark suite (U256, RLP, Keccak, secp256k1, MPT, EVM, block build) + automated `just metrics` LOC/proof report
 - [x] `etc/scripts/fetch-vectors.sh` + `just vectors`: fetch public Ethereum / OP Stack test vectors into git-ignored `.cache/vectors/` and wire into `just test`
-- [ ] `src/proof/preimage/cache.S`: Bounded CachingOracle (`base-proof` `CachingOracle`) pairing `MakoWitnessStore` with `IoVtable` preimage client + Z3 cache-consistency & hit/miss bounds proofs
+- [x] `src/proof/preimage/cache.S`: Bounded CachingOracle (`base-proof` `CachingOracle`) pairing `MakoWitnessStore` with `IoVtable` preimage client + Z3 cache-consistency & hit/miss bounds proofs
 - [ ] `src/proof/client/journal.S`: OP Stack fault-proof intermediate-root sampler & aggregate proof journal commitment (`keccak256` over BootInfo + intermediate roots + proposer) + Z3 proofs
 - [ ] `src/proof/challenger/bond.S`: OP Stack Fault Dispute Game bond ledger, grandfather chess-clock accumulator, and bond conservation/payout verification + Z3 ETH-conservation proofs
 - [ ] `src/testing/sim/fault_proof_dst.S`: End-to-end DST dispute scenario (sequencer -> proposer -> Byzantine/honest claims -> client proof -> FDG resolution) verifying honest party wins across seeded swarms + Z3 proofs
@@ -48,3 +48,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-02: `bin/mako-sim` (`<seed>`, `swarm`, `minimize`) & `bin/mako-test` (substring filter + us timing) landed with verified `src/testing/{substr,sim/cli}.S` — 603/603 verified (100% coverage), 15,582 SMT obligations UNSAT.
 - 2026-12-02: `bin/mako-bench` + `src/testing/bench.S` + `docs/BENCHMARKS.md` landed — 11 verified microbenchmarks across U256, Keccak-256 (325.7 MB/s), SHA-256, secp256k1 F_p, RLP (2.87 ns/op), MPT HP, EVM stack, and 4-node 200ms DST (734 ns/slot); 644/644 verified (16,707 SMT UNSAT).
 - 2026-12-02: `etc/scripts/fetch-vectors.sh`, `etc/scripts/verify-vectors.py`, `just vectors`, and `etc/ci/ci.yml` landed — 69/69 official Ethereum Foundation RLP/MPT/SecureMPT vectors pass bit-for-bit against AArch64 `libmako`; initial backlog 100% complete, Phase 2 backlog queued.
+- 2026-12-02: `src/proof/preimage/cache.S` landed — 6 verified AArch64 `CachingOracle` functions (init, flush, bounded insert-with-eviction, hint passthrough, cache-hit/miss `get` & `get_exact`), 140 SMT obligations UNSAT (100% coverage), tests passing.
