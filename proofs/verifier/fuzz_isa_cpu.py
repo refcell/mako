@@ -18,15 +18,17 @@ from spec_api import mount_rodata
 REQUIRED_FUZZ_OPS: Set[str] = {
     "ADC", "ADD_EXT", "ADD_IMM", "ADD_REG", "ADR", "ADRP", "AESD", "AESE", "AESIMC", "AESMC",
     "AND_IMM", "AND_REG", "ASRV", "B", "BCAX", "BFM", "BIC_REG", "BL", "BR", "B_COND", "CBNZ",
-    "CBZ", "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLS", "CLZ", "CRC32B", "CRC32CB",
-    "CRC32CH", "CRC32CW", "CRC32CX", "CRC32H", "CRC32W", "CRC32X", "CSEL", "CSINC",
-    "CSINV", "CSNEG", "EON_REG", "EOR3", "EOR_IMM", "EOR_REG", "EXTR",
-    "FMOV_G2V", "FMOV_V2G", "LDP", "LDR", "LDR_LIT", "LSLV", "LSRV", "MADD",
+    "CAS", "CBZ", "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLS", "CLZ", "CRC32B",
+    "CRC32CB", "CRC32CH", "CRC32CW", "CRC32CX", "CRC32H", "CRC32W", "CRC32X", "CSEL", "CSINC",
+    "CSINV", "CSNEG", "DMB", "DSB", "EON_REG", "EOR3", "EOR_IMM", "EOR_REG", "EXTR",
+    "FMOV_G2V", "FMOV_V2G", "ISB", "LDADD", "LDAR", "LDCLR", "LDEOR", "LDP", "LDR", "LDR_LIT",
+    "LDSET", "LDSMAX", "LDSMIN", "LDUMAX", "LDUMIN", "LSLV", "LSRV", "MADD",
     "MOVK", "MOVN", "MOVZ", "MSUB", "NOP", "ORN_REG", "ORR_IMM", "ORR_REG",
     "PMULL", "PMULL2", "PRFM_LIT", "RAX1", "RBIT", "RET", "REV", "REV16", "REV32", "RORV",
     "SBC", "SBFM", "SDIV", "SHA256H", "SHA256H2", "SHA256SU0", "SHA256SU1",
     "SHA512H", "SHA512H2", "SHA512SU0", "SHA512SU1",
-    "SMADDL", "SMSUBL", "SMULH", "STP", "STR", "SUB_EXT", "SUB_IMM", "SUB_REG", "TBNZ", "TBZ",
+    "SMADDL", "SMSUBL", "SMULH", "STLR", "STP", "STR", "SUB_EXT", "SUB_IMM", "SUB_REG", "SWP",
+    "TBNZ", "TBZ",
     "UBFM", "UDIV", "UMADDL", "UMSUBL", "UMULH", "VADD", "VADDV", "VAND", "VBIC", "VBIF",
     "VBIT", "VBSL", "VCMEQ", "VCMEQ_Z", "VCMGT", "VCMHI", "VCMHS", "VCMTST", "VDUP_E",
     "VDUP_G", "VEOR", "VEXT", "VINS_E", "VINS_G", "VLD1", "VLDP", "VLDR", "VLDR_LIT",
@@ -356,6 +358,22 @@ def _gen_neon_crypto_body(rng: random.Random) -> List[str]:
         "mov     x11, x8",
         "st1     {v0.16b, v1.16b}, [x11], #32",
         "ld1     {v2.16b, v3.16b}, [x8]",
+        # ARMv8 barriers, LDAR/STLR, and ARMv8.1 LSE atomics on scratch [x8..x8+55]
+        "dmb     ish",
+        "dsb     sy",
+        "isb",
+        "stlr    x0, [x8, #0]",
+        "ldar    x1, [x8, #0]",
+        "casal   x1, x2, [x8]",
+        "swpal   x3, x4, [x8]",
+        "ldaddal x2, x5, [x8]",
+        "ldclral x3, x6, [x8]",
+        "ldeoral x4, x7, [x8]",
+        "ldsetal x5, x0, [x8]",
+        "ldsmax  x1, x2, [x8]",
+        "ldsmin  x3, x4, [x8]",
+        "ldumax  x5, x6, [x8]",
+        "ldumin  x7, x0, [x8]",
     ]
 
 
@@ -470,7 +488,7 @@ def run_isa_opcode_fuzzer(
     dylib = td / "libisa_fuzz.dylib"
     src.write_text("\n\n".join(asm_parts) + "\n")
     subprocess.check_call([
-        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto+crc",
+        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto+crc+lse",
         f"-I{include_dir}", "-c", str(src), "-o", str(obj),
     ])
     subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])

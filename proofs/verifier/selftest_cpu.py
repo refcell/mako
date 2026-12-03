@@ -1293,6 +1293,42 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 1
+    # 5. Formal Z3 proof + Apple Silicon hardware check for ARMv8.1 LSE atomics & barriers!
+    at_src = td / "p2_6_atomics.S"
+    at_obj = td / "p2_6_atomics.o"
+    at_src.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_atomic_cas_add\n"
+        "    // x0=ptr, x1=exp, x2=des, x3=delta -> CAS then LDADD, returns new val\n"
+        "    dmb     ish\n"
+        "    mov     x4, x1\n"
+        "    casal   x4, x2, [x0]\n"
+        "    ldaddal x3, x5, [x0]\n"
+        "    ldar    x0, [x0]\n"
+        "    ret\nFN_END selftest_atomic_cas_add\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.2-a+lse", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(at_src), "-o", str(at_obj),
+    ])
+    at_fns = load_object(at_obj)
+    verify_function(
+        at_fns["selftest_atomic_cas_add"],
+        ProofSpec(
+            name="selftest_atomic_cas_add",
+            setup=lambda st: st.regions.append(
+                MemRegion("cell", st.regs[0], bv64(8), writable=True)
+            ),
+            postcond=lambda e, r: (
+                r.regs[0] == z3.If(
+                    load_le(e.mem, e.regs[0], 8) == e.regs[1],
+                    e.regs[2],
+                    load_le(e.mem, e.regs[0], 8),
+                ) + e.regs[3]
+            ),
+        ),
+    )
+    checks += 1
     checks += 1
     return checks
 

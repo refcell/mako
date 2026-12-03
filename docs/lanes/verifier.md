@@ -28,7 +28,11 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - [x] Phase 2: ARMv8 integer multiply-accumulate & extra ops (`UMULL`/`SMULL`/`UMADDL`/`SMADDL`/`UMSUBL`/`SMSUBL`/`CLS`), plus verified bounded jump-table `BR` dispatch for O(1) EVM opcode tables
 - [x] Phase 2: ARMv8.1/v8.2 Crypto & Checksum ISA (`CRC32B/H/W/X`, `CRC32CB/H/W/X`, `AESE`/`AESD`/`AESMC`/`AESIMC`, `PMULL`/`PMULL2`, `SHA512H`/`SHA512H2`/`SHA512SU0`/`SHA512SU1`) + Apple Silicon hardware differential tests
 - [x] Phase 2: Extended NEON/SIMD ALU & shuffles (`SHL`/`USHR`/`SSHR`, `CMEQ`/`CMGT`/`CMHI`, `UZP1`/`UZP2`/`ZIP1`/`ZIP2`/`TRN1`/`TRN2`, `LD1`/`ST1`, `SMOV`, `INS` elem-to-elem) + hardware fuzzer coverage
-- [ ] Phase 2: ARMv8.1 LSE atomics & memory barriers (`DMB`/`DSB`/`ISB`, `LDAR`/`STLR`, `CAS`/`LDADD`/`SWP`/`LDCLR`/`LDSET`) for lock-free ring buffers and concurrent RPC/sequencer state
+- [x] Phase 2: ARMv8.1 LSE atomics & memory barriers (`DMB`/`DSB`/`ISB`, `LDAR`/`STLR`, `CAS`/`LDADD`/`SWP`/`LDCLR`/`LDSET`) for lock-free ring buffers and concurrent RPC/sequencer state
+- [ ] Phase 3: ARMv8.0 Exclusive load/store (`LDXR`/`STXR`/`LDAXR`/`STLXR`/`CLREX`) + `BTI` / PAC hints (`PACIASP`/`AUTIASP`/`XPACI`) for ARMv8.0 Linux & hardened ABI compatibility
+- [ ] Phase 3: Vector population-count & integer math plugin (`CNT`/`VCNT`, `VCLZ`, `VRBIT`, `VABS`, `VNEG`, `VUMAX`/`VUMIN`/`VSMAX`/`VSMIN`, `USHL`/`SSHL` reg-shift, `SDOT`/`UDOT`) + hardware fuzzer coverage
+- [ ] Phase 3: Cross-architecture full-repo Linux ELF formal verification mode (`verify.py --cross-elf`) assembling and verifying every `src/**/*.S` and `bin/**/*.S` as Linux AArch64 ELF64 objects
+- [ ] Phase 3: Per-obligation Z3 solver diagnostic profiler (`verify.py --profile-fn <name>`) printing per-obligation logic, AST size, solve latency, and `SymMem` disjointness hit rate
 - [x] Phase 2: Dedicated fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`) covering every safety, ABI, loop, frame, contract, relocation, and SMT2 tamper vector
 
 ## Log
@@ -48,3 +52,4 @@ across hundreds of functions, and continuously strengthen TCB hardware validatio
 - 2026-12-02: Added standalone fail-closed soundness regression suite (`proofs/verifier/test_soundness.py`, 24 attack vectors: OOB, rodata write, stack overflow, ABI/D8 clobber, SP alignment, BRK, loop base/step/variant, frame leak, contract cycles, BR CFI, bad words/objects, SMT2 tamper; selftest: 335 checks, 106 opcodes).
 - 2026-12-02: Added cache-preserving modular ISA extension framework (`isa_ext.py`) + `isa_crypto.py` (`CRC32*`, `CRC32C*`, `AESE`/`AESD`/`AESMC`/`AESIMC`, `PMULL`/`PMULL2`, `SHA512H`/`H2`/`SU0`/`SU1`) with symbolic `AESIMC(AESMC(x)) == x` proof and 124-opcode Apple Silicon differential fuzzing (caught & fixed `SHA512H2` lane order on real hardware).
 - 2026-12-02: Added `isa_neon_ext.py` plugin with 24 extended NEON opcodes (`SHL`/`USHR`/`SSHR`, `CMEQ`/`CMGT`/`CMHI`/`CMHS`/`CMTST`, `MUL`, `UZP1/2`/`ZIP1/2`/`TRN1/2`, `SMOV`/`INS`/`DUP`, `UMAXV`/`UMINV`/`ADDV`, `LD1`/`ST1`), symbolic `ZIP`/`UZP` bijection proof, and 148-opcode Apple Silicon differential fuzzing (zero cache invalidation on existing 821 functions).
+- 2026-12-02: Added `isa_atomics.py` plugin with 15 barrier/acquire-release/LSE atomic opcodes (`DMB`/`DSB`/`ISB`, `LDAR`/`STLR`, `CAS*`, `SWP*`, `LDADD*`/`LDCLR*`/`LDEOR*`/`LDSET*`/`LDSMAX*`/`LDSMIN*`/`LDUMAX*`/`LDUMIN*`), symbolic CAS+LDADD proof, and 163-opcode Apple Silicon differential fuzzing. Extended Phase 3 backlog.
