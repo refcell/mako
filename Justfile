@@ -73,6 +73,14 @@ verify-contracts *args: build
     [ -x "$PY" ] || PY="$(command -v python3)"
     PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/check_contracts.py "$@"
 
+# Z3 SAT-check every ProofSpec precondition and LoopInvariant for vacuous assumptions
+verify-vacuity *args: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PY="${MAKO_PYTHON:-$HOME/.cache/mako/venv/bin/python}"
+    [ -x "$PY" ] || PY="$(command -v python3)"
+    PYTHONDONTWRITEBYTECODE=1 "$PY" proofs/verifier/check_vacuity.py "$@"
+
 # Emit, pack, and verify tamper-evident SMT-LIB2 proof-certificate archives
 verify-cert *args: build
     #!/usr/bin/env bash

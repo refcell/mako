@@ -93,8 +93,11 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    behavioral-subtyping soundness (`Pre_contract => Pre_callee`, `Pre && Post => Post_contract`,
    memory frame, and ABI preservation) for every `@contract` and probes every `call_handler` edge,
    `--gen-contract <name>` emits ready-to-use `@contract` templates from decoded machine words,
-   and `--report` / `just verify-report` (`proofs/verifier/audit_report.py`) emits a complete
-   JSON/Markdown proof-coverage, ISA-plugin histogram, call-graph, and TCB SHA-256 audit report.
+   `--check-vacuity` / `just verify-vacuity` (`proofs/verifier/check_vacuity.py`) Z3 SAT-verifies
+   every entry precondition, memory region layout, and `LoopInvariant` against vacuous contradictions
+   (emitting minimal Z3 unsat cores on any failure), and `--report` / `just verify-report`
+   (`proofs/verifier/audit_report.py`) emits a complete JSON/Markdown proof-coverage, ISA-plugin
+   histogram, call-graph, and TCB SHA-256 audit report.
 
 ## Trusted Computing Base (TCB) & Hardware Self-Test
 
@@ -110,7 +113,7 @@ our formal AArch64 operational semantics directly against real Apple Silicon har
 across randomized + boundary inputs covering 100% of executable decoded opcodes (326 opcodes,
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, structure LD2-4/ST2-4/LD1R-4R, Crypto, LSE,
 LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/FP32/FP64, saturating/halving).
-`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 45 fail-closed checks
+`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 49 fail-closed checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,

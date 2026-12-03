@@ -494,6 +494,9 @@ def main() -> int:
         "--strict-handlers", action="store_true", help="With --check-contracts, require clobbers"
     )
     ap.add_argument(
+        "--check-vacuity", action="store_true", help="Z3 SAT-check specs & loops for vacuity"
+    )
+    ap.add_argument(
         "--report", action="store_true", help="Print proof-coverage, ISA & TCB audit report"
     )
     ap.add_argument("--report-json", default="", help="Write audit report JSON to path")
@@ -534,6 +537,10 @@ def main() -> int:
         from check_contracts import run_check_contracts_cli
 
         return run_check_contracts_cli(args.filter, args.strict_handlers)
+    if args.check_vacuity:
+        from check_vacuity import run_check_vacuity_cli
+
+        return run_check_vacuity_cli(args.filter)
     if args.report or args.report_json or args.report_md:
         from audit_report import run_report_cli
 

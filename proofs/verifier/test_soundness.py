@@ -680,6 +680,75 @@ def run_soundness_suite(td: Path | None = None) -> int:
     assert res_mem.post_checked and not res_mem.frame_checked
     n += 6
 
+    # 46-49. Proof-spec vacuity & dead-assumption detection (check_vacuity.py).
+    from check_vacuity import check_spec_vacuity
+
+    # 46. Contradictory entry precond (x0 > 10 && x0 < 5) must be flagged UNSAT with core.
+    vr_pre = check_spec_vacuity(
+        fns["good_leaf"],
+        ProofSpec(
+            name="good_leaf",
+            precond=lambda s: z3.And(z3.UGT(s.regs[0], bv64(10)), z3.ULT(s.regs[0], bv64(5))),
+            postcond=lambda e, r: r.regs[0] == bv64(999),
+        ),
+    )
+    assert vr_pre.entry_status == "unsat" and vr_pre.issues, "vacuous precond not caught!"
+    assert vr_pre.issues[0].unsat_core, "expected non-empty unsat core for vacuous precond"
+    n += 1
+    # 47. Impossible wrapping memory region (base == 0xFFFFFFFFFFFFFFF8, len == 16) fails.
+    vr_reg = check_spec_vacuity(
+        fns["good_leaf"],
+        ProofSpec(
+            name="good_leaf",
+            setup=lambda st: st.regions.append(
+                MemRegion("wrap", bv64(0xFFFFFFFFFFFFFFF8), bv64(16), writable=True)
+            ),
+            postcond=lambda e, r: z3.BoolVal(True),
+        ),
+    )
+    assert vr_reg.entry_status == "unsat" and vr_reg.issues, "wrapping region not caught!"
+    n += 1
+    # 48. Contradictory LoopInvariant must be flagged loop_inv_unsat.
+    lp_fn = fns["bad_loop_step"]
+    lp_lbl = sorted(lp_fn.local_syms.values())[0]
+    vr_lp = check_spec_vacuity(
+        lp_fn,
+        ProofSpec(
+            name="bad_loop_step",
+            loops=[
+                LoopInvariant(
+                    label=lp_lbl,
+                    invariant=lambda e, s: z3.And(s.regs[0] == bv64(1), s.regs[0] == bv64(2)),
+                    variant=lambda e, s: s.regs[0],
+                    havoc_regs=(0,),
+                )
+            ],
+            postcond=lambda e, r: z3.BoolVal(True),
+        ),
+    )
+    assert any(iss.kind == "loop_inv_unsat" for iss in vr_lp.issues), "vacuous loop not caught!"
+    n += 1
+    # 49. Sound non-vacuous spec + loop passes with functional postcond classification.
+    vr_ok = check_spec_vacuity(
+        lp_fn,
+        ProofSpec(
+            name="bad_loop_step",
+            precond=lambda s: z3.ULE(s.regs[0], bv64(100)),
+            loops=[
+                LoopInvariant(
+                    label=lp_lbl,
+                    invariant=lambda e, s: z3.ULE(s.regs[0], e.regs[0]),
+                    variant=lambda e, s: s.regs[0],
+                    havoc_regs=(0,),
+                )
+            ],
+            postcond=lambda e, r: r.regs[0] == bv64(0),
+        ),
+    )
+    assert vr_ok.entry_status == "sat" and not vr_ok.issues, f"valid spec failed: {vr_ok}"
+    assert vr_ok.postcond_kind == "functional", f"expected functional, got {vr_ok.postcond_kind}"
+    n += 1
+
     return n
 
 
