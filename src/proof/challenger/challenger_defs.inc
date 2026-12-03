@@ -43,4 +43,19 @@
 #define FDG_CREATED_AT    40
 #define FDG_STATUS        48
 
+/* MakoBondEntry (32 bytes = 1 << 5): one escrowed claim bond. */
+#define BENT_SIZE        32
+#define BENT_CLAIMANT    0
+#define BENT_AMOUNT      8
+#define BENT_RECIPIENT   16
+#define BENT_PAID        24
+
+/* MakoBondLedger (40 bytes): escrowed bond accounting with conservation invariant. */
+#define BLED_SIZE        40
+#define BLED_ENTRIES     0
+#define BLED_CAP         8
+#define BLED_LEN         16
+#define BLED_ESCROWED    24
+#define BLED_CREDITED    32
+
 #endif /* MAKO_PROOF_CHALLENGER_DEFS_INC */
