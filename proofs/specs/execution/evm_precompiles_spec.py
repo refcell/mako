@@ -306,6 +306,7 @@ def _pc_call_handler(
         "mako_evm_precompile_basic",
         "mako_evm_precompile_kzg_g2",
         "mako_evm_precompile_bls_map",
+        "mako_evm_precompile_p256",
     ):
         check_mem_access(st, st.regs[0], 64, False, obligations, f"pbn_r_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 8, True, obligations, f"pbn_o_0x{st.pc:x}")
@@ -329,6 +330,11 @@ def _pc_call_handler(
             z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_INVALID), ret == bv64(MAKO_ERR_BOUNDS))
         )
         st.regs[0] = ret
+        return
+    if target == "mako_p256_verify_precompile":
+        check_mem_access(st, st.regs[1], 8, True, obligations, f"p256_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"p256_{st.steps}")
+        st.regs[0] = bv64(MAKO_OK)
         return
     if target == "mako_blake2f_precompile":
         clobber_caller_saved(st, f"b2f_{st.steps}")
@@ -559,6 +565,17 @@ register_spec(ProofSpec(
         r.regs[0] == bv64(MAKO_ERR_BOUNDS),
         r.regs[0] == bv64(-15),
     ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_precompile_p256",
+    setup=lambda st: st.regions.extend([
+        MemRegion("req", st.regs[0], bv64(64), writable=False),
+        MemRegion("out_len", st.regs[1], bv64(8), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], 64, st.regs[1], 8),
+    call_handler=_pc_call_handler,
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_BOUNDS)),
 ))
 
 register_spec(ProofSpec(

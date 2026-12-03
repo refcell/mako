@@ -906,3 +906,124 @@ FN_BEGIN mako_test_evm_precompile_bls_map
     add     sp, sp, #400
     ret
 FN_END mako_test_evm_precompile_bls_map
+
+/* Official RFC 6979 A.2.5 P-256 SHA-256("sample") vector (160B: h||r||s||qx||qy, high-s). */
+SECTION_RODATA
+.balign 16
+L_evm_p256_valid:
+    .byte 0xaf,0x2b,0xdb,0xe1,0xaa,0x9b,0x6e,0xc1,0xe2,0xad,0xe1,0xd6,0x94,0xf4,0x1f,0xc7
+    .byte 0x1a,0x83,0x1d,0x02,0x68,0xe9,0x89,0x15,0x62,0x11,0x3d,0x8a,0x62,0xad,0xd1,0xbf
+    .byte 0xef,0xd4,0x8b,0x2a,0xac,0xb6,0xa8,0xfd,0x11,0x40,0xdd,0x9c,0xd4,0x5e,0x81,0xd6
+    .byte 0x9d,0x2c,0x87,0x7b,0x56,0xaa,0xf9,0x91,0xc3,0x4d,0x0e,0xa8,0x4e,0xaf,0x37,0x16
+    .byte 0xf7,0xcb,0x1c,0x94,0x2d,0x65,0x7c,0x41,0xd4,0x36,0xc7,0xa1,0xb6,0xe2,0x9f,0x65
+    .byte 0xf3,0xe9,0x00,0xdb,0xb9,0xaf,0xf4,0x06,0x4d,0xc4,0xab,0x2f,0x84,0x3a,0xcd,0xa8
+    .byte 0x60,0xfe,0xd4,0xba,0x25,0x5a,0x9d,0x31,0xc9,0x61,0xeb,0x74,0xc6,0x35,0x6d,0x68
+    .byte 0xc0,0x49,0xb8,0x92,0x3b,0x61,0xfa,0x6c,0xe6,0x69,0x62,0x2e,0x60,0xf2,0x9f,0xb6
+    .byte 0x79,0x03,0xfe,0x10,0x08,0xb8,0xbc,0x99,0xa4,0x1a,0xe9,0xe9,0x56,0x28,0xbc,0x64
+    .byte 0xf2,0xf1,0xb2,0x0c,0x2d,0x7e,0x9f,0x51,0x77,0xa3,0xc2,0x94,0xd4,0x46,0x22,0x99
+.text
+
+/* i64 mako_test_evm_precompile_p256(void) -> 0 on pass.
+ * Tests native RIP-7212 (3450 gas) & EIP-7951 Azul (6900 gas) P256VERIFY (0x100) + rejection. */
+FN_BEGIN mako_test_evm_precompile_p256
+    sub     sp, sp, #352
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* req=[sp,#32..95], res=[sp,#96..111], out=[sp,#112..143], mut_in=[sp,#160..319] */
+    add     x0, sp, #32
+    mov     x1, #304
+    bl      SYM(mako_bytes_zero)
+    add     x19, sp, #112                    // out[32]
+    add     x20, sp, #160                    // mut_in[160]
+    mov     x2, #0x100
+    str     x2, [sp, #(32 + EVM_PC_ID)]
+    movz    x2, #0x4240
+    movk    x2, #0x000F, lsl #16
+    str     x2, [sp, #(32 + EVM_PC_GAS_LIMIT)]
+    str     x19, [sp, #(32 + EVM_PC_OUT_PTR)]
+    mov     x2, #32
+    str     x2, [sp, #(32 + EVM_PC_OUT_CAP)]
+    mov     x0, x20
+    ADR_PAGE(x1, L_evm_p256_valid)
+    ADD_PAGEOFF(x1, L_evm_p256_valid)
+    mov     x2, #160
+    bl      SYM(mako_bytes_copy)
+    str     x20, [sp, #(32 + EVM_PC_IN_PTR)]
+    mov     x2, #160
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+
+    /* 1) Isthmus (RIP-7212): valid high-s RFC 6979 sig -> gas=3450, out_len=32, out[31]=1. */
+    mov     x2, #EVM_SPEC_ISTHMUS
+    str     x2, [sp, #(32 + EVM_PC_SPEC_ID)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #3450
+    cmp     x2, x3
+    b.ne    .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #32
+    b.ne    .Lpp_tfail
+    ldrb    w2, [x19, #31]
+    cmp     w2, #1
+    b.ne    .Lpp_tfail
+
+    /* 2) Azul (EIP-7951): same valid sig -> gas=6900, out_len=32, out[31]=1. */
+    mov     x2, #EVM_SPEC_AZUL
+    str     x2, [sp, #(32 + EVM_PC_SPEC_ID)]
+    str     xzr, [x19, #24]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #6900
+    cmp     x2, x3
+    b.ne    .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cmp     x2, #32
+    b.ne    .Lpp_tfail
+    ldrb    w2, [x19, #31]
+    cmp     w2, #1
+    b.ne    .Lpp_tfail
+
+    /* 3) 1-bit flip in message hash -> MAKO_OK, gas=3450, out_len=0 (invalid sig). */
+    mov     x2, #EVM_SPEC_ISTHMUS
+    str     x2, [sp, #(32 + EVM_PC_SPEC_ID)]
+    ldrb    w2, [x20, #0]
+    eor     w2, w2, #1
+    strb    w2, [x20, #0]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_GAS_USED)]
+    movz    x3, #3450
+    cmp     x2, x3
+    b.ne    .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cbnz    x2, .Lpp_tfail
+
+    /* 4) Wrong input length (159B) -> MAKO_OK, out_len=0. */
+    mov     x2, #159
+    str     x2, [sp, #(32 + EVM_PC_IN_LEN)]
+    add     x0, sp, #32
+    add     x1, sp, #96
+    bl      SYM(mako_evm_precompile_exec)
+    cbnz    x0, .Lpp_tfail
+    ldr     x2, [sp, #(96 + EVM_PCR_OUT_LEN)]
+    cbnz    x2, .Lpp_tfail
+
+    mov     x0, #0
+    b       .Lpp_tdone
+.Lpp_tfail:
+    mov     x0, #1
+.Lpp_tdone:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #352
+    ret
+FN_END mako_test_evm_precompile_p256

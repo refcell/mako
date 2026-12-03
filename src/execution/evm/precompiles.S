@@ -911,6 +911,25 @@ FN_BEGIN mako_evm_precompile_bls_map
     ret
 FN_END mako_evm_precompile_bls_map
 
+/* i64 mako_evm_precompile_p256(const EvmPrecompileReq *req, u64 *out_len_out).
+ * Native RIP-7212 / EIP-7951 P256VERIFY (0x100): returns 32B (0..01) or 0B. */
+FN_BEGIN mako_evm_precompile_p256
+    ldr     x2, [x0, #EVM_PC_OUT_CAP]
+    cmp     x2, #32
+    b.lo    .Lpp_bounds
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    ldr     x2, [x0, #EVM_PC_IN_PTR]
+    ldr     x3, [x0, #EVM_PC_IN_LEN]
+    ldr     x0, [x0, #EVM_PC_OUT_PTR]
+    bl      SYM(mako_p256_verify_precompile)
+    ldp     x29, x30, [sp], #16
+    ret
+.Lpp_bounds:
+    mov     x0, #MAKO_ERR_BOUNDS
+    ret
+FN_END mako_evm_precompile_p256
+
 /* void mako_evm_modexp_load_u256(U256 *dst, const u8 *in, u64 in_len, u64 off, u64 n).
  * Reads n <= 32 BE bytes from in[off..] (right-zero-padded past in_len) into LE U256. */
 FN_BEGIN mako_evm_modexp_load_u256
@@ -1152,7 +1171,7 @@ FN_BEGIN mako_evm_precompile_basic
 FN_END mako_evm_precompile_basic
 
 /* i64 mako_evm_precompile_exec_native(const EvmPrecompileReq *req, u64 *out_len_out).
- * Dispatches all 17 native verified precompiles: 0x01..0x11. */
+ * Dispatches all 18 native verified precompiles: 0x01..0x11 and 0x100 (P256VERIFY). */
 FN_BEGIN mako_evm_precompile_exec_native
     stp     x29, x30, [sp, #-32]!
     mov     x29, sp
@@ -1191,6 +1210,8 @@ FN_BEGIN mako_evm_precompile_exec_native
     b.eq    .Lpn_bmap
     cmp     x2, #0x11
     b.eq    .Lpn_bmap
+    cmp     x2, #0x100
+    b.eq    .Lpn_p256
     mov     x0, #MAKO_ERR_UNSUPPORTED
     b       .Lpn_done
 .Lpn_ecrec:
@@ -1213,6 +1234,9 @@ FN_BEGIN mako_evm_precompile_exec_native
     b       .Lpn_done
 .Lpn_bmap:
     bl      SYM(mako_evm_precompile_bls_map)
+    b       .Lpn_done
+.Lpn_p256:
+    bl      SYM(mako_evm_precompile_p256)
 .Lpn_done:
     ldp     x29, x30, [sp], #32
     ret
