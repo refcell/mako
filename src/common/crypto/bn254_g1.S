@@ -183,12 +183,11 @@ FN_BEGIN mako_bn254_fp_mul
     mov     x29, sp
     ADR_PAGE(x3, SYM(mako_bn254_p))
     ADD_PAGEOFF(x3, SYM(mako_bn254_p))
-    mov     x4, #4
-    movz    x5, #0x6389
-    movk    x5, #0xe486, lsl #16
-    movk    x5, #0x0782, lsl #32
-    movk    x5, #0x87d2, lsl #48       /* BN254_N0INV = 0x87d20782e4866389 */
-    bl      SYM(mako_mont_mul)
+    movz    x4, #0x6389
+    movk    x4, #0xe486, lsl #16
+    movk    x4, #0x0782, lsl #32
+    movk    x4, #0x87d2, lsl #48       /* BN254_N0INV = 0x87d20782e4866389 */
+    bl      SYM(mako_mont4_mul)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_bn254_fp_mul

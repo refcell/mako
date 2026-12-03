@@ -195,9 +195,8 @@ FN_BEGIN mako_p256_fp_mul
     mov     x29, sp
     ADR_PAGE(x3, SYM(mako_p256_p))
     ADD_PAGEOFF(x3, SYM(mako_p256_p))
-    mov     x4, #4
-    mov     x5, #1                         /* -p^(-1) mod 2^64 = 1 */
-    bl      SYM(mako_mont_mul)
+    mov     x4, #1                         /* -p^(-1) mod 2^64 = 1 */
+    bl      SYM(mako_mont4_mul)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_p256_fp_mul
@@ -368,12 +367,11 @@ FN_BEGIN mako_p256_fn_mul
     mov     x29, sp
     ADR_PAGE(x3, SYM(mako_p256_n))
     ADD_PAGEOFF(x3, SYM(mako_p256_n))
-    mov     x4, #4
-    movz    x5, #0xbc4f
-    movk    x5, #0xee00, lsl #16
-    movk    x5, #0xc8aa, lsl #32
-    movk    x5, #0xccd1, lsl #48           /* P256_N_N0INV = 0xccd1c8aaee00bc4f */
-    bl      SYM(mako_mont_mul)
+    movz    x4, #0xbc4f
+    movk    x4, #0xee00, lsl #16
+    movk    x4, #0xc8aa, lsl #32
+    movk    x4, #0xccd1, lsl #48           /* P256_N_N0INV = 0xccd1c8aaee00bc4f */
+    bl      SYM(mako_mont4_mul)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_p256_fn_mul

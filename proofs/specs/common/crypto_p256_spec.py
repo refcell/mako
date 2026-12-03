@@ -116,15 +116,15 @@ def _p256_field_handler(
         st.mem = _store_ov(st.mem, dp, z3.If(c != bv64(0), sv, dv), 32)
         clobber_caller_saved(st, f"p2_cm_{st.steps}")
         return
-    if target == "mako_mont_mul":
-        dp, ap, bp, mp, n, n0 = (st.regs[i] for i in range(6))
+    if target == "mako_mont4_mul":
+        dp, ap, bp, mp, n0 = (st.regs[i] for i in range(5))
         check_mem_access(st, dp, 32, True, obligations, f"p2_mmd_0x{st.pc:x}")
         check_mem_access(st, ap, 32, False, obligations, f"p2_mma_0x{st.pc:x}")
         check_mem_access(st, bp, 32, False, obligations, f"p2_mmb_0x{st.pc:x}")
         check_mem_access(st, mp, 32, False, obligations, f"p2_mmm_0x{st.pc:x}")
         mv = load_le(st.mem, mp, 32)
-        is_p = z3.And(n == bv64(4), n0 == bv64(P256_P_N0INV), mv == P_BV256)
-        is_n = z3.And(n == bv64(4), n0 == bv64(P256_N_N0INV), mv == N_BV256)
+        is_p = z3.And(n0 == bv64(P256_P_N0INV), mv == P_BV256)
+        is_n = z3.And(n0 == bv64(P256_N_N0INV), mv == N_BV256)
         obligations.append((f"p2_mm_p_0x{st.pc:x}", z3.Implies(pcond, z3.Or(is_p, is_n))))
         av, bv = load_le(st.mem, ap, 32), load_le(st.mem, bp, 32)
         res = z3.If(mv == P_BV256, _UF_PMONT(av, bv), _UF_NMONT(av, bv))

@@ -99,13 +99,13 @@ def _bn_fp_handler(
         st.mem = _store_ov(st.mem, dp, z3.If(c != bv64(0), sv, dv), 32)
         clobber_caller_saved(st, f"bn_cm_{st.steps}")
         return
-    if target == "mako_mont_mul":
-        dp, ap, bp, mp, n, n0 = (st.regs[i] for i in range(6))
+    if target == "mako_mont4_mul":
+        dp, ap, bp, mp, n0 = (st.regs[i] for i in range(5))
         check_mem_access(st, dp, 32, True, obligations, f"bn_mmd_0x{st.pc:x}")
         check_mem_access(st, ap, 32, False, obligations, f"bn_mma_0x{st.pc:x}")
         check_mem_access(st, bp, 32, False, obligations, f"bn_mmb_0x{st.pc:x}")
         check_mem_access(st, mp, 32, False, obligations, f"bn_mmm_0x{st.pc:x}")
-        ok = z3.And(n == bv64(4), n0 == bv64(BN254_N0INV), load_le(st.mem, mp, 32) == P_BV256)
+        ok = z3.And(n0 == bv64(BN254_N0INV), load_le(st.mem, mp, 32) == P_BV256)
         obligations.append((f"bn_mm_p_0x{st.pc:x}", z3.Implies(pcond, ok)))
         st.mem = _store_ov(
             st.mem, dp, _UF_MONT4(load_le(st.mem, ap, 32), load_le(st.mem, bp, 32)), 32
