@@ -122,9 +122,12 @@ FN_BEGIN mako_db_find_account
     cmp     x22, x20
     b.hs    .Ldfa_nf
     add     x0, x19, x22, lsl #DB_ACC_SHIFT
+    ldrb    w9, [x0, #DB_ACC_FLAGS]
+    tbz     w9, #0, .Ldfa_next
     mov     x1, x21
     bl      SYM(mako_db_addr_eq)
     cbnz    x0, .Ldfa_found
+.Ldfa_next:
     add     x22, x22, #1
     b       .Ldfa_loop
 .Ldfa_found:
@@ -495,6 +498,8 @@ FN_BEGIN mako_db_find_slot_entry
     cmp     x23, x20
     b.hs    .Ldfse_nf
     add     x24, x19, x23, lsl #DB_SLOT_SHIFT
+    ldrb    w9, [x24, #DB_SLOT_FLAGS]
+    tbz     w9, #0, .Ldfse_next
     mov     x0, x24
     mov     x1, x21
     bl      SYM(mako_db_addr_eq)

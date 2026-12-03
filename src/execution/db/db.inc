@@ -246,4 +246,33 @@
 #define DB_CC_CHUNK_SHIFT      12
 #define DB_CC_MAX_CHUNKS       6
 
+/* Incremental dirty-delta StateDB state-root engine (src/execution/db/incr_root.S):
+ * MakoIncrStor (128 bytes = 1 << 7, 16-byte aligned):
+ *   +0:  u8  addr[20]          +20: u8  flags (1=LIVE, 2=DIRTY)
+ *   +24: u64 pad0              +32: u8  mpt_hdr[96] (MakoMpt[0..95]; +96=cached_root[32])
+ */
+#define DB_INCR_S_ADDR         0
+#define DB_INCR_S_FLAGS        20
+#define DB_INCR_S_MPT          32
+#define DB_INCR_S_ROOT         96
+#define DB_INCR_S_SIZE         128
+#define DB_INCR_S_SHIFT        7
+#define DB_INCR_SF_LIVE        1
+#define DB_INCR_SF_DIRTY       2
+
+/* MakoIncrStateTrie header (64 bytes, 16-byte aligned):
+ *   +0:  MakoMpt *acct_mpt     +8:  MakoMpt *stor_scratch    +16: MakoIncrStor *stors
+ *   +24: u64 stor_cap          +32: u64 stor_len             +40: MakoMptNode *stor_nodes
+ *   +48: u64 stor_nodes_per    +56: u64 dirty_updates
+ */
+#define DB_INCR_ACCT_MPT       0
+#define DB_INCR_STOR_SCR       8
+#define DB_INCR_STORS          16
+#define DB_INCR_STOR_CAP       24
+#define DB_INCR_STOR_LEN       32
+#define DB_INCR_STOR_NODES     40
+#define DB_INCR_STOR_NPER      48
+#define DB_INCR_UPDATES        56
+#define DB_INCR_SIZE           64
+
 #endif /* MAKO_DB_INC */

@@ -163,6 +163,8 @@ FN_BEGIN mako_db_compute_storage_root
     cmp     x24, x23
     b.hs    .Ldcsr_root
     add     x25, x22, x24, lsl #DB_SLOT_SHIFT
+    ldrb    w9, [x25, #DB_SLOT_FLAGS]
+    tbz     w9, #0, .Ldcsr_next              /* skip dead slots (DB_SLOT_F_LIVE == 0) */
     mov     x0, x25
     mov     x1, x19
     bl      SYM(mako_db_addr_eq)
@@ -194,6 +196,7 @@ FN_BEGIN mako_db_process_account_root
     ldr     x9, [x0, #DB_ACC_PTR]
     add     x10, x9, x1, lsl #DB_ACC_SHIFT    /* acc ptr */
     ldrb    w11, [x10, #DB_ACC_FLAGS]
+    tbz     w11, #0, .Ldpar_skip_fast         /* skip dead accounts (DB_ACC_F_LIVE == 0) */
     tbnz    w11, #3, .Ldpar_skip_fast         /* DB_ACC_F_DESTROYED (bit 3) */
     ldr     x12, [x2, #DB_SR_ACCT_MPT]
     ldr     x13, [x2, #DB_SR_STOR_MPT]
