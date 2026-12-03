@@ -60,4 +60,35 @@
 #define ANCHOR_ACT_STALE_OR_UNREADY 3
 
 
+/* AggregateVerifier proof-envelope discriminators & sizes (base-proof-primitives). */
+#define AV_PROOF_TYPE_TEE         0
+#define AV_PROOF_TYPE_ZK          1
+#define AV_ECDSA_SIG_LEN          65
+#define AV_TEE_INIT_PROOF_LEN     130   /* 1 + 32 + 32 + 65 */
+#define AV_TEE_DISPUTE_LEN        66    /* 1 + 65 */
+#define AV_MAX_ZK_PROOF_LEN       1024
+
+/* TEEProverRegistry single-address query selectors. */
+#define AV_REG_IS_VALID_SIGNER    0     /* isValidSigner(address) */
+#define AV_REG_IS_REG_SIGNER      1     /* isRegisteredSigner(address) */
+#define AV_REG_SIGNER_IMG_HASH    2     /* signerImageHash(address) */
+#define AV_REG_DEREGISTER_SIGNER  3     /* deregisterSigner(address) */
+
+/* IAggregateVerifier custom revert classification codes. */
+#define AV_ERR_UNKNOWN            0
+#define AV_ERR_INVALID_PROOF      1     /* 0x09bde339 */
+#define AV_ERR_NULLIFIED          2     /* 0xbcf3e864 */
+#define AV_ERR_ALREADY_PROVEN     3     /* 0x7141297a */
+#define AV_ERR_INVALID_SIGNER     4     /* 0xbf18af43 */
+#define AV_ERR_L1_ORIGIN_TOO_OLD  5     /* 0x0f0b8f81 */
+#define AV_ERR_ROOT_SAME          6     /* 0xbbcafae6 */
+#define AV_ERR_ROOT_MISMATCH      7     /* 0xf33fa6cf */
+#define AV_ERR_BAD_INDEX          8     /* 0xa6c661fd */
+#define AV_ERR_BAD_PROOF_TYPE     9     /* 0x69ed70ab */
+#define AV_ERR_MISSING_PROOF      10    /* 0x25822d38 */
+#define AV_ERR_INVALID_PROPOSER   11    /* 0x77f1708f */
+#define AV_ERR_ALREADY_RESOLVED   12    /* 0xf1a94581 */
+#define AV_ERR_NOT_PROPER_GAME    13    /* 0x7c3e4fdb */
+#define AV_ERR_INVALID_PARENT     14    /* 0x346119f7 */
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
