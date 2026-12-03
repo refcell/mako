@@ -88,4 +88,11 @@
 #define DNS_RESP_TTL          24
 #define DNS_RESP_SIZE         32
 
+/* RFC 4291 / 5952 IPv6 address & CIDR constants + MakoIpv6Cidr (24 bytes). */
+#define IPV6_ADDR_SIZE        16
+#define IPV6_MAX_STR          39
+#define IPV6_CIDR_ADDR        0
+#define IPV6_CIDR_PREFIX      16
+#define IPV6_CIDR_SIZE        24
+
 #endif /* MAKO_NET_DEFS_INC */
