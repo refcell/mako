@@ -87,6 +87,24 @@ def _cli_call(
     if target == "mako_sim_write_u64_dec":
         clobber_caller_saved(st, f"wud_{st.steps}")
         return
+    if target == "mako_sim_print_banner":
+        clobber_caller_saved(st, f"spb_{st.steps}")
+        return
+    if target in ("mako_sim_run_swarm", "mako_sim_minimize_seed", "mako_sim_reorg_swarm"):
+        check_mem_access(st, st.regs[2], 8, True, obligations, f"sw_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"sw_{st.steps}")
+        res = z3.BitVec(f"sw_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(res == _MAKO_OK, res == _MAKO_ERR_INVALID, res == _MAKO_ERR_OVERFLOW)
+        )
+        st.regs[0] = res
+        return
+    if target == "mako_sim_dispute_swarm":
+        clobber_caller_saved(st, f"ds_{st.steps}")
+        res = z3.BitVec(f"ds_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(res == _MAKO_OK, res == _MAKO_ERR_INVALID))
+        st.regs[0] = res
+        return
     if target == "mako_os_write":
         pcond = z3.And(*st.path_conds) if st.path_conds else z3.BoolVal(True)
         obligations.append((
@@ -169,4 +187,18 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_sim_print_summary",
     call_handler=_cli_call,
+))
+
+register_spec(ProofSpec(
+    name="mako_sim_print_banner",
+    call_handler=_cli_call,
+))
+
+register_spec(ProofSpec(
+    name="mako_sim_dispatch_pair",
+    setup=lambda st: st.regions.append(MemRegion("out", st.regs[3], bv64(8), writable=True)),
+    call_handler=_cli_call,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == _MAKO_OK, r.regs[0] == _MAKO_ERR_INVALID, r.regs[0] == _MAKO_ERR_OVERFLOW,
+    ),
 ))

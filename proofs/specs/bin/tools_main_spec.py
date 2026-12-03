@@ -63,10 +63,22 @@ def _tools_call_handler(
     if target == "mako_sim_parse_u64_cstr":
         clobber_caller_saved(st, f"spu_{st.steps}")
         return
-    if target in ("mako_sim_run_seed", "mako_sim_run_swarm", "mako_sim_minimize_seed"):
+    if target in (
+        "mako_sim_run_seed", "mako_sim_run_swarm", "mako_sim_minimize_seed",
+        "mako_sim_dispute_swarm", "mako_sim_reorg_swarm",
+    ):
         check_mem_access(st, st.regs[2], 8, True, obligations, f"sim_out_0x{st.pc:x}")
         clobber_caller_saved(st, f"sim_{st.steps}")
         res = z3.BitVec(f"sim_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(res == _MAKO_OK, res == _MAKO_ERR_INVALID, res == _MAKO_ERR_OVERFLOW)
+        )
+        st.regs[0] = res
+        return
+    if target == "mako_sim_dispatch_pair":
+        check_mem_access(st, st.regs[3], 8, True, obligations, f"sdp_o_0x{st.pc:x}")
+        clobber_caller_saved(st, f"sdp_{st.steps}")
+        res = z3.BitVec(f"sdp_r_{st.steps}", 64)
         st.path_conds.append(
             z3.Or(res == _MAKO_OK, res == _MAKO_ERR_INVALID, res == _MAKO_ERR_OVERFLOW)
         )

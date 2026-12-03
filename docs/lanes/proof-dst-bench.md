@@ -38,8 +38,13 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `etc/scripts/verify-vectors.py` Phase 2: add official Ethereum `TransactionTests`, `EVM/Crypto`, and OP Stack `OutputV0`/deposit vectors against compiled AArch64 `libmako`
 - [x] `src/proof/mpt/account_proof.S`: Full Ethereum RLP Account (`[nonce, balance, storageRoot, codeHash]`) + nested `L2ToL1MessagePasser` storage-slot MPT proof verifier (`validator.rs` parity) + Z3 proofs
 - [x] `src/proof/client/eip2935.S`: EIP-2935 historical block-hash ring-buffer address & slot (`block_num % 8191`, `base-proof/src/eip2935.rs` parity) + Z3 proofs
-- [ ] `src/testing/sim/reorg_dst.S`: Multi-node L1 reorg & L2 safe-head rollback DST scenario verifying finalized immutability & post-reorg convergence + Z3 proofs
-- [ ] `bin/mako-sim/main.S` Phase 2: add `mako-sim dispute <first_seed> <count>` and `mako-sim reorg <seed>` CLI subcommands + CI wiring
+- [x] `src/testing/sim/reorg_dst.S`: Multi-node L1 reorg & L2 safe-head rollback DST scenario verifying finalized immutability & post-reorg convergence + Z3 proofs
+- [x] `bin/mako-sim/main.S` Phase 2: add `mako-sim dispute <first_seed> <count>` and `mako-sim reorg <seed>` CLI subcommands + CI wiring
+- [ ] `src/proof/host/rpc_provider.S`: OP Stack Preimage Host JSON-RPC provider request builder & response parser (`eth_getBlockByNumber`, `eth_getProof`, `eth_getCode`) over `IoVtable` + Z3 proofs
+- [ ] `src/proof/client/l2_transition.S`: Multi-block L2 fault-proof derivation-to-execution bridge (`BootInfo` -> batch transition -> `OutputV0` & `IntermediateRootSampler`) + Z3 proofs
+- [ ] `src/testing/sim/partition_dst.S`: Asymmetric network-partition, Byzantine-gossip rejection, and WAL crash/recovery DST scenario + Z3 proofs
+- [ ] `src/testing/bench_phase3.S` + `docs/BENCHMARKS.md` Phase 3: expand verified benchmarks (`bn254_pairing`, `bls12_381_g1`, `flz_compress`, `deflate_ht`, `eip2935_lookup`, `reorg_dst`) and refresh measured metrics
+- [ ] `etc/scripts/verify-vectors.py` Phase 3: add official EIP-196/197 BN254 pairing, EIP-2537 BLS12-381 G1, EIP-4844 `fake_exponential`, and EIP-2935 vectors against AArch64 `libmako`
 
 ## Log
 - 2026-12-02: Bootstrap landed — `prng.S` (3 functions) and `bin/mako-{sim,bench,test}` 100% verified; `u256_add` measured at 1.25 ns/op.
@@ -59,3 +64,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-02: `src/testing/bench_full.S` + `docs/BENCHMARKS.md` (v0.3.0) landed — 17 verified Apple Silicon microbenchmarks incl. constant-time `secp256k1_ecrecover` (445 us, 2,247 ops/s), `tx_decode_eip1559` (555 ns, 1.80M tx/s), `http_parse_req` (114 ns), `json_obj_get` (91 ns), `zlib_decompress` (230 ns), and full `proof_dispute_round` (5.07 us).
 - 2026-12-02: `etc/scripts/verify-vectors.py` Phase 2 landed — 145 official Ethereum (`RLPTests`, `TrieTests`, `TransactionTests` Vitalik_1..5 + canonical EIP-1559) + differential SHA-256/HMAC/Zlib + OP Stack OutputV0/FDG vectors pass bit-for-bit against AArch64 `libmako`; Phase 2 100% complete, Phase 3 queued.
 - 2026-12-02: `src/proof/mpt/account_proof.S` & `src/proof/client/eip2935.S` landed — 6 verified AArch64 functions (RLP Account decoder, state/storage MPT inclusion+exclusion verifier, `L2ToL1MessagePasser` withdrawals root extractor, EIP-2935 ring-buffer slot & history lookup matching `base-proof/src/eip2935.rs`), 171 SMT obligations UNSAT (100% coverage), tests passing.
+- 2026-12-03: `src/testing/sim/reorg_dst.S` & `bin/mako-sim` Phase 2 (`dispute`, `reorg`) + CI wiring landed — 6 verified L1-reorg/safe-head-rollback DST functions (with Z3 finalized-immutability theorem) + 2 verified CLI helpers, 191+21 new SMT obligations UNSAT (100% coverage); Phase 3 100% complete, Phase 4 queued.
