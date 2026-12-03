@@ -201,4 +201,37 @@
 #define MAKO_DEPOSIT_DOMAIN_L1INFO   1
 #define MAKO_DEPOSIT_DOMAIN_UPGRADE  2
 
+/* EIP-4844 OP Stack Blob constants. */
+#define MAKO_BYTES_PER_BLOB          131072
+#define MAKO_BLOB_ENCODING_VERSION   0
+#define MAKO_BLOB_ENCODING_ROUNDS    1024
+#define MAKO_BLOB_MAX_DATA_SIZE      130044
+#define MAKO_BLOB_RAW_SIZE           130048
+
+/* Derivation Stage 1: L1Traversal state (112 bytes, 8-byte aligned). */
+#define L1TRAV_BLOCK                 0
+#define L1TRAV_DONE                  80
+#define L1TRAV_HAS_BLOCK             88
+#define L1TRAV_HOLOCENE_ACTIVE       96
+#define L1TRAV_SIZE                  112
+
+/* Derivation status codes (positive, non-error control signals). */
+#define MAKO_DERIVE_RESET_HOLOCENE   1
+
+/* Derivation Stage 2: L1Retrieval state (112 bytes, 8-byte aligned). */
+#define L1RET_BLOCK                  0
+#define L1RET_HAS_BLOCK              80
+#define L1RET_TX_INDEX               88
+#define L1RET_BLOB_INDEX             96
+#define L1RET_EOF                    104
+#define L1RET_SIZE                   112
+
+/* Derivation Stage 3: FrameQueue bounded static queue (2584 bytes, 8-byte aligned). */
+#define MAKO_FQ_CAP                  64
+#define FQ_HEAD                      0
+#define FQ_LEN                       8
+#define FQ_PAD                       16
+#define FQ_FRAMES                    24
+#define FQ_SIZE                      2584
+
 #endif /* MAKO_CONSENSUS_INC */

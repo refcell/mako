@@ -20,7 +20,7 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - [x] `src/consensus/protocol/`: `L2BlockInfo`, `L1BlockInfo`, `SystemConfig`, `RollupConfig`, `Epoch`, and OP Stack `Frame` binary wire parser/serializer (channel_id[16], frame_number[2], frame_data_len[4], data, is_last[1]) + Z3 round-trip & bounds proofs
 - [x] `src/consensus/protocol/`: `SingularBatch` & `SpanBatch` (Delta+) binary codec (varints, bitlists, origin bits, tx type/data reconstruction) + Z3 bounds proofs + seeded fuzz
 - [x] `src/consensus/protocol/`: L1BlockInfo system deposit tx (`0x7e`) builder (Bedrock, Ecotone, Isthmus, Jovian calldata layouts) + Z3 byte-exact spec proofs
-- [ ] `src/consensus/derive/`: Stage 1–3 (`L1Traversal`, `L1Retrieval` calldata + EIP-4844 blob decoding, `FrameQueue` version-0 derivation byte parser) + Z3 state-machine invariant proofs
+- [x] `src/consensus/derive/`: Stage 1–3 (`L1Traversal`, `L1Retrieval` calldata + EIP-4844 blob decoding, `FrameQueue` version-0 derivation byte parser) + Z3 state-machine invariant proofs
 - [ ] `src/consensus/derive/`: Stage 4 (`ChannelBank` — bounded static channel map, frame ordering, duplicate rejection, timeout pruning, max-channel-bank-size FIFO eviction, Holocene strict FIFO mode) + Z3 memory-bound & eviction invariant proofs
 - [ ] `src/consensus/derive/`: Stage 5–7 (`ChannelReader` zlib/brotli decompression dispatch, `BatchQueue` / `BatchMux` validation: `drop`/`accept`/`future`/`undecided` rules, `AttributesQueue` depositing L1BlockInfo + L1 receipt deposits)
 - [ ] `src/consensus/engine/`: Engine driver state machine (unsafe/safe/finalized head tracking, `forkchoiceUpdated` + `newPayload` + `getPayload` orchestration, L1 reorg reset & recovery) + Z3 head-monotonicity (`finalized <= safe <= unsafe`) invariant proofs!
@@ -33,3 +33,4 @@ sequencer, P2P unsafe block gossip, and `optimism_*` RPC.
 - 2026-12-02: Shipped `src/consensus/consensus.inc` and verified `protocol/{types,frame}.S` (15 functions, 100% Z3 proofs incl. universal Skolem byte-copy + v0 framing, 4 native/fuzz tests).
 - 2026-12-02: Shipped verified `protocol/{varint_bits,batch}.S` (21 functions: LEB128 uvarint, BE SpanBatchBits, SWAR popcount, canonical RLP hdr/u64, SingularBatch, SpanBatch prefix/header/tx_data/origins, 4 vector+fuzz tests).
 - 2026-12-02: Shipped verified `protocol/l1_info.S` (12 functions: Bedrock/Ecotone/Isthmus/Jovian calldata codecs, double-Keccak256 deposit sourceHash, full 0x7e system deposit tx builder, base-ref golden vectors + 512-iter fuzz).
+- 2026-12-02: Shipped verified `derive/{blob,stages1_3}.S` (19 functions: EIP-4844 blob 1024-round codec, L1Traversal with reorg+Holocene reset, L1Retrieval batcher filter, FrameQueue with O(N) Holocene strict pruning).
