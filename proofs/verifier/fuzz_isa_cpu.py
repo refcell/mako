@@ -17,24 +17,25 @@ from spec_api import mount_rodata
 # Every executable AArch64 opcode modeled in aarch64_sem.step_insn (excl. BRK/SVC/BLR).
 REQUIRED_FUZZ_OPS: Set[str] = {
     "ADC", "ADD_EXT", "ADD_IMM", "ADD_REG", "ADR", "ADRP", "AESD", "AESE", "AESIMC", "AESMC",
-    "AND_IMM", "AND_REG", "ASRV", "B", "BCAX", "BFM", "BIC_REG", "BL", "BR", "B_COND", "CBNZ",
-    "CAS", "CBZ", "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLS", "CLZ", "CRC32B",
-    "CRC32CB", "CRC32CH", "CRC32CW", "CRC32CX", "CRC32H", "CRC32W", "CRC32X", "CSEL", "CSINC",
-    "CSINV", "CSNEG", "DMB", "DSB", "EON_REG", "EOR3", "EOR_IMM", "EOR_REG", "EXTR",
-    "FMOV_G2V", "FMOV_V2G", "ISB", "LDADD", "LDAR", "LDCLR", "LDEOR", "LDP", "LDR", "LDR_LIT",
-    "LDSET", "LDSMAX", "LDSMIN", "LDUMAX", "LDUMIN", "LSLV", "LSRV", "MADD",
-    "MOVK", "MOVN", "MOVZ", "MSUB", "NOP", "ORN_REG", "ORR_IMM", "ORR_REG",
+    "AND_IMM", "AND_REG", "ASRV", "AUTIASP", "B", "BCAX", "BFM", "BIC_REG", "BL", "BR", "BTI",
+    "B_COND", "CAS", "CBNZ", "CBZ", "CCMN_IMM", "CCMN_REG", "CCMP_IMM", "CCMP_REG", "CLREX",
+    "CLS", "CLZ", "CRC32B", "CRC32CB", "CRC32CH", "CRC32CW", "CRC32CX", "CRC32H", "CRC32W",
+    "CRC32X", "CSEL", "CSINC", "CSINV", "CSNEG", "DMB", "DSB", "EON_REG", "EOR3", "EOR_IMM",
+    "EOR_REG", "EXTR", "FMOV_G2V", "FMOV_V2G", "HINT", "ISB", "LDADD", "LDAR", "LDAXR", "LDCLR",
+    "LDEOR", "LDP", "LDR", "LDR_LIT", "LDSET", "LDSMAX", "LDSMIN", "LDUMAX", "LDUMIN", "LDXR",
+    "LSLV", "LSRV", "MADD",
+    "MOVK", "MOVN", "MOVZ", "MSUB", "NOP", "ORN_REG", "ORR_IMM", "ORR_REG", "PACIASP",
     "PMULL", "PMULL2", "PRFM_LIT", "RAX1", "RBIT", "RET", "REV", "REV16", "REV32", "RORV",
     "SBC", "SBFM", "SDIV", "SHA256H", "SHA256H2", "SHA256SU0", "SHA256SU1",
     "SHA512H", "SHA512H2", "SHA512SU0", "SHA512SU1",
-    "SMADDL", "SMSUBL", "SMULH", "STLR", "STP", "STR", "SUB_EXT", "SUB_IMM", "SUB_REG", "SWP",
-    "TBNZ", "TBZ",
+    "SMADDL", "SMSUBL", "SMULH", "STLR", "STLXR", "STP", "STR", "STXR", "SUB_EXT", "SUB_IMM",
+    "SUB_REG", "SWP", "TBNZ", "TBZ",
     "UBFM", "UDIV", "UMADDL", "UMSUBL", "UMULH", "VADD", "VADDV", "VAND", "VBIC", "VBIF",
     "VBIT", "VBSL", "VCMEQ", "VCMEQ_Z", "VCMGT", "VCMHI", "VCMHS", "VCMTST", "VDUP_E",
     "VDUP_G", "VEOR", "VEXT", "VINS_E", "VINS_G", "VLD1", "VLDP", "VLDR", "VLDR_LIT",
     "VMOVI", "VMUL", "VNOT", "VORN", "VORR", "VREV16", "VREV32", "VREV64", "VSHL_IMM",
     "VSMOV", "VSSHR_IMM", "VST1", "VSTP", "VSTR", "VSUB", "VTBL", "VTBX", "VTRN1", "VTRN2",
-    "VUMAXV", "VUMINV", "VUMOV", "VUSHR_IMM", "VUZP1", "VUZP2", "VZIP1", "VZIP2", "XAR",
+    "VUMAXV", "VUMINV", "VUMOV", "VUSHR_IMM", "VUZP1", "VUZP2", "VZIP1", "VZIP2", "XAR", "XPACLRI",
 }
 
 _STATE_SIZE = 256
@@ -374,6 +375,19 @@ def _gen_neon_crypto_body(rng: random.Random) -> List[str]:
         "ldsmin  x3, x4, [x8]",
         "ldumax  x5, x6, [x8]",
         "ldumin  x7, x0, [x8]",
+        # ARMv8.0 LL/SC (LDXR/STXR/LDAXR/STLXR/CLREX) + BTI + PAC hints
+        "bti     jc",
+        "yield",
+        "paciasp",
+        "autiasp",
+        "xpaclri",
+        "ldxr    x9, [x8]",
+        "add     x9, x9, #1",
+        "stxr    w10, x9, [x8]",
+        "ldaxr   x11, [x8]",
+        "add     x11, x11, #2",
+        "stlxr   w12, x11, [x8]",
+        "clrex",
     ]
 
 
@@ -488,7 +502,7 @@ def run_isa_opcode_fuzzer(
     dylib = td / "libisa_fuzz.dylib"
     src.write_text("\n\n".join(asm_parts) + "\n")
     subprocess.check_call([
-        "clang", "-arch", "arm64", "-march=armv8.2-a+sha3+crypto+crc+lse",
+        "clang", "-arch", "arm64", "-march=armv8.5-a+sha3+crypto+crc+lse+pauth+bti",
         f"-I{include_dir}", "-c", str(src), "-o", str(obj),
     ])
     subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(obj), "-o", str(dylib)])

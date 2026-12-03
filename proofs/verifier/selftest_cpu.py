@@ -1329,6 +1329,59 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 1
+    # 6. Formal Z3 proofs for paired PACIASP/AUTIASP, fail-closed unpaired PAC, and LDXR/STXR!
+    pac_src = td / "p3_1_pac_llsc.S"
+    pac_obj = td / "p3_1_pac_llsc.o"
+    pac_src.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_pac_ok\n"
+        "    bti     c\n"
+        "    paciasp\n"
+        "    add     x0, x0, #1\n"
+        "    autiasp\n"
+        "    ret\nFN_END selftest_pac_ok\n"
+        "FN_BEGIN selftest_pac_bad\n"
+        "    paciasp\n"
+        "    ret\nFN_END selftest_pac_bad\n"
+        "FN_BEGIN selftest_llsc_try_inc\n"
+        "    ldaxr   x1, [x0]\n"
+        "    add     x2, x1, #1\n"
+        "    stlxr   w3, x2, [x0]\n"
+        "    mov     x0, x3\n"
+        "    ret\nFN_END selftest_llsc_try_inc\n"
+    )
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.5-a+pauth+bti", f"-I{REPO_ROOT / 'include'}",
+        "-c", str(pac_src), "-o", str(pac_obj),
+    ])
+    p_fns = load_object(pac_obj)
+    verify_function(
+        p_fns["selftest_pac_ok"],
+        ProofSpec(name="selftest_pac_ok", postcond=lambda e, r: r.regs[0] == e.regs[0] + bv64(1)),
+    )
+    pac_rej = False
+    try:
+        verify_function(p_fns["selftest_pac_bad"], ProofSpec(name="selftest_pac_bad"))
+    except AssertionError:
+        pac_rej = True
+    assert pac_rej, "unpaired PACIASP was NOT rejected by AAPCS64 X30 preservation!"
+    verify_function(
+        p_fns["selftest_llsc_try_inc"],
+        ProofSpec(
+            name="selftest_llsc_try_inc",
+            setup=lambda st: st.regions.append(
+                MemRegion("c", st.regs[0], bv64(8), writable=True)
+            ),
+            postcond=lambda e, r: z3.Or(
+                z3.And(
+                    r.regs[0] == bv64(0),
+                    load_le(r.mem, e.regs[0], 8) == load_le(e.mem, e.regs[0], 8) + bv64(1),
+                ),
+                z3.And(r.regs[0] == bv64(1), r.mem.eq_mem(e.mem)),
+            ),
+        ),
+    )
+    checks += 3
     checks += 1
     return checks
 
