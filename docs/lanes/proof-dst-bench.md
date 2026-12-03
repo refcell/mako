@@ -26,8 +26,8 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - [x] `src/proof/host/`: Preimage host server feeding hints & preimages to `client` (works offline in `mako-sim` and live against L1/L2 RPC)
 - [x] `src/proof/proposer/` & `src/proof/challenger/`: L2 output-root proposer & fault dispute game bisect/claim state machine + Z3 game-tree invariant proofs
 - [x] `src/testing/sim/`: Full discrete-event DST simulator over `IoVtable`: simulated monotonic clock, message queue with configurable latency/reorder/drop/partition, crash/restart with disk persistence, invariant checker (`finalized <= safe <= unsafe`, verifier == sequencer state roots)
-- [ ] `bin/mako-sim/main.S`: CLI supporting `mako-sim <seed>`, `mako-sim swarm <first_seed> <count>`, and `mako-sim minimize <seed>`
-- [ ] `bin/mako-test/main.S`: add optional substring filter (`just test <filter>`) + per-test timing in microseconds
+- [x] `bin/mako-sim/main.S`: CLI supporting `mako-sim <seed>`, `mako-sim swarm <first_seed> <count>`, and `mako-sim minimize <seed>`
+- [x] `bin/mako-test/main.S`: add optional substring filter (`just test <filter>`) + per-test timing in microseconds
 - [ ] `bin/mako-bench/main.S` + `docs/BENCHMARKS.md`: comprehensive microbenchmark suite (U256, RLP, Keccak, secp256k1, MPT, EVM, block build) + automated `just metrics` LOC/proof report
 - [ ] `etc/scripts/fetch-vectors.sh` + `just vectors`: fetch public Ethereum / OP Stack test vectors into git-ignored `.cache/vectors/` and wire into `just test`
 
@@ -39,3 +39,4 @@ vector harness, and honest measured benchmarks + LOC/proof-coverage reporting.
 - 2026-12-02: `src/proof/host/` landed — 9 verified AArch64 functions (host server, Keccak256/SHA256/local preimage store seeders, BootInfo seeder, OP Stack hint splitter & deadlock-free acking hint/preimage server), 193 SMT obligations UNSAT (100% coverage), tests passing.
 - 2026-12-02: `src/proof/{proposer,challenger}/` landed — 11 verified AArch64 functions (proposer target/checkpoint/OutputV0/intermediate-validator + FDG position depth/move/traceIndex/bisect/step/O(N) bottom-up resolve with Z3 attack-left/defend-right bisection theorems), 178 SMT obligations UNSAT (100% coverage).
 - 2026-12-02: `src/testing/sim/` landed — 27 verified AArch64 functions (discrete-event world, monotonic clock, IoVtable shims, fault-injecting network queue with latency/jitter/drop/partition, crash/restart disk persistence, multi-node 200ms Base L2 sequencer/verifier scenario driver, and safety invariant oracle), 511 SMT obligations UNSAT (100% coverage).
+- 2026-12-02: `bin/mako-sim` (`<seed>`, `swarm`, `minimize`) & `bin/mako-test` (substring filter + us timing) landed with verified `src/testing/{substr,sim/cli}.S` — 603/603 verified (100% coverage), 15,582 SMT obligations UNSAT.

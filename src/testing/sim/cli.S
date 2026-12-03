@@ -1,0 +1,279 @@
+/* Verified CLI runners for bin/mako-sim: single seed, swarm, and binary-search minimizer. */
+#include "mako/abi.inc"
+#include "mako/errno.inc"
+#include "mako/layout.inc"
+#include "sim_defs.inc"
+
+SECTION_RODATA
+L_sc_seed:  .ascii "mako-sim: seed="
+L_sc_swarm: .ascii "mako-sim: swarm first="
+L_sc_min:   .ascii "mako-sim: minimize seed="
+L_sc_cnt:   .ascii " count="
+L_sc_ms:    .ascii " min_steps="
+L_sc_dig:   .ascii " digest=0x"
+L_sc_ok:    .ascii " ok\n"
+L_sc_fail:  .ascii " FAIL\n"
+
+/* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
+FN_BEGIN mako_sim_parse_u64_cstr
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* [sp,#32] = out_val */
+    mov     x19, x0
+    mov     x20, x1
+    mov     x1, #20
+    bl      SYM(mako_cstr_len_bounded)
+    mov     x1, x0
+    mov     x0, x19
+    add     x2, sp, #32
+    bl      SYM(mako_dec_to_u64)
+    cbnz    x0, .Lspu_def
+    ldr     x0, [sp, #32]
+    b       .Lspu_ret
+.Lspu_def:
+    mov     x0, x20
+.Lspu_ret:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_sim_parse_u64_cstr
+
+/* i64 mako_sim_run_seed(u64 seed, u64 steps, u64 *out_digest) -> 0 / ERR.
+ * Runs a 4-node Base L2 DST simulation with latency, jitter, drop, and crash faults. */
+FN_BEGIN mako_sim_run_seed
+    sub     sp, sp, #2816
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* [32..191]=world(160B), [192..703]=nodes[4](512B), [704..2751]=queue[16](2048B) */
+    mov     x19, x1             /* steps */
+    mov     x20, x2             /* out_digest */
+    mov     x1, x0              /* seed */
+    add     x0, sp, #32
+    add     x2, sp, #192
+    mov     x3, #4
+    add     x4, sp, #704
+    mov     x5, #16
+    bl      SYM(mako_sim_world_init)
+    cbnz    x0, .Lsrs_ret
+    /* Configure realistic fault profile: 20ms lat, 40ms jitter, 5% drop, 2% crash. */
+    add     x0, sp, #32
+    movz    x1, #0x2d00
+    movk    x1, #0x0131, lsl #16 /* 20_000_000 ns */
+    str     x1, [x0, #SIMW_FAULTS + SIMF_MIN_LATENCY]
+    movz    x1, #0x5a00
+    movk    x1, #0x0262, lsl #16 /* 40_000_000 ns */
+    str     x1, [x0, #SIMW_FAULTS + SIMF_MAX_JITTER]
+    mov     x1, #50000           /* 5% drop */
+    str     x1, [x0, #SIMW_FAULTS + SIMF_DROP_PPM]
+    mov     x1, #20000           /* 2% crash */
+    str     x1, [x0, #SIMW_FAULTS + SIMF_CRASH_PPM]
+    mov     x1, x19
+    bl      SYM(mako_sim_run_scenario)
+    ldr     x1, [sp, #32 + SIMW_DIGEST]
+    str     x1, [x20]
+.Lsrs_ret:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #2816
+    ret
+FN_END mako_sim_run_seed
+
+/* i64 mako_sim_run_swarm(u64 first_seed, u64 count, u64 *out_xor_digest) -> 0 / ERR. */
+FN_BEGIN mako_sim_run_swarm
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* [sp,#48]=cur_digest */
+    mov     x19, x0             /* cur_seed */
+    movz    x3, #0x86a0
+    movk    x3, #0x0001, lsl #16 /* cap 100_000 seeds */
+    cmp     x1, x3
+    csel    x20, x1, x3, ls     /* remaining count */
+    mov     x21, x2             /* out_xor_digest */
+    mov     x22, #0             /* xor_acc */
+.Lsrsw_loop:
+    cbz     x20, .Lsrsw_ok
+    sub     x20, x20, #1
+    mov     x0, x19
+    mov     x1, #32             /* 32 slots = 6.4s simulated L2 per seed */
+    add     x2, sp, #48
+    bl      SYM(mako_sim_run_seed)
+    cbnz    x0, .Lsrsw_ret
+    ldr     x1, [sp, #48]
+    eor     x22, x22, x1
+    add     x19, x19, #1
+    b       .Lsrsw_loop
+.Lsrsw_ok:
+    mov     x0, #MAKO_OK
+    mov     x1, x21
+    mov     x2, x22
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    str     x2, [x1]
+    ret
+.Lsrsw_ret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_sim_run_swarm
+
+/* i64 mako_sim_minimize_seed(u64 seed, u64 max_steps, u64 *out_min_steps) -> 0 / ERR.
+ * Binary-searches [1..max_steps] for minimal failing step count (0 if seed passes). */
+FN_BEGIN mako_sim_minimize_seed
+    cbz     x1, .Lsms_ok0
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* [sp,#48]=tmp_digest */
+    mov     x19, x0             /* seed */
+    mov     x20, #1             /* lo */
+    mov     x21, x1             /* hi */
+    mov     x22, x2             /* out_min_steps */
+    add     x2, sp, #48
+    bl      SYM(mako_sim_run_seed)
+    cbz     x0, .Lsms_pass
+.Lsms_bsearch:
+    cmp     x20, x21
+    b.hs    .Lsms_found
+    sub     x1, x21, x20
+    add     x1, x20, x1, lsr #1 /* mid = lo + (hi - lo) / 2 */
+    mov     x0, x19
+    add     x2, sp, #48
+    bl      SYM(mako_sim_run_seed)
+    sub     x1, x21, x20
+    add     x1, x20, x1, lsr #1
+    cbz     x0, .Lsms_go_hi
+    mov     x21, x1             /* failed at mid -> hi = mid */
+    b       .Lsms_bsearch
+.Lsms_go_hi:
+    add     x20, x1, #1         /* passed at mid -> lo = mid + 1 */
+    b       .Lsms_bsearch
+.Lsms_found:
+    mov     x1, x22
+    mov     x2, x20
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    str     x2, [x1]
+    mov     x0, #MAKO_ERR_INVALID
+    ret
+.Lsms_pass:
+    mov     x1, x22
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    str     xzr, [x1]
+    mov     x0, #MAKO_OK
+    ret
+.Lsms_ok0:
+    str     xzr, [x2]
+    mov     x0, #MAKO_OK
+    ret
+FN_END mako_sim_minimize_seed
+
+/* void mako_sim_write_u64_dec(u64 val). Helper writing decimal u64 to stdout. */
+FN_BEGIN mako_sim_write_u64_dec
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    add     x1, sp, #16
+    bl      SYM(mako_u64_to_dec)
+    mov     x2, x0
+    mov     x0, #MAKO_FD_STDOUT
+    add     x1, sp, #16
+    bl      SYM(mako_os_write)
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_sim_write_u64_dec
+
+/* void mako_sim_print_summary(u64 mode, u64 v1, u64 v2, u64 digest, u64 failed).
+ * mode: 0=single(v1=seed,digest), 1=swarm(v1=first,v2=cnt,digest), 2=min(v1=seed,v2=min_steps). */
+FN_BEGIN mako_sim_print_summary
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    str     x23, [sp, #48]
+    /* [sp,#64..79] = hex16 buf */
+    mov     x19, x0             /* mode */
+    mov     x20, x1             /* v1 */
+    mov     x21, x2             /* v2 */
+    mov     x22, x3             /* digest */
+    mov     x23, x4             /* failed */
+    mov     x0, #MAKO_FD_STDOUT
+    cmp     x19, #1
+    b.eq    .Lsps_sw
+    cmp     x19, #2
+    b.eq    .Lsps_mn
+    ADR_PAGE(x1, L_sc_seed)
+    ADD_PAGEOFF(x1, L_sc_seed)
+    mov     x2, #15
+    b       .Lsps_p1
+.Lsps_sw:
+    ADR_PAGE(x1, L_sc_swarm)
+    ADD_PAGEOFF(x1, L_sc_swarm)
+    mov     x2, #22
+    b       .Lsps_p1
+.Lsps_mn:
+    ADR_PAGE(x1, L_sc_min)
+    ADD_PAGEOFF(x1, L_sc_min)
+    mov     x2, #24
+.Lsps_p1:
+    bl      SYM(mako_os_write)
+    mov     x0, x20
+    bl      SYM(mako_sim_write_u64_dec)
+    cbz     x19, .Lsps_dig
+    mov     x0, #MAKO_FD_STDOUT
+    cmp     x19, #1
+    b.ne    .Lsps_ms
+    ADR_PAGE(x1, L_sc_cnt)
+    ADD_PAGEOFF(x1, L_sc_cnt)
+    mov     x2, #7
+    b       .Lsps_p2
+.Lsps_ms:
+    ADR_PAGE(x1, L_sc_ms)
+    ADD_PAGEOFF(x1, L_sc_ms)
+    mov     x2, #11
+.Lsps_p2:
+    bl      SYM(mako_os_write)
+    mov     x0, x21
+    bl      SYM(mako_sim_write_u64_dec)
+    cmp     x19, #2
+    b.eq    .Lsps_tail
+.Lsps_dig:
+    mov     x0, #MAKO_FD_STDOUT
+    ADR_PAGE(x1, L_sc_dig)
+    ADD_PAGEOFF(x1, L_sc_dig)
+    mov     x2, #10
+    bl      SYM(mako_os_write)
+    mov     x0, x22
+    add     x1, sp, #64
+    bl      SYM(mako_hex_encode_u64)
+    mov     x0, #MAKO_FD_STDOUT
+    add     x1, sp, #64
+    mov     x2, #16
+    bl      SYM(mako_os_write)
+.Lsps_tail:
+    mov     x0, #MAKO_FD_STDOUT
+    cbnz    x23, .Lsps_fl
+    ADR_PAGE(x1, L_sc_ok)
+    ADD_PAGEOFF(x1, L_sc_ok)
+    mov     x2, #4
+    b       .Lsps_end
+.Lsps_fl:
+    ADR_PAGE(x1, L_sc_fail)
+    ADD_PAGEOFF(x1, L_sc_fail)
+    mov     x2, #6
+.Lsps_end:
+    bl      SYM(mako_os_write)
+    ldr     x23, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+FN_END mako_sim_print_summary

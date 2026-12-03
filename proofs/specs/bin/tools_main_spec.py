@@ -6,6 +6,10 @@ import z3
 from aarch64_sem import MemRegion, SymState, bv64, check_mem_access, load_le
 from spec_api import LoopInvariant, ProofSpec, clobber_caller_saved, register_spec
 
+_MAKO_OK = bv64(0)
+_MAKO_ERR_INVALID = bv64(-1)
+_MAKO_ERR_OVERFLOW = bv64(-2)
+
 
 def _tools_call_handler(
     st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
@@ -47,6 +51,30 @@ def _tools_call_handler(
         st.path_conds.append(z3.ULE(res, max_len))
         st.regs[0] = res
         return
+    if target == "mako_cstr_contains":
+        clobber_caller_saved(st, f"cnt_{st.steps}")
+        res = z3.BitVec(f"cnt_ret_{st.steps}", 64)
+        st.path_conds.append(z3.Or(res == bv64(0), res == bv64(1)))
+        st.regs[0] = res
+        return
+    if target == "mako_test_print_line":
+        clobber_caller_saved(st, f"tpl_{st.steps}")
+        return
+    if target == "mako_sim_parse_u64_cstr":
+        clobber_caller_saved(st, f"spu_{st.steps}")
+        return
+    if target in ("mako_sim_run_seed", "mako_sim_run_swarm", "mako_sim_minimize_seed"):
+        check_mem_access(st, st.regs[2], 8, True, obligations, f"sim_out_0x{st.pc:x}")
+        clobber_caller_saved(st, f"sim_{st.steps}")
+        res = z3.BitVec(f"sim_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(res == _MAKO_OK, res == _MAKO_ERR_INVALID, res == _MAKO_ERR_OVERFLOW)
+        )
+        st.regs[0] = res
+        return
+    if target == "mako_sim_print_summary":
+        clobber_caller_saved(st, f"sps_{st.steps}")
+        return
     if target.startswith("__indirect_"):
         clobber_caller_saved(st, f"ind_{st.steps}")
         return
@@ -68,24 +96,25 @@ def _saved_frame(
     return z3.And(*eqs)
 
 
+# --- 1. mako-sim::main ---
+
+def _setup_sim_main(st: SymState) -> None:
+    arg1 = z3.BitVec("sim_arg1", 64)
+    st.sym_addrs["arg1"] = arg1
+    st.regions.append(MemRegion("argv", st.regs[1], bv64(32), writable=False))
+    st.regions.append(MemRegion("arg1", arg1, bv64(256), writable=False))
+
+
 register_spec(ProofSpec(
     name="mako-sim::main",
+    setup=_setup_sim_main,
+    precond=lambda st: load_le(st.mem, st.regs[1] + bv64(8), 8) == st.sym_addrs["arg1"],
     call_handler=_tools_call_handler,
-    loops=(
-        LoopInvariant(
-            label=".Lsim_step",
-            invariant=lambda e, st: z3.And(
-                _saved_frame(e, st, 80, (19, 20)),
-                z3.ULE(st.regs[19], bv64(1024)),
-            ),
-            variant=lambda e, st: st.regs[19],
-            havoc_regs=(0, 1, 2, 3, 4, 5, 19, 20, 29),
-            havoc_mem=True,
-            havoc_sp=True,
-        ),
-    ),
-    postcond=lambda e, r: r.regs[0] == bv64(0),
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(1)),
 ))
+
+
+# --- 2. mako-bench::main ---
 
 register_spec(ProofSpec(
     name="mako-bench::main",
@@ -107,12 +136,16 @@ register_spec(ProofSpec(
     postcond=lambda e, r: r.regs[0] == bv64(0),
 ))
 
+
+# --- 3. mako-test::main ---
+
 _TEST_TABLE_CAP = 1024
 
 
 def _setup_test_runner(st: SymState) -> None:
     tbl = z3.BitVec("sym_mako_test_table", 64)
     st.sym_addrs["mako_test_table"] = tbl
+    st.regions.append(MemRegion("argv", st.regs[1], bv64(16), writable=False))
     st.regions.append(
         MemRegion("test_table", tbl, bv64((_TEST_TABLE_CAP + 1) * 16), writable=False)
     )
@@ -131,7 +164,7 @@ def _test_inv(e: SymState, st: SymState) -> z3.BoolRef:
     tbl = e.sym_addrs["mako_test_table"]
     end_entry = tbl + bv64(_TEST_TABLE_CAP * 16)
     return z3.And(
-        _saved_frame(e, st, 48, (19, 20, 21, 22)),
+        _saved_frame(e, st, 96, (19, 20, 21, 22, 23, 24, 25, 26)),
         z3.UGE(st.regs[19], tbl),
         z3.ULE(st.regs[19], end_entry),
         z3.Extract(3, 0, st.regs[19] - tbl) == z3.BitVecVal(0, 4),
@@ -155,7 +188,7 @@ register_spec(ProofSpec(
             label=".Lrun_next",
             invariant=_test_inv,
             variant=_test_var,
-            havoc_regs=(0, 1, 2, 3, 4, 5, 19, 20, 21, 22, 29),
+            havoc_regs=(0, 1, 2, 3, 4, 5, 19, 20, 21, 22, 23, 24, 25, 26, 29),
             havoc_mem=True,
             havoc_sp=True,
         ),
