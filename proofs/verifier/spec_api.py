@@ -514,11 +514,22 @@ def _logic_for(exprs: List[z3.BoolRef]) -> str:
 
 
 def _is_sat(conds: List[z3.BoolRef]) -> bool:
+    if not conds:
+        return True
     logic = _logic_for(conds)
+    if logic in ("QF_AUFBV", "AUFBV"):
+        bv_only = [c for c in conds if not _has_array(c) and not _has_quantifier(c)]
+        if bv_only and len(bv_only) < len(conds):
+            s0 = z3.SolverFor("QF_BV")
+            if any(_has_nonlinear(c) for c in bv_only):
+                s0.set("timeout", 250)
+            s0.add(*bv_only)
+            if s0.check() == z3.unsat:
+                return False
     s = z3.SolverFor(logic)
     if logic == "AUFBV":
         s.set("expand_select_store", True)
-    if any(_has_nonlinear(c) for c in conds):
+    if logic == "QF_AUFBV" or any(_has_nonlinear(c) for c in conds):
         s.set("timeout", 500)
     s.add(*conds)
     return s.check() != z3.unsat
@@ -608,6 +619,169 @@ def _select_indices(exprs: List[z3.ExprRef], arr_id: int) -> List[z3.ExprRef]:
     return idxs
 
 
+def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
+    """Sound over-approximation: replace each (arr, simplify(idx)) Select with a fresh BV."""
+    cache: Dict[int, z3.ExprRef] = {}
+    sel_map: Dict[Tuple[int, int], z3.BitVecRef] = {}
+
+    def _rec(n: z3.ExprRef) -> z3.ExprRef:
+        nid = n.get_id()
+        hit = cache.get(nid)
+        if hit is not None:
+            return hit
+        if z3.is_app(n):
+            if n.decl().kind() == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
+                arr = _rec(n.arg(0))
+                idx = z3.simplify(_rec(n.arg(1)))
+                skey = (arr.get_id(), idx.get_id())
+                vf = sel_map.get(skey)
+                if vf is None:
+                    vf = z3.BitVec(f"__mako_sel_{len(sel_map)}", n.sort().size())
+                    sel_map[skey] = vf
+                cache[nid] = vf
+                return vf
+            ch = n.children()
+            nch = [_rec(c) for c in ch]
+            if any(a.get_id() != b.get_id() for a, b in zip(ch, nch)):
+                res = n.decl()(*nch)
+            else:
+                res = n
+            cache[nid] = res
+            return res
+        cache[nid] = n
+        return n
+
+    return _rec(expr)
+
+
+def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50) -> bool:
+    """Sound mod-2^w QF_LIA abstraction for unsigned pointer/interval obligations."""
+    if _has_quantifier(prop):
+        return False
+    p = z3.simplify(prop)
+    if z3.is_true(p):
+        return True
+    vars_map: Dict[Tuple[object, ...], z3.ArithRef] = {}
+    bounds: List[z3.BoolRef] = []
+    cache: Dict[int, z3.ExprRef] = {}
+
+    def _fresh_int(key: Tuple[object, ...], width: int) -> z3.ArithRef:
+        iv = vars_map.get(key)
+        if iv is None:
+            iv = z3.Int(f"__mako_lia_{len(vars_map)}")
+            vars_map[key] = iv
+            bounds.append(z3.And(iv >= 0, iv < (1 << width)))
+        return iv
+
+    def _rec(n: z3.ExprRef) -> Optional[z3.ExprRef]:
+        nid = n.get_id()
+        hit = cache.get(nid)
+        if hit is not None:
+            return hit
+        if z3.is_true(n) or z3.is_false(n):
+            cache[nid] = n
+            return n
+        if z3.is_bv_value(n):
+            res: z3.ExprRef = z3.IntVal(n.as_long())
+            cache[nid] = res
+            return res
+        if z3.is_const(n):
+            if z3.is_bv_sort(n.sort()):
+                res = _fresh_int(("v", nid), n.sort().size())
+            elif z3.is_bool(n):
+                res = n
+            else:
+                return None
+            cache[nid] = res
+            return res
+        if not z3.is_app(n):
+            return None
+        k = n.decl().kind()
+        ch = n.children()
+        if k == z3.Z3_OP_SELECT and z3.is_bv_sort(n.sort()):
+            skey = ("sel", ch[0].get_id(), z3.simplify(ch[1]).get_id())
+            res = _fresh_int(skey, n.sort().size())
+        elif k in (z3.Z3_OP_AND, z3.Z3_OP_OR, z3.Z3_OP_NOT, z3.Z3_OP_IMPLIES):
+            rc = [_rec(c) for c in ch]
+            if any(x is None for x in rc):
+                return None
+            if k == z3.Z3_OP_AND:
+                res = z3.And(*rc)
+            elif k == z3.Z3_OP_OR:
+                res = z3.Or(*rc)
+            elif k == z3.Z3_OP_NOT:
+                res = z3.Not(rc[0])
+            else:
+                res = z3.Implies(rc[0], rc[1])
+        elif k in (z3.Z3_OP_EQ, z3.Z3_OP_DISTINCT) and len(ch) == 2:
+            if z3.is_bv_sort(ch[0].sort()) or z3.is_bool(ch[0]):
+                a, b = _rec(ch[0]), _rec(ch[1])
+                if a is None or b is None:
+                    return None
+                res = (a == b) if k == z3.Z3_OP_EQ else (a != b)
+            else:
+                res = z3.Bool(f"__mako_liab_{nid}")
+        elif k == z3.Z3_OP_ITE:
+            c0, t1, e2 = _rec(ch[0]), _rec(ch[1]), _rec(ch[2])
+            if c0 is None or t1 is None or e2 is None:
+                return None
+            res = z3.If(c0, t1, e2)
+        elif k in (z3.Z3_OP_ULEQ, z3.Z3_OP_ULT, z3.Z3_OP_UGEQ, z3.Z3_OP_UGT):
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            if k == z3.Z3_OP_ULEQ:
+                res = a <= b
+            elif k == z3.Z3_OP_ULT:
+                res = a < b
+            elif k == z3.Z3_OP_UGEQ:
+                res = a >= b
+            else:
+                res = a > b
+        elif k == z3.Z3_OP_BADD:
+            mod = 1 << n.sort().size()
+            rc = [_rec(c) for c in ch]
+            if any(x is None for x in rc):
+                return None
+            acc = rc[0]
+            for t in rc[1:]:
+                sm = acc + t
+                acc = z3.If(sm < mod, sm, sm - mod)
+            res = acc
+        elif k == z3.Z3_OP_BSUB:
+            mod = 1 << n.sort().size()
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            res = z3.If(a >= b, a - b, a - b + mod)
+        elif k == z3.Z3_OP_BMUL and len(ch) == 2 and z3.is_bv_value(ch[0]):
+            w = n.sort().size()
+            mod = 1 << w
+            if ch[0].as_long() == mod - 1:
+                a = _rec(ch[1])
+                if a is None:
+                    return None
+                res = z3.If(a == 0, z3.IntVal(0), mod - a)
+            else:
+                res = _fresh_int(("op", nid), w)
+        elif z3.is_bv_sort(n.sort()):
+            res = _fresh_int(("op", nid), n.sort().size())
+        elif z3.is_bool(n):
+            res = z3.Bool(f"__mako_liab_{nid}")
+        else:
+            return None
+        cache[nid] = res
+        return res
+
+    out = _rec(p)
+    if out is None:
+        return False
+    s = z3.SolverFor("QF_LIA")
+    s.set("timeout", timeout_ms)
+    s.add(*bounds, z3.Not(out))
+    return s.check() == z3.unsat
+
+
 def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
     """Sound monotonicity / array-extensionality fast-paths (only returns True on Z3 UNSAT)."""
     if not z3.is_implies(prop):
@@ -666,6 +840,27 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
             s.add(*lin, z3.Not(goal))
             if s.check() == z3.unsat:
                 return True
+    # 4. Drop array hypotheses when the goal itself is pure QF_BV (entailment monotonicity).
+    if logic == "QF_AUFBV" and not _has_array(goal):
+        bv_hyps = [h for h in hyps if not _has_array(h)]
+        if len(bv_hyps) < len(hyps):
+            s = z3.SolverFor("QF_BV")
+            s.set("timeout", 250)
+            s.add(*bv_hyps, z3.Not(goal))
+            if s.check() == z3.unsat:
+                return True
+    # 5. Normalized-index Select abstraction into pure QF_BV (over-approximation).
+    if logic == "QF_AUFBV":
+        abs_p = _abstract_selects_norm(prop)
+        if _logic_for([abs_p]) == "QF_BV":
+            s = z3.SolverFor("QF_BV")
+            s.set("timeout", 150)
+            s.add(z3.Not(abs_p))
+            if s.check() == z3.unsat:
+                return True
+    # 6. Exact mod-2^w QF_LIA abstraction for unsigned pointer/interval obligations.
+    if logic in ("QF_BV", "QF_AUFBV") and _try_qflia_unsat(prop, timeout_ms=50):
+        return True
     return False
 
 

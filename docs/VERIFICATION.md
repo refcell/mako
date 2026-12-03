@@ -98,10 +98,11 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (206 opcodes,
-GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, Crypto, LSE, LL/SC, PAC/BTI, IEEE-754 FP).
-In addition, `proofs/verifier/test_soundness.py` (invoked automatically by `just verify-selftest`)
-runs 28 fail-closed soundness regression checks verifying that memory OOB, rodata writes, stack
-overflow, callee-saved GPR/SIMD clobbers, misaligned `SP` at `BL`, reachable `BRK`, broken loop
-base/step/variant, frame leaks, circular `@contract`s, OOB `BR` CFI, unmodeled words, invalid
-objects, and tampered `.smt2` certificates are all rejected.
+across randomized + boundary inputs covering 100% of executable decoded opcodes (244 opcodes,
+GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, Crypto, LSE, LL/SC, CASP/LDXP/STXP,
+v8.5 flag-ops, PAC/BTI, scalar & SIMD IEEE-754 FP). In addition, `proofs/verifier/test_soundness.py`
+(invoked automatically by `just verify-selftest`) runs 36 fail-closed soundness regression checks
+verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
+`SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
+OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,
+and unsound `QF_LIA`/array-abstraction wraparound or aliasing fallacies are all rejected.

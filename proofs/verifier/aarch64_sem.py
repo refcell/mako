@@ -30,11 +30,20 @@ def bv128(val: int) -> z3.BitVecRef:
 
 
 def _has_array(expr: z3.ExprRef) -> bool:
-    if z3.is_array(expr):
-        return True
-    for ch in expr.children():
-        if _has_array(ch):
+    seen: set[int] = set()
+    stack: List[z3.ExprRef] = [expr]
+    while stack:
+        cur = stack.pop()
+        cid = cur.get_id()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if z3.is_array(cur):
             return True
+        if z3.is_quantifier(cur):
+            stack.append(cur.body())
+        elif z3.is_app(cur):
+            stack.extend(cur.children())
     return False
 
 
@@ -145,9 +154,9 @@ def _collect_add_terms(expr: z3.ExprRef) -> List[z3.ExprRef]:
     stack = [expr]
     while stack:
         cur = stack.pop()
-        if z3.is_app(cur) and cur.decl().kind() == z3.Z3_OP_BADD and cur.num_args() == 2:
-            stack.append(cur.arg(1))
-            stack.append(cur.arg(0))
+        if z3.is_app(cur) and cur.decl().kind() == z3.Z3_OP_BADD and cur.num_args() >= 2:
+            for ch in reversed(cur.children()):
+                stack.append(ch)
         else:
             terms.append(cur)
     return terms
@@ -1157,7 +1166,7 @@ def step_insn(
         if op.startswith(("AND", "BIC")):
             res = a & b
         elif op.startswith(("ORR", "ORN")):
-            res = a | b
+            res = b if (op == "ORR_REG" and insn.rn == 31) else (a | b)
         else:
             res = a ^ b
         st.write_reg(insn.rd, res, insn.sf)

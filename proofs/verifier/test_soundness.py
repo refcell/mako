@@ -444,6 +444,22 @@ def run_soundness_suite(td: Path | None = None) -> int:
         lambda: build_cert_manifest(bad_dir, {"v": "0" * 64}, {"v": 1}, z3.get_version_string()),
     )
     n += 5
+    # 34-36. Soundness of QF_LIA & Select-abstraction fast-paths (wraparound + aliasing).
+    from spec_api import _abstract_selects_norm, _try_qflia_unsat
+    xa, xb, xn, xm, xk = [z3.BitVec(s, 64) for s in ("xa", "xb", "xn", "xm", "xk")]
+    assert not _try_qflia_unsat(z3.Implies(z3.BoolVal(True), z3.ULE(xa, xa + bv64(1)))), (
+        "QF_LIA accepted 64-bit wraparound fallacy"
+    )
+    assert _try_qflia_unsat(z3.Implies(
+        z3.And(z3.ULE(xa, xa + xn), z3.ULE(xb, xb + xm), z3.ULE(xa + xn, xb), z3.ULE(xk, xn)),
+        z3.ULE(xa + xk, xb),
+    )), "QF_LIA failed valid non-wrapping interval lemma"
+    arr = z3.Array("arr_t", z3.BitVecSort(64), z3.BitVecSort(8))
+    abs_bad = _abstract_selects_norm(z3.Implies(xa != xb, z3.Select(arr, xa) == z3.Select(arr, xb)))
+    s_chk = z3.SolverFor("QF_BV")
+    s_chk.add(z3.Not(abs_bad))
+    assert s_chk.check() == z3.sat, "Select abstraction accepted false distinct-index read equality"
+    n += 3
 
     return n
 
