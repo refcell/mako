@@ -65,6 +65,13 @@
 #define RIPEMD160_BLOCK_SIZE  64
 #define RIPEMD160_CTX_SIZE    96
 
+/* secp256k1 points: Affine (X, Y = 64B) and Jacobian (X, Y, Z = 96B, Z==0 => inf). */
+#define SECP_AFFINE_SIZE  64
+#define SECP_JAC_X        0
+#define SECP_JAC_Y        32
+#define SECP_JAC_Z        64
+#define SECP_JAC_SIZE     96
+
 /* RlpHeader: 32 bytes — decoded zero-copy RLP item header. */
 #define RLP_HDR_SIZE     32
 #define RLP_HDR_IS_LIST  0
