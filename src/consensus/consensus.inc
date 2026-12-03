@@ -590,4 +590,47 @@
 #define ENGF_PAYLOAD_ID              72
 #define ENGF_SIZE                    80
 
+/* Unified ConsensusNode service (38576 bytes, 16-byte aligned; static/arena, zero heap). */
+#define MAKO_NODE_MODE_VALIDATOR     0
+#define MAKO_NODE_MODE_SEQUENCER     1
+
+#define MAKO_CNODE_ACT_NONE          0
+#define MAKO_CNODE_ACT_RESET         1
+#define MAKO_CNODE_ACT_SEQ_BUILD     2
+#define MAKO_CNODE_ACT_SEQ_SEAL      4
+#define MAKO_CNODE_ACT_DERIVE_SAFE   8
+#define MAKO_CNODE_ACT_FIN_PROMOTE   16
+#define MAKO_CNODE_ACT_P2P_UNSAFE    32
+
+#define MAKO_P2P_SCORE_VALID         1000
+#define MAKO_P2P_SCORE_INVALID       (-10000)
+
+#define CNODE_CFG                    0
+#define CNODE_IO                     8
+#define CNODE_MODE                   16
+#define CNODE_ADMIN_EN               24
+#define CNODE_NEXT_PAYLOAD_ID        32
+#define CNODE_STEPS                  40
+#define CNODE_DERIVED_COUNT          48
+#define CNODE_P2P_ACCEPTED           56
+#define CNODE_P2P_REJECTED           64
+#define CNODE_RESETS                 72
+#define CNODE_HAS_L1_FIN             80
+#define CNODE_VERIFIER_L1_CONFS      88
+#define CNODE_SIGNER_ADDR            96
+#define CNODE_HEAD_L1                128
+#define CNODE_FIN_L1                 208
+#define CNODE_SAFE_ANCHOR            288
+#define CNODE_FIN_ANCHOR             416
+#define CNODE_SYSCFG                 544
+#define CNODE_RPC_CTX                704
+#define CNODE_ENG                    784
+#define CNODE_SEQ                    1360
+#define CNODE_PEERS                  1616
+#define CNODE_SEEN                   3168
+#define CNODE_SAFEDB                 5744
+#define CNODE_BQ                     10880
+#define CNODE_PIPE                   17920
+#define CNODE_SIZE                   38576
+
 #endif /* MAKO_CONSENSUS_INC */
