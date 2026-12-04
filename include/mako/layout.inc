@@ -1235,4 +1235,98 @@
 #define OBSE_DATA_JSON                  112       /* Slice (16B: optional JSON data) */
 #define OBSE_SIZE                       128
 
+/* Base RPC TransactionRequest & TxBase (0x79) simulation constants & layouts */
+#define MAKO_TXREQ_STUB_FILL            0xFF
+#define MAKO_TXREQ_AUTH_SEL_LEN         20
+#define MAKO_TXREQ_K1_SIG_LEN           65
+#define MAKO_TXREQ_PREFIXED_LEN         85
+#define MAKO_TXREQ_MAX_ACCT_CHANGES     1
+#define MAKO_TXREQ_MAX_CALL_PHASES      1024
+#define MAKO_TXREQ_UNSIGNED_PAYER_LO    0x8130
+
+/* Presence bitmask flags for MakoTxReq (bits 0..9 = Base AA fields) */
+#define TXREQ_F_NONCE_KEY               1         /* 1 << 0 */
+#define TXREQ_F_ACCT_CHANGES            2         /* 1 << 1 */
+#define TXREQ_F_CALLS                   4         /* 1 << 2 */
+#define TXREQ_F_VALID_AFTER             8         /* 1 << 3 */
+#define TXREQ_F_VALID_BEFORE            16        /* 1 << 4 */
+#define TXREQ_F_METADATA                32        /* 1 << 5 */
+#define TXREQ_F_SENDER                  64        /* 1 << 6 */
+#define TXREQ_F_SENDER_AUTH             128       /* 1 << 7 */
+#define TXREQ_F_PAYER                   256       /* 1 << 8 */
+#define TXREQ_F_PAYER_AUTH              512       /* 1 << 9 */
+#define TXREQ_AA_MASK                   0x03FF
+#define TXREQ_F_FROM                    1024      /* 1 << 10 */
+#define TXREQ_F_TO_CALL                 2048      /* 1 << 11 */
+#define TXREQ_F_TO_CREATE               4096      /* 1 << 12 */
+#define TXREQ_F_VALUE                   8192      /* 1 << 13 */
+#define TXREQ_F_DATA                    16384     /* 1 << 14 */
+#define TXREQ_F_GAS                     32768     /* 1 << 15 */
+#define TXREQ_F_TX_TYPE                 65536     /* 1 << 16 */
+#define TXREQ_F_MAX_FEE                 131072    /* 1 << 17 */
+#define TXREQ_F_MAX_PRIO                262144    /* 1 << 18 */
+#define TXREQ_F_GAS_PRICE               524288    /* 1 << 19 */
+#define TXREQ_F_ACCESS_LIST             1048576   /* 1 << 20 */
+#define TXREQ_F_AUTH_LIST               2097152   /* 1 << 21 */
+#define TXREQ_F_BLOB_HASHES             4194304   /* 1 << 22 */
+
+/* TxBaseSimulationRequestError codes */
+#define MAKO_TXSIM_OK                   0
+#define MAKO_TXSIM_ERR_NOT_TX_BASE      1
+#define MAKO_TXSIM_ERR_MISSING_SENDER   2
+#define MAKO_TXSIM_ERR_SENDER_MISMATCH  3
+#define MAKO_TXSIM_ERR_UNREC_PAYER_AUTH 4
+#define MAKO_TXSIM_ERR_CALLS_AND_SINGLE 5
+#define MAKO_TXSIM_ERR_SINGLE_NO_TO     6
+#define MAKO_TXSIM_ERR_CONTRACT_CREATE  7
+#define MAKO_TXSIM_ERR_TOO_MANY_PHASES  8
+#define MAKO_TXSIM_ERR_TOO_MANY_CHANGES 9
+#define MAKO_TXSIM_ERR_BAD_SENDER_AUTH  10
+#define MAKO_TXSIM_ERR_BAD_PAYER_AUTH   11
+
+/* Simulation call resolution & auth synthesis modes */
+#define MAKO_TXSIM_CALLS_NONE           0
+#define MAKO_TXSIM_CALLS_BATCH          1
+#define MAKO_TXSIM_CALLS_SINGLE         2
+#define MAKO_TXSIM_AUTH_EMPTY           0
+#define MAKO_TXSIM_AUTH_DEFAULT_BARE    1
+#define MAKO_TXSIM_AUTH_DEFAULT_PFX     2
+#define MAKO_TXSIM_AUTH_STUB_BARE       3
+#define MAKO_TXSIM_AUTH_STUB_PFX        4
+#define MAKO_TXSIM_AUTH_KEEP_RAW        5
+
+/* MakoTxReq (256 bytes): flat BaseTransactionRequest view */
+#define TXREQ_FLAGS                     0         /* u64: TXREQ_F_* bitmask */
+#define TXREQ_TX_TYPE                   8         /* u64: explicit tx type */
+#define TXREQ_GAS                       16        /* u64: optional gas */
+#define TXREQ_PAYER_MODE                24        /* u64: MAKO_BTX_PAYER_* */
+#define TXREQ_NUM_CALL_PHASES           32        /* u64: calls.len() */
+#define TXREQ_NUM_ACCT_CHANGES          40        /* u64: account_changes.len() */
+#define TXREQ_VALID_AFTER               48        /* u64 */
+#define TXREQ_VALID_BEFORE              56        /* u64 */
+#define TXREQ_FROM                      64        /* u8[20] + 4B pad */
+#define TXREQ_SENDER                    88        /* u8[20] + 4B pad */
+#define TXREQ_TO                        112       /* u8[20] + 4B pad */
+#define TXREQ_PAYER                     136       /* u8[20] + 4B pad */
+#define TXREQ_VALUE                     160       /* u8[32]: U256 LE */
+#define TXREQ_DATA                      192       /* Slice (16B): input/data */
+#define TXREQ_SENDER_AUTH               208       /* Slice (16B): sender_auth */
+#define TXREQ_PAYER_AUTH                224       /* Slice (16B): payer_auth */
+#define TXREQ_MAX_FEE                   240       /* u64 */
+#define TXREQ_MAX_PRIO                  248       /* u64 */
+#define TXREQ_SIZE                      256
+
+/* MakoTxSimPlan (96 bytes): validated TxBase simulation plan */
+#define TXSIM_ACCOUNT                   0         /* u8[20] + 4B pad */
+#define TXSIM_GAS_LIMIT                 24        /* u64 */
+#define TXSIM_EXPLICIT_SENDER           32        /* u64: 0=EOA, 1=named */
+#define TXSIM_SENDER_AUTH_ACT           40        /* u64: MAKO_TXSIM_AUTH_* */
+#define TXSIM_SENDER_AUTH_LEN           48        /* u64 */
+#define TXSIM_PAYER_MODE                56        /* u64: MAKO_BTX_PAYER_* */
+#define TXSIM_PAYER_AUTH_ACT            64        /* u64: MAKO_TXSIM_AUTH_* */
+#define TXSIM_PAYER_AUTH_LEN            72        /* u64 */
+#define TXSIM_CALLS_MODE                80        /* u64: MAKO_TXSIM_CALLS_* */
+#define TXSIM_CALL_PHASES               88        /* u64 */
+#define TXSIM_SIZE                      96
+
 #endif /* MAKO_LAYOUT_INC */
