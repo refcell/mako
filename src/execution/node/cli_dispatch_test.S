@@ -34,6 +34,12 @@ L_ct_eng_http:
     .ascii "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
     .ascii "\"engine_exchangeCapabilities\",\"params\":[[]]}"
 L_ct_eng_http_end:
+L_ct_expect_sha2:
+    .ascii "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+L_ct_call_http:
+    .ascii "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 128\r\n\r\n"
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"eth_call\",\"params\":["
+    .ascii "{\"to\":\"0x0000000000000000000000000000000000000002\",\"data\":\"0x\"},\"latest\"]}"
 
 SECTION_BSS
 .p2align 4
@@ -556,9 +562,45 @@ FN_BEGIN mako_test_cli_live_tcp_http_and_engine
     bl      SYM(mako_os_close)
     movn    x22, #0
 
-    /* 7. Verify request counters == (1, 1). */
+    /* 6b. Live TCP client -> HTTP port: eth_call SHA-256 precompile via wired full EVM bridge. */
+    ldr     x0, [x19, #NRUN_HTTP_PORT]
+    bl      L_ct_tcp_connect
+    cmp     x0, #0
+    b.lt    .Ltl_fail
+    mov     x22, x0
+    ADR_PAGE(x1, L_ct_call_http)
+    ADD_PAGEOFF(x1, L_ct_call_http)
+    mov     x2, #185
+    bl      SYM(mako_os_write)
+    cmp     x0, #185
+    b.ne    .Ltl_fail
+    mov     x0, x19
+    mov     x1, #1
+    mov     x2, #200
+    bl      SYM(mako_node_run_loop)
+    cbnz    x0, .Ltl_fail
+    mov     x0, x22
+    ADR_PAGE(x1, B_ct_resp)
+    ADD_PAGEOFF(x1, B_ct_resp)
+    mov     x2, #4096
+    bl      SYM(mako_os_read)
+    cmp     x0, #80
+    b.lt    .Ltl_fail
+    mov     x1, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    ADR_PAGE(x2, L_ct_expect_sha2)
+    ADD_PAGEOFF(x2, L_ct_expect_sha2)
+    mov     x3, #64
+    bl      L_ct_contains
+    cbz     x0, .Ltl_fail
+    mov     x0, x22
+    bl      SYM(mako_os_close)
+    movn    x22, #0
+
+    /* 7. Verify request counters == (2, 1). */
     ldp     x1, x2, [x19, #NRUN_HTTP_REQS]
-    cmp     x1, #1
+    cmp     x1, #2
     b.ne    .Ltl_fail
     cmp     x2, #1
     b.ne    .Ltl_fail

@@ -6,6 +6,7 @@
 #include "mako/layout.inc"
 #include "../../utilities/cli/cli_defs.inc"
 #include "../../utilities/io/io_defs.inc"
+#include "evm_bridge.inc"
 
 /* Extended node CLI flags (stored outside MakoCliConfig so utilities/cli stays untouched). */
 #define NODE_EXT_DEV_L1          1
@@ -53,7 +54,7 @@
 #define NRUN_AUTH_PORT           120     /* u64 (bound port) */
 #define NRUN_SIZE                128
 
-/* MakoCliArena: 65536 bytes (16-byte aligned; static zero-heap CLI subcommand arena). */
+/* MakoCliArena: 339968 bytes (16-byte aligned; static zero-heap CLI + full EVM node arena). */
 #define CAR_LOG_BUF              0       /* 1024B */
 #define CAR_LOG_CAP              1024
 #define CAR_GEN_HDR              1024    /* 720B (MakoHeader) */
@@ -83,6 +84,31 @@
 #define CAR_BINFO                24352   /* 80B  (BlockInfo) */
 #define CAR_THR_CFG              24432   /* 64B  (ThrottleConfig) */
 #define CAR_CNODE                24576   /* 38576B (ConsensusNode) */
-#define CAR_SIZE                 65536
+#define CAR_TX_ARENA             65536   /* 4096B (raw tx storage for eth_sendRawTransaction) */
+#define CAR_TX_ARENA_CAP         4096
+#define CAR_EVM_ARENA            69632   /* 192B  (MakoBlockEvmArena) */
+#define CAR_EVM_STATE            69824   /* 128B  (EvmState) */
+#define CAR_EVM_HOST             69952   /* 160B  (MakoEvmBridgeHost) */
+#define CAR_EVM_VT               70112   /* 128B  (EvmHostVtable) */
+#define CAR_EVM_ENV              70240   /* 224B  (EvmEnv) */
+#define CAR_EVM_ACCTS            70464   /* 8192B (64 * 128B) */
+#define CAR_EVM_ACCTS_CAP        64
+#define CAR_EVM_SLOTS            78656   /* 8192B (64 * 128B) */
+#define CAR_EVM_SLOTS_CAP        64
+#define CAR_EVM_TRANS            86848   /* 2048B (16 * 128B) */
+#define CAR_EVM_TRANS_CAP        16
+#define CAR_EVM_JRN              88896   /* 8192B (128 * 64B) */
+#define CAR_EVM_JRN_CAP          128
+#define CAR_EVM_LOGS             97088   /* 8192B (32 * 256B) */
+#define CAR_EVM_LOGS_CAP         32
+#define CAR_EVM_FRAME_ARENA      105280  /* 198656B (4 * 49664B nested frames) */
+#define CAR_EVM_FRAME_CAP        198656
+#define CAR_EVM_CODE_ARENA       303936  /* 16384B (deployed code arena) */
+#define CAR_EVM_CODE_CAP         16384
+#define CAR_EVM_LOG_RLP          320320  /* 8192B (log RLP & eth_call return data buf) */
+#define CAR_EVM_LOG_RLP_CAP      8192
+#define CAR_EVM_LOG_DATA         328512  /* 8192B (persistent child log data pool) */
+#define CAR_EVM_LOG_DATA_CAP     8192
+#define CAR_SIZE                 339968
 
 #endif /* MAKO_EXEC_NODE_RUNTIME_INC */

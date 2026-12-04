@@ -12,6 +12,12 @@
 
 .text
 
+.macro CAR_PTR reg, base, off
+    movz    \reg, #((\off) & 0xffff)
+    movk    \reg, #(((\off) >> 16) & 0xffff), lsl #16
+    add     \reg, \base, \reg
+.endm
+
 /* ============================================================================
  * Group A — Static Arena Pointer, Extended CLI Parsing, & Config Validation
  * ============================================================================ */
@@ -727,6 +733,88 @@ FN_END mako_node_run_loop
  * Group D — Execution-Layer Bootstrap & Subcommand Dispatch
  * ============================================================================ */
 
+/* 17a. void mako_node_arena_init_evm(u8 *arena).
+ * Initializes MakoBlockEvmArena inside the static zero-heap live node CLI arena. */
+FN_BEGIN mako_node_arena_init_evm
+    CAR_PTR x8, x0, CAR_EVM_ARENA
+    CAR_PTR x10, x0, CAR_EVM_STATE
+    str     x10, [x8, #BEVM_STATE]
+    CAR_PTR x10, x0, CAR_EVM_HOST
+    str     x10, [x8, #BEVM_HOST]
+    CAR_PTR x10, x0, CAR_EVM_VT
+    str     x10, [x8, #BEVM_VT]
+    CAR_PTR x10, x0, CAR_EVM_ENV
+    str     x10, [x8, #BEVM_ENV]
+    CAR_PTR x10, x0, CAR_EVM_ACCTS
+    mov     x11, #CAR_EVM_ACCTS_CAP
+    stp     x10, x11, [x8, #BEVM_ACCTS]
+    CAR_PTR x10, x0, CAR_EVM_SLOTS
+    mov     x11, #CAR_EVM_SLOTS_CAP
+    stp     x10, x11, [x8, #BEVM_SLOTS]
+    CAR_PTR x10, x0, CAR_EVM_TRANS
+    mov     x11, #CAR_EVM_TRANS_CAP
+    stp     x10, x11, [x8, #BEVM_TRANS]
+    CAR_PTR x10, x0, CAR_EVM_JRN
+    mov     x11, #CAR_EVM_JRN_CAP
+    stp     x10, x11, [x8, #BEVM_JRN]
+    CAR_PTR x10, x0, CAR_EVM_LOGS
+    mov     x11, #CAR_EVM_LOGS_CAP
+    stp     x10, x11, [x8, #BEVM_LOGS]
+    CAR_PTR x10, x0, CAR_EVM_FRAME_ARENA
+    movz    x11, #(CAR_EVM_FRAME_CAP & 0xffff)
+    movk    x11, #((CAR_EVM_FRAME_CAP >> 16) & 0xffff), lsl #16
+    stp     x10, x11, [x8, #BEVM_FRAME_ARENA]
+    CAR_PTR x10, x0, CAR_EVM_CODE_ARENA
+    mov     x11, #CAR_EVM_CODE_CAP
+    stp     x10, x11, [x8, #BEVM_CODE_ARENA]
+    CAR_PTR x10, x0, CAR_EVM_LOG_RLP
+    mov     x11, #CAR_EVM_LOG_RLP_CAP
+    stp     x10, x11, [x8, #BEVM_LOG_RLP]
+    CAR_PTR x10, x0, CAR_EVM_LOG_DATA
+    mov     x11, #CAR_EVM_LOG_DATA_CAP
+    stp     x10, x11, [x8, #BEVM_LOG_DATA_BUF]
+    stp     xzr, xzr, [x8, #BEVM_RESERVED0]
+    ret
+FN_END mako_node_arena_init_evm
+
+/* 17b. void mako_node_bind_rpc_evm(u8 *arena).
+ * Wires EthRpcServer scratch/work structs, raw tx arena, and full multi-frame EVM bridge. */
+FN_BEGIN mako_node_bind_rpc_evm
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, xzr, [sp, #16]
+    mov     x19, x0                         /* arena */
+    bl      SYM(mako_node_arena_init_evm)
+    add     x0, x19, #CAR_RPC_SRV
+    movz    x9, #CAR_SCRATCH
+    add     x1, x19, x9
+    mov     x2, #4096
+    movz    x9, #CAR_WORK_TX
+    add     x3, x19, x9
+    movz    x9, #CAR_WORK_FRAME
+    add     x4, x19, x9
+    movz    x9, #CAR_WORK_ENV
+    add     x5, x19, x9
+    movz    x9, #CAR_WORK_HVT
+    add     x6, x19, x9
+    movz    x9, #CAR_WORK_HCTX
+    add     x7, x19, x9
+    bl      SYM(mako_ethrpc_bind_work)
+    add     x0, x19, #CAR_RPC_SRV
+    movz    x9, #CAR_WORK_CALL
+    add     x1, x19, x9
+    CAR_PTR x2, x19, CAR_TX_ARENA
+    mov     x3, #CAR_TX_ARENA_CAP
+    mov     x4, #0
+    bl      SYM(mako_ethrpc_bind_extra)
+    add     x0, x19, #CAR_RPC_SRV
+    CAR_PTR x1, x19, CAR_EVM_ARENA
+    bl      SYM(mako_ethrpc_bind_block_evm)
+    ldp     x19, xzr, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    ret
+FN_END mako_node_bind_rpc_evm
+
 /* 17. i64 mako_node_boot_el(u8 *arena, u64 chain_id, const MakoGenesisAnchor *gen)
  *       -> MAKO_OK or negative error.
  * Wires StateDB, TxPool, EthRpcServer, stores genesis block 0, and verifies eth_chainId HTTP. */
@@ -789,6 +877,8 @@ FN_BEGIN mako_node_boot_el
     add     x5, x19, x9
     mov     x6, #8
     bl      SYM(mako_ethrpc_bind_store)
+    mov     x0, x19
+    bl      SYM(mako_node_bind_rpc_evm)
     add     x0, x19, #CAR_RPC_SRV
     add     x1, x19, #CAR_GEN_HDR
     add     x2, x21, #GEN_L2_HASH

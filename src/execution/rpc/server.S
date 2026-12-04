@@ -99,6 +99,14 @@ FN_BEGIN mako_ethrpc_bind_extra
     ret
 FN_END mako_ethrpc_bind_extra
 
+/* 5b. void mako_ethrpc_bind_block_evm(MakoEthRpcServer *srv, const MakoBlockEvmArena *arena).
+ * Opt-in full multi-frame EVM execution bridge for eth_call and eth_estimateGas. */
+FN_BEGIN mako_ethrpc_bind_block_evm
+    str     x1, [x0, #ETHS_BLOCK_EVM_ARENA]
+    str     xzr, [x0, #ETHS_LAST_OUT_LEN]
+    ret
+FN_END mako_ethrpc_bind_block_evm
+
 /* 6. void mako_ethrpc_set_tags(MakoEthRpcServer *srv, u64 head_idx, u64 safe_idx, u64 fin_idx). */
 FN_BEGIN mako_ethrpc_set_tags
     stp     x1, x2, [x0, #ETHS_HEAD_IDX]
@@ -1092,7 +1100,7 @@ FN_BEGIN mako_ethrpc_build_evm_env
     bl      SYM(mako_db_copy20)
     add     x0, x21, #EVM_ENV_PREVRANDAO
     add     x1, x22, #(ETH_BLK_HDR + HDR_MIX_HASH)
-    bl      SYM(mako_db_copy32)
+    bl      SYM(mako_u256_from_be)
     ldr     x1, [x22, #(ETH_BLK_HDR + HDR_BASE_FEE)]
     str     x1, [x21, #EVM_ENV_BASEFEE]
     ldr     x2, [x22, #(ETH_BLK_HDR + HDR_TIMESTAMP)]
@@ -1223,25 +1231,312 @@ FN_BEGIN mako_ethrpc_resolve_call_code
     ret
 FN_END mako_ethrpc_resolve_call_code
 
-/* 29b. i64 mako_ethrpc_exec_call_once(MakoEthRpcServer *srv, const MakoEthCallReq *call,
- *                                     u64 gas_limit, u64 *gas_used_out, u64 *status_out)
- *        -> MAKO_OK or err. Always snapshots and reverts StateDB (zero state mutation). */
-FN_BEGIN mako_ethrpc_exec_call_once
+/* 29a1. void mako_ethrpc_env_clamp_gas(EvmEnv *env, u64 min_gas).
+ * Ensures env->gas_limit >= min_gas so eth_call gas caps are never rejected. */
+FN_BEGIN mako_ethrpc_env_clamp_gas
+    ldr     x2, [x0, #EVM_ENV_GASLIMIT]
+    cmp     x2, x1
+    csel    x2, x1, x2, lo
+    str     x2, [x0, #EVM_ENV_GASLIMIT]
+    ret
+FN_END mako_ethrpc_env_clamp_gas
+
+/* 29a2. void mako_ethrpc_bridge_out_buf(const MakoEthRpcServer *srv, const MakoBlockEvmArena *ar,
+ *                                       u8 **ptr_out, u64 *cap_out).
+ * Selects srv->evm_rd if bound, otherwise falls back to ar->log_rlp scratch buffer. */
+FN_BEGIN mako_ethrpc_bridge_out_buf
+    ldp     x4, x5, [x0, #ETHS_EVM_RD]
+    cbnz    x4, .Lbob_store
+    ldp     x4, x5, [x1, #BEVM_LOG_RLP]
+.Lbob_store:
+    str     x4, [x2]
+    str     x5, [x3]
+    ret
+FN_END mako_ethrpc_bridge_out_buf
+
+/* 29a3. void mako_ethrpc_bridge_out_slice(const MakoEthRpcServer *srv,
+ *                                         const MakoBlockEvmArena *ar,
+ *                                         const u8 **ptr_out, u64 *len_out).
+ * Safely extracts bounded return data slice from last full-EVM eth_call execution. */
+FN_BEGIN mako_ethrpc_bridge_out_slice
+    ldp     x4, x5, [x0, #ETHS_EVM_RD]
+    cbnz    x4, .Lbos_have_buf
+    ldp     x4, x5, [x1, #BEVM_LOG_RLP]
+.Lbos_have_buf:
+    ldr     x6, [x0, #ETHS_LAST_OUT_LEN]
+    cbz     x4, .Lbos_empty
+    cbz     x6, .Lbos_empty
+    cmp     x6, x5
+    csel    x6, x5, x6, hi
+    str     x4, [x2]
+    str     x6, [x3]
+    ret
+.Lbos_empty:
+    str     xzr, [x2]
+    str     xzr, [x3]
+    ret
+FN_END mako_ethrpc_bridge_out_slice
+
+/* 29a4. void mako_ethrpc_ae_code_slice(const EvmAcctEntry *accts, u64 idx,
+ *                                      const u8 **ptr_out, u64 *len_out). */
+FN_BEGIN mako_ethrpc_ae_code_slice
+    add     x4, x0, x1, lsl #7
+    ldp     x5, x6, [x4, #EVM_AE_CODE_PTR]
+    str     x5, [x2]
+    str     x6, [x3]
+    ret
+FN_END mako_ethrpc_ae_code_slice
+
+/* 29a5. u64 mako_ethrpc_copy_created_code(EvmState *st, const u8 created_addr[20],
+ *                                         u8 *out_ptr, u64 out_cap) -> copied len.
+ * Copies deployed runtime bytecode of a CREATE eth_call into caller's output buffer. */
+FN_BEGIN mako_ethrpc_copy_created_code
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* [sp,#48]=idx, [sp,#56]=cptr, [sp,#64]=clen */
+    mov     x19, x0                         /* st */
+    mov     x20, x2                         /* out_ptr */
+    mov     x21, x3                         /* out_cap */
+    cbz     x20, .Lccc_zero
+    cbz     x21, .Lccc_zero
+    add     x2, sp, #48
+    bl      SYM(mako_evm_state_get_acct)
+    cbnz    x0, .Lccc_zero
+    ldr     x0, [x19, #EVM_ST_ACCTS_PTR]
+    ldr     x1, [sp, #48]
+    add     x2, sp, #56
+    add     x3, sp, #64
+    bl      SYM(mako_ethrpc_ae_code_slice)
+    ldp     x1, x2, [sp, #56]               /* cptr, clen */
+    cbz     x1, .Lccc_zero
+    cbz     x2, .Lccc_zero
+    cmp     x2, x21
+    csel    x22, x21, x2, hi                /* n = min(clen, out_cap) */
+    mov     x0, x20
+    mov     x2, x22
+    bl      SYM(mako_bytes_copy)
+    mov     x0, x22
+    b       .Lccc_ret
+.Lccc_zero:
+    mov     x0, #0
+.Lccc_ret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+FN_END mako_ethrpc_copy_created_code
+
+/* 29a6. void mako_ethrpc_build_call_txr(const MakoEthRpcServer *srv, const MakoEthCallReq *call,
+ *                                       u64 gas_limit, u8 *out_ptr, u64 out_cap, EvmTxExecReq *r).
+ * Populates EvmTxExecReq as a zero-fee simulation request for eth_call / eth_estimateGas. */
+FN_BEGIN mako_ethrpc_build_call_txr
     stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
     stp     x23, x24, [sp, #48]
+    mov     x19, x0                         /* srv */
+    mov     x20, x1                         /* call */
+    mov     x21, x2                         /* gas_limit */
+    mov     x22, x3                         /* out_ptr */
+    mov     x23, x4                         /* out_cap */
+    mov     x24, x5                         /* req */
+    mov     x0, x24
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    add     x0, x24, #EVM_TXR_CALLER
+    add     x1, x20, #ETH_CALL_FROM
+    bl      SYM(mako_db_copy20)
+    add     x0, x24, #EVM_TXR_TO
+    add     x1, x20, #ETH_CALL_TO
+    bl      SYM(mako_db_copy20)
+    add     x0, x24, #EVM_TXR_VALUE
+    add     x1, x20, #ETH_CALL_VALUE
+    bl      SYM(mako_db_copy32)
+    mov     x0, #EVM_TX_TYPE_DEPOSIT
+    ldr     x1, [x19, #ETHS_SPEC_ID]
+    ldr     x2, [x20, #ETH_CALL_FLAGS]
+    ubfx    x2, x2, #1, #1                  /* has_to */
+    eor     x2, x2, #1                      /* is_create = !has_to */
+    ldr     x3, [x20, #ETH_CALL_GAS_PRICE]
+    ldr     x4, [x20, #ETH_CALL_DATA_PTR]
+    ldr     x5, [x20, #ETH_CALL_DATA_LEN]
+    mov     x6, x21                         /* gas_limit */
+    mov     x7, x22                         /* out_ptr */
+    mov     x8, x23                         /* out_cap */
+    mov     x9, x24                         /* req */
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    stp     x0, x1, [x9, #EVM_TXR_TX_TYPE]
+    str     x2, [x9, #EVM_TXR_IS_CREATE]
+    str     x6, [x9, #EVM_TXR_GAS_LIMIT]
+    stp     x3, x3, [x9, #EVM_TXR_MAX_FEE]
+    stp     x4, x5, [x9, #EVM_TXR_DATA_PTR]
+    stp     x7, x8, [x9, #EVM_TXR_OUT_PTR]
+    ret
+FN_END mako_ethrpc_build_call_txr
+
+/* 29a7. void mako_ethrpc_bridge_init_host(const MakoEthRpcServer *srv, const MakoEthCallReq *call,
+ *                                         const MakoBlockEvmArena *ar, u64 gas_limit).
+ * Initializes ephemeral EvmState, EvmEnv, and EvmHost inside ar for read-only simulation. */
+FN_BEGIN mako_ethrpc_bridge_init_host
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0                         /* srv */
+    mov     x20, x1                         /* call */
+    mov     x21, x2                         /* ar */
+    mov     x22, x3                         /* gas_limit */
+    ldr     x0, [x21, #BEVM_STATE]
+    ldp     x1, x2, [x21, #BEVM_ACCTS]
+    ldp     x3, x4, [x21, #BEVM_SLOTS]
+    ldp     x5, x6, [x21, #BEVM_TRANS]
+    bl      SYM(mako_evm_state_init)
+    ldr     x0, [x21, #BEVM_STATE]
+    ldp     x1, x2, [x21, #BEVM_JRN]
+    ldp     x3, x4, [x21, #BEVM_LOGS]
+    bl      SYM(mako_evm_state_bind_journal)
+    mov     x0, x19
+    mov     x1, x20
+    ldr     x2, [x21, #BEVM_ENV]
+    bl      SYM(mako_ethrpc_build_evm_env)
+    ldr     x0, [x21, #BEVM_ENV]
+    mov     x1, x22
+    bl      SYM(mako_ethrpc_env_clamp_gas)
+    ldr     x0, [x21, #BEVM_HOST]
+    ldr     x1, [x21, #BEVM_VT]
+    ldr     x2, [x21, #BEVM_STATE]
+    ldr     x3, [x21, #BEVM_ENV]
+    ldp     x4, x5, [x21, #BEVM_FRAME_ARENA]
+    bl      SYM(mako_evm_host_init)
+    ldr     x0, [x21, #BEVM_HOST]
+    ldp     x1, x2, [x21, #BEVM_CODE_ARENA]
+    bl      SYM(mako_evm_host_bind_code_arena)
+    ldr     x0, [x21, #BEVM_HOST]
+    ldr     x1, [x21, #BEVM_VT]
+    ldp     x2, x3, [x21, #BEVM_LOG_DATA_BUF]
+    bl      SYM(mako_evm_bridge_bind_log_hook)
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_ethrpc_bridge_init_host
+
+/* 29a8. i64 mako_ethrpc_exec_call_evm(MakoEthRpcServer *srv, const MakoBlockEvmArena *ar,
+ *                                     const MakoEthCallReq *call, u64 gas_limit,
+ *                                     u64 *gas_used_out, u64 *status_out) -> MAKO_OK or err.
+ * Runs full verified EVM (nested CALL/CREATE, precompiles, EIP-7702) without mutating StateDB. */
+FN_BEGIN mako_ethrpc_exec_call_evm
+    sub     sp, sp, #736
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    /* [sp,#64..79]=out_ptr/cap, [sp,#80..335]=EvmTxExecReq, [sp,#336..719]=EvmTxExecRes */
+    mov     x19, x0                         /* srv */
+    mov     x20, x1                         /* ar */
+    mov     x21, x2                         /* call */
+    mov     x22, x3                         /* gas_limit */
+    mov     x23, x4                         /* gas_used_out */
+    mov     x24, x5                         /* status_out */
+    str     xzr, [x19, #ETHS_LAST_OUT_LEN]
+    mov     x0, x19
+    mov     x1, x21
+    mov     x2, x20
+    mov     x3, x22
+    bl      SYM(mako_ethrpc_bridge_init_host)
+    ldr     x0, [x20, #BEVM_STATE]
+    ldr     x1, [x19, #ETHS_DB]
+    bl      SYM(mako_evm_bridge_import_accts)
+    cbnz    x0, .Lece_ret
+    ldr     x0, [x20, #BEVM_STATE]
+    ldr     x1, [x19, #ETHS_DB]
+    bl      SYM(mako_evm_bridge_import_slots)
+    cbnz    x0, .Lece_ret
+    mov     x0, x19
+    mov     x1, x20
+    add     x2, sp, #64
+    add     x3, sp, #72
+    bl      SYM(mako_ethrpc_bridge_out_buf)
+    mov     x0, x19
+    mov     x1, x21
+    mov     x2, x22
+    ldp     x3, x4, [sp, #64]
+    add     x5, sp, #80
+    bl      SYM(mako_ethrpc_build_call_txr)
+    ldr     x0, [x20, #BEVM_HOST]
+    add     x1, sp, #80
+    add     x2, sp, #336
+    bl      SYM(mako_evm_exec_tx)
+    cmn     x0, #7                          /* MAKO_ERR_OUT_OF_GAS */
+    b.eq    .Lece_oog
+    cbnz    x0, .Lece_ret
+    ldr     x8, [sp, #(80 + EVM_TXR_IS_CREATE)]
+    ldr     x9, [sp, #(336 + EVM_TXO_STATUS)]
+    ldr     x10, [sp, #(336 + EVM_TXO_OUT_LEN)]
+    cbz     x8, .Lece_ok
+    cmp     x9, #EVM_STATUS_RETURN
+    b.ne    .Lece_ok
+    cbz     x10, .Lece_ok
+    ldr     x0, [x20, #BEVM_STATE]
+    add     x1, sp, #(336 + EVM_TXO_CREATED_ADDR)
+    ldp     x2, x3, [sp, #64]
+    bl      SYM(mako_ethrpc_copy_created_code)
+    mov     x10, x0
+.Lece_ok:
+    ldr     x8, [sp, #(336 + EVM_TXO_GAS_USED)]
+    ldr     x9, [sp, #(336 + EVM_TXO_STATUS)]
+    str     x10, [x19, #ETHS_LAST_OUT_LEN]
+    str     x8, [x23]
+    str     x9, [x24]
+    mov     x0, #MAKO_OK
+    b       .Lece_ret
+.Lece_oog:
+    str     x22, [x23]
+    mov     x9, #EVM_STATUS_OUT_OF_GAS
+    str     x9, [x24]
+    mov     x0, #MAKO_OK
+.Lece_ret:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #736
+    ret
+FN_END mako_ethrpc_exec_call_evm
+
+/* 29b. i64 mako_ethrpc_exec_call_once(MakoEthRpcServer *srv, const MakoEthCallReq *call,
+ *                                     u64 gas_limit, u64 *gas_used_out, u64 *status_out)
+ *        -> MAKO_OK or err. Always snapshots and reverts StateDB (zero state mutation). */
+FN_BEGIN mako_ethrpc_exec_call_once
+    stp     x29, x30, [sp, #-96]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
     stp     x25, x26, [sp, #64]
-    /* [sp,#0]=code_ptr */
-    sub     sp, sp, #16
     mov     x19, x0                         /* srv */
     mov     x20, x1                         /* call */
     mov     x21, x2                         /* gas_limit */
     mov     x22, x3                         /* gas_used_out */
     mov     x23, x4                         /* status_out */
-    ldr     x0, [x20, #ETH_CALL_DATA_PTR]
-    ldr     x1, [x20, #ETH_CALL_DATA_LEN]
+    ldr     x1, [x19, #ETHS_BLOCK_EVM_ARENA]
+    cbz     x1, .Leco_legacy
+    mov     x0, x19
+    mov     x2, x20
+    mov     x3, x21
+    mov     x4, x22
+    mov     x5, x23
+    bl      SYM(mako_ethrpc_exec_call_evm)
+    b       .Leco_ret
+.Leco_legacy:
+    ldp     x1, x0, [x20, #ETH_CALL_DATA_LEN]
     ldr     x5, [x20, #ETH_CALL_FLAGS]
     ubfx    x2, x5, #1, #1                  /* has_to */
     eor     x2, x2, #1                      /* is_create = !has_to */
@@ -1255,13 +1550,13 @@ FN_BEGIN mako_ethrpc_exec_call_once
     mov     x25, x0                         /* snap_id */
     ldr     x0, [x19, #ETHS_DB]
     mov     x1, x20
-    mov     x2, sp
+    add     x2, sp, #80
     bl      SYM(mako_ethrpc_resolve_call_code)
     cbz     x0, .Leco_eoa_ok
     mov     x26, x0                         /* code_len */
     mov     x0, x19
     mov     x1, x20
-    ldr     x2, [sp]                        /* code_ptr */
+    ldr     x2, [sp, #80]                   /* code_ptr */
     mov     x3, x26                         /* code_len */
     sub     x4, x21, x24                    /* exec_gas */
     bl      SYM(mako_ethrpc_setup_evm_frame)
@@ -1303,12 +1598,11 @@ FN_BEGIN mako_ethrpc_exec_call_once
     str     x2, [x23]
     mov     x0, #MAKO_OK
 .Leco_ret:
-    add     sp, sp, #16
     ldp     x25, x26, [sp, #64]
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #80
+    ldp     x29, x30, [sp], #96
     ret
 FN_END mako_ethrpc_exec_call_once
 
@@ -1384,12 +1678,23 @@ FN_BEGIN mako_ethrpc_handle_call
     ldr     x5, [sp, #32]                   /* status */
     cmp     x5, #EVM_STATUS_STOP
     b.eq    .Lhc_empty
+    cmp     x5, #EVM_STATUS_SELFDESTRUCT
+    b.eq    .Lhc_empty
     cmp     x5, #EVM_STATUS_RETURN
     b.ne    .Lhc_revert
+    ldr     x1, [x19, #ETHS_BLOCK_EVM_ARENA]
+    cbz     x1, .Lhc_legacy_out
+    mov     x0, x19
+    add     x2, sp, #40
+    add     x3, sp, #48
+    bl      SYM(mako_ethrpc_bridge_out_slice)
+    b       .Lhc_write_out
+.Lhc_legacy_out:
     ldr     x0, [x19, #ETHS_WORK_FRAME]
     add     x1, sp, #40
     add     x2, sp, #48
     bl      SYM(mako_ethrpc_frame_out_slice)
+.Lhc_write_out:
     ldr     x2, [sp, #48]
     cbz     x2, .Lhc_empty
     mov     x0, x22
@@ -1446,10 +1751,9 @@ FN_BEGIN mako_ethrpc_bsearch_gas
     bl      SYM(mako_ethrpc_exec_call_once)
     cbnz    x0, .Lbsg_internal
     ldr     x5, [sp, #8]
-    cmp     x5, #EVM_STATUS_STOP
-    b.eq    .Lbsg_init
-    cmp     x5, #EVM_STATUS_RETURN
-    b.ne    .Lbsg_revert
+    sub     x5, x5, #1
+    cmp     x5, #2                          /* STOP(1) | RETURN(2) | SELFDESTRUCT(3) */
+    b.hi    .Lbsg_revert
 .Lbsg_init:
     mov     x0, x19
     mov     x1, x20
@@ -1459,10 +1763,9 @@ FN_BEGIN mako_ethrpc_bsearch_gas
     bl      SYM(mako_ethrpc_exec_call_once)
     cbnz    x0, .Lbsg_internal
     ldr     x5, [sp, #8]
-    cmp     x5, #EVM_STATUS_STOP
-    b.eq    .Lbsg_lo_ok
-    cmp     x5, #EVM_STATUS_RETURN
-    b.ne    .Lbsg_init_loop
+    sub     x5, x5, #1
+    cmp     x5, #2
+    b.hi    .Lbsg_init_loop
 .Lbsg_lo_ok:
     mov     x22, x21
     b       .Lbsg_done
@@ -1484,10 +1787,9 @@ FN_BEGIN mako_ethrpc_bsearch_gas
     bl      SYM(mako_ethrpc_exec_call_once)
     cbnz    x0, .Lbsg_internal
     ldr     x5, [sp, #8]
-    cmp     x5, #EVM_STATUS_STOP
-    b.eq    .Lbsg_ok
-    cmp     x5, #EVM_STATUS_RETURN
-    b.eq    .Lbsg_ok
+    sub     x5, x5, #1
+    cmp     x5, #2
+    b.ls    .Lbsg_ok
     add     x21, x25, #1
     b       .Lbsg_next
 .Lbsg_ok:

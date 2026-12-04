@@ -10,6 +10,7 @@
 #include "../db/db.inc"
 #include "../evm/evm_layout.inc"
 #include "../txpool/txpool.inc"
+#include "../node/evm_bridge.inc"
 
 /* Ethereum JSON-RPC application error codes (EIP-1474). */
 #define ETH_ERR_EXEC_REVERT            -32000
@@ -148,8 +149,8 @@
 #define ETHS_WORK_HVT                  280     /* EvmHostVtable * (128B scratch) */
 #define ETHS_WORK_HCTX                 288     /* MakoDbHostCtx * (64B scratch) */
 #define ETHS_WORK_CALL                 296     /* MakoEthCallReq * (128B scratch) */
-#define ETHS_RESERVED0                 304     /* u64 */
-#define ETHS_RESERVED1                 312     /* u64 */
+#define ETHS_BLOCK_EVM_ARENA           304     /* const MakoBlockEvmArena * (optional full EVM) */
+#define ETHS_LAST_OUT_LEN              312     /* u64 last bridge eth_call return data len */
 #define ETHS_SIZE                      320
 
 #endif /* MAKO_EXEC_RPC_INC */

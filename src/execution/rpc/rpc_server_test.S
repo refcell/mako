@@ -787,6 +787,164 @@ FN_BEGIN mako_test_ethrpc_srv_fuzz
     ret
 FN_END mako_test_ethrpc_srv_fuzz
 
+/* Helper: bind g_sr_bevm full multi-frame EVM arena onto g_sr_srv and seed nested contract c4. */
+eths_setup_full_evm:
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    bl      eths_setup_env
+    ADR_PAGE(x19, g_sr_bevm)
+    ADD_PAGEOFF(x19, g_sr_bevm)
+    ADR_PAGE(x0, g_sr_bevm_state)
+    ADD_PAGEOFF(x0, g_sr_bevm_state)
+    str     x0, [x19, #BEVM_STATE]
+    ADR_PAGE(x0, g_sr_bevm_host)
+    ADD_PAGEOFF(x0, g_sr_bevm_host)
+    str     x0, [x19, #BEVM_HOST]
+    ADR_PAGE(x0, g_sr_bevm_vt)
+    ADD_PAGEOFF(x0, g_sr_bevm_vt)
+    str     x0, [x19, #BEVM_VT]
+    ADR_PAGE(x0, g_sr_bevm_env)
+    ADD_PAGEOFF(x0, g_sr_bevm_env)
+    str     x0, [x19, #BEVM_ENV]
+    ADR_PAGE(x0, g_sr_bevm_accts)
+    ADD_PAGEOFF(x0, g_sr_bevm_accts)
+    mov     x1, #32
+    stp     x0, x1, [x19, #BEVM_ACCTS]
+    ADR_PAGE(x0, g_sr_bevm_slots)
+    ADD_PAGEOFF(x0, g_sr_bevm_slots)
+    mov     x1, #32
+    stp     x0, x1, [x19, #BEVM_SLOTS]
+    ADR_PAGE(x0, g_sr_bevm_trans)
+    ADD_PAGEOFF(x0, g_sr_bevm_trans)
+    mov     x1, #16
+    stp     x0, x1, [x19, #BEVM_TRANS]
+    ADR_PAGE(x0, g_sr_bevm_jrn)
+    ADD_PAGEOFF(x0, g_sr_bevm_jrn)
+    mov     x1, #64
+    stp     x0, x1, [x19, #BEVM_JRN]
+    ADR_PAGE(x0, g_sr_bevm_logs)
+    ADD_PAGEOFF(x0, g_sr_bevm_logs)
+    mov     x1, #16
+    stp     x0, x1, [x19, #BEVM_LOGS]
+    ADR_PAGE(x0, g_sr_bevm_frames)
+    ADD_PAGEOFF(x0, g_sr_bevm_frames)
+    movz    x1, #((4 * EVM_CHILD_ARENA_STRIDE) & 0xffff)
+    movk    x1, #(((4 * EVM_CHILD_ARENA_STRIDE) >> 16) & 0xffff), lsl #16
+    stp     x0, x1, [x19, #BEVM_FRAME_ARENA]
+    ADR_PAGE(x0, g_sr_bevm_code)
+    ADD_PAGEOFF(x0, g_sr_bevm_code)
+    mov     x1, #8192
+    stp     x0, x1, [x19, #BEVM_CODE_ARENA]
+    ADR_PAGE(x0, g_sr_bevm_rlp)
+    ADD_PAGEOFF(x0, g_sr_bevm_rlp)
+    mov     x1, #4096
+    stp     x0, x1, [x19, #BEVM_LOG_RLP]
+    ADR_PAGE(x0, g_sr_bevm_ldata)
+    ADD_PAGEOFF(x0, g_sr_bevm_ldata)
+    mov     x1, #4096
+    stp     x0, x1, [x19, #BEVM_LOG_DATA_BUF]
+    stp     xzr, xzr, [x19, #BEVM_RESERVED0]
+    /* Seed Contract 4 (0x...cc04): STATICCALL c1 (0x2a), ADD 1, RETURN 0x2b */
+    ADR_PAGE(x0, g_sr_db)
+    ADD_PAGEOFF(x0, g_sr_db)
+    ADR_PAGE(x1, t_addr_c4)
+    ADD_PAGEOFF(x1, t_addr_c4)
+    ADR_PAGE(x2, t_code_nested_c4)
+    ADD_PAGEOFF(x2, t_code_nested_c4)
+    mov     x3, #19
+    bl      SYM(mako_db_set_account_code)
+    ADR_PAGE(x0, g_sr_srv)
+    ADD_PAGEOFF(x0, g_sr_srv)
+    mov     x1, x19
+    bl      SYM(mako_ethrpc_bind_block_evm)
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    ret
+
+/* Test 6: Full multi-frame EVM JSON-RPC bridge (nested STATICCALL, precompile, CREATE, gas). */
+FN_BEGIN mako_test_ethrpc_srv_full_evm_bridge
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      eths_setup_full_evm
+    /* 6a. Nested STATICCALL c4 -> c1 -> returns 0x2b */
+    ADR_PAGE(x0, t_req_call_c4)
+    ADD_PAGEOFF(x0, t_req_call_c4)
+    ADR_PAGE(x1, t_exp_call_c4)
+    ADD_PAGEOFF(x1, t_exp_call_c4)
+    bl      eths_rpc_expect
+    mov     x9, #1
+    cbnz    x0, .Lt6_fail
+    /* 6b. Precompile SHA-256 (0x02) on empty input -> exact SHA256("") digest */
+    ADR_PAGE(x0, t_req_call_sha2)
+    ADD_PAGEOFF(x0, t_req_call_sha2)
+    ADR_PAGE(x1, t_exp_call_sha2)
+    ADD_PAGEOFF(x1, t_exp_call_sha2)
+    bl      eths_rpc_expect
+    mov     x9, #2
+    cbnz    x0, .Lt6_fail
+    /* 6c. Contract CREATE via eth_call (no `to`) -> returns deployed runtime 0x602a00 */
+    ADR_PAGE(x0, t_req_call_create)
+    ADD_PAGEOFF(x0, t_req_call_create)
+    ADR_PAGE(x1, t_exp_call_create)
+    ADD_PAGEOFF(x1, t_exp_call_create)
+    bl      eths_rpc_expect
+    mov     x9, #3
+    cbnz    x0, .Lt6_fail
+    /* 6d. State-mutating SSTORE c2 returns 0x99 AND StateDB slot 2 stays strictly 0 */
+    ADR_PAGE(x0, t_req_call_c2)
+    ADD_PAGEOFF(x0, t_req_call_c2)
+    ADR_PAGE(x1, t_exp_call_c2)
+    ADD_PAGEOFF(x1, t_exp_call_c2)
+    bl      eths_rpc_expect
+    mov     x9, #4
+    cbnz    x0, .Lt6_fail
+    ADR_PAGE(x0, t_req_slot2_c2)
+    ADD_PAGEOFF(x0, t_req_slot2_c2)
+    ADR_PAGE(x1, t_exp_slot_zero)
+    ADD_PAGEOFF(x1, t_exp_slot_zero)
+    bl      eths_rpc_expect
+    mov     x9, #5
+    cbnz    x0, .Lt6_fail
+    /* 6e. Revert contract c3 returns -32000 for both eth_call and eth_estimateGas */
+    ADR_PAGE(x0, t_req_call_c3)
+    ADD_PAGEOFF(x0, t_req_call_c3)
+    ADR_PAGE(x1, t_exp_err_rev)
+    ADD_PAGEOFF(x1, t_exp_err_rev)
+    bl      eths_rpc_expect
+    mov     x9, #6
+    cbnz    x0, .Lt6_fail
+    ADR_PAGE(x0, t_req_est_c3)
+    ADD_PAGEOFF(x0, t_req_est_c3)
+    ADR_PAGE(x1, t_exp_err_rev)
+    ADD_PAGEOFF(x1, t_exp_err_rev)
+    bl      eths_rpc_expect
+    mov     x9, #7
+    cbnz    x0, .Lt6_fail
+    /* 6f. eth_estimateGas: EOA -> exact 0x5208; nested STATICCALL c4 -> hex gas */
+    ADR_PAGE(x0, t_req_est_eoa)
+    ADD_PAGEOFF(x0, t_req_est_eoa)
+    ADR_PAGE(x1, t_exp_est_eoa)
+    ADD_PAGEOFF(x1, t_exp_est_eoa)
+    bl      eths_rpc_expect
+    mov     x9, #8
+    cbnz    x0, .Lt6_fail
+    ADR_PAGE(x0, t_req_est_c4)
+    ADD_PAGEOFF(x0, t_req_est_c4)
+    ADR_PAGE(x1, t_exp_res_hex)
+    ADD_PAGEOFF(x1, t_exp_res_hex)
+    bl      eths_rpc_expect
+    mov     x9, #9
+    cbnz    x0, .Lt6_fail
+    mov     x0, #0
+    b       .Lt6_ret
+.Lt6_fail:
+    mov     x0, x9
+.Lt6_ret:
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END mako_test_ethrpc_srv_full_evm_bridge
+
 /* ============================================================================
  * Read-only test vectors
  * ============================================================================ */
@@ -801,6 +959,7 @@ t_addr_alice:   .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0xaa,0x01
 t_addr_c1:      .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0xcc,0x01
 t_addr_c2:      .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0xcc,0x02
 t_addr_c3:      .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0xcc,0x03
+t_addr_c4:      .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0xcc,0x04
 
 .balign 8
 t_bal_alice:    .quad 0x23456789abcdef01, 0x0000000000000001, 0, 0
@@ -815,6 +974,11 @@ t_code_sstore:
     .byte 0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3
 t_code_revert:
     .byte 0x60, 0x00, 0x60, 0x00, 0xfd
+t_code_nested_c4:
+    /* PUSH1 0x20, PUSH0, PUSH0, PUSH0, PUSH2 0xcc01, GAS, STATICCALL, */
+    /* PUSH0, MLOAD, ADD, PUSH0, MSTORE, PUSH1 0x20, PUSH0, RETURN */
+    .byte 0x60, 0x20, 0x5f, 0x5f, 0x5f, 0x61, 0xcc, 0x01, 0x5a, 0xfa
+    .byte 0x5f, 0x51, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3
 
 t_hash_b0:      .fill 31, 1, 0x00
                 .byte 0xb0
@@ -921,6 +1085,25 @@ t_req_est_c1:
     .ascii "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"eth_estimateGas\","
     .asciz "\"params\":[{\"to\":\"0x000000000000000000000000000000000000cc01\"}]}"
 t_exp_res_hex:    .asciz "\"result\":\"0x"
+t_req_call_c4:
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"eth_call\","
+    .asciz "\"params\":[{\"to\":\"0x000000000000000000000000000000000000cc04\"},\"latest\"]}"
+t_exp_call_c4:
+    .asciz "\"result\":\"0x000000000000000000000000000000000000000000000000000000000000002b\""
+t_req_call_sha2:
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"eth_call\","
+    .ascii "\"params\":[{\"to\":\"0x0000000000000000000000000000000000000002\","
+    .asciz "\"data\":\"0x\"},\"latest\"]}"
+t_exp_call_sha2:
+    .asciz "\"result\":\"0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\""
+t_req_call_create:
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"eth_call\","
+    .asciz "\"params\":[{\"data\":\"0x6003600c60003960036000f3602a00\"},\"latest\"]}"
+t_exp_call_create:
+    .asciz "\"result\":\"0x602a00\""
+t_req_est_c4:
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"eth_estimateGas\","
+    .asciz "\"params\":[{\"to\":\"0x000000000000000000000000000000000000cc04\"}]}"
 
 t_send_pfx:
     .asciz "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"eth_sendRawTransaction\",\"params\":["
@@ -974,3 +1157,18 @@ g_sr_http_req:   .skip 4096
 g_sr_resp:       .skip 8192
 g_sr_res_tmp:    .skip 4096
 g_sr_fuzz_in:    .skip 256
+.balign 16
+g_sr_bevm:       .skip BEVM_SIZE
+g_sr_bevm_state: .skip EVM_STATE_SIZE
+g_sr_bevm_host:  .skip BEVH_SIZE
+g_sr_bevm_vt:    .skip EVM_HVT_SIZE
+g_sr_bevm_env:   .skip EVM_ENV_SIZE
+g_sr_bevm_accts: .skip (32 * EVM_AE_SIZE)
+g_sr_bevm_slots: .skip (32 * EVM_SE_SIZE)
+g_sr_bevm_trans: .skip (16 * EVM_TE_SIZE)
+g_sr_bevm_jrn:   .skip (64 * EVM_JE_SIZE)
+g_sr_bevm_logs:  .skip (16 * EVM_LE_SIZE)
+g_sr_bevm_frames:.skip (4 * EVM_CHILD_ARENA_STRIDE)
+g_sr_bevm_code:  .skip 8192
+g_sr_bevm_rlp:   .skip 4096
+g_sr_bevm_ldata: .skip 4096

@@ -1,4 +1,4 @@
-"""100% formal machine-code proofs for src/execution/rpc/server.S (43 functions)."""
+"""100% formal machine-code proofs for src/execution/rpc/server.S (52 functions)."""
 
 from typing import List, Tuple
 import z3
@@ -9,6 +9,7 @@ from spec_api import LoopInvariant, ProofSpec, clobber_caller_saved, register_sp
 _OK = bv64(0)
 _ERR_INVALID = bv64(-1)
 _ERR_BOUNDS = bv64(-4)
+_ERR_OOG = bv64(-7)
 _ERR_CRYPTO = bv64(-15)
 _ERR_NOT_FOUND = bv64(-13)
 _ERR_FULL = bv64(-14)
@@ -26,6 +27,12 @@ _DB_HOST_CTX_SIZE = 64
 _EVM_FRAME_SIZE = 304
 _EVM_ENV_SIZE = 224
 _EVM_HVT_SIZE = 128
+_EVM_STATE_SIZE = 128
+_EVM_HOST_SIZE = 160
+_EVM_AE_SIZE = 128
+_EVM_TXR_SIZE = 256
+_EVM_TXO_SIZE = 384
+_BEVM_SIZE = 192
 _EVM_MAX_CODE_SIZE = 24576
 _EVM_STACK_BYTES = 32768
 _TXPOOL_SIZE = 32
@@ -78,6 +85,42 @@ _ETHS_WORK_ENV = 272
 _ETHS_WORK_HVT = 280
 _ETHS_WORK_HCTX = 288
 _ETHS_WORK_CALL = 296
+_ETHS_BLOCK_EVM_ARENA = 304
+_ETHS_LAST_OUT_LEN = 312
+
+_BEVM_STATE = 0
+_BEVM_HOST = 8
+_BEVM_VT = 16
+_BEVM_ENV = 24
+_BEVM_ACCTS = 32
+_BEVM_SLOTS = 48
+_BEVM_TRANS = 64
+_BEVM_JRN = 80
+_BEVM_LOGS = 96
+_BEVM_FRAME_ARENA = 112
+_BEVM_CODE_ARENA = 128
+_BEVM_LOG_RLP = 144
+_BEVM_LOG_RLP_CAP = 152
+_BEVM_LOG_DATA_BUF = 160
+
+_EVM_ENV_GASLIMIT = 192
+_EVM_ST_ACCTS_PTR = 0
+_EVM_AE_CODE_PTR = 64
+_EVM_AE_CODE_LEN = 72
+_EVM_TXR_TX_TYPE = 0
+_EVM_TXR_SPEC_ID = 8
+_EVM_TXR_IS_CREATE = 16
+_EVM_TXR_GAS_LIMIT = 152
+_EVM_TXR_MAX_FEE = 160
+_EVM_TXR_MAX_PRIO = 168
+_EVM_TXR_DATA_PTR = 176
+_EVM_TXR_DATA_LEN = 184
+_EVM_TXR_OUT_PTR = 240
+_EVM_TXR_OUT_CAP = 248
+_EVM_TXO_STATUS = 0
+_EVM_TXO_GAS_USED = 16
+_EVM_TXO_OUT_LEN = 40
+_EVM_TXO_CREATED_ADDR = 64
 
 _DB_ACC_PTR = 0
 _DB_ACC_CAP = 8
@@ -148,6 +191,21 @@ _A_ACCS = 0x2900_0000
 _A_SLTS = 0x2A00_0000
 _A_CODE = 0x2B00_0000
 _A_DATA = 0x2C00_0000
+_A_BEVM = 0x2D00_0000
+_A_BST = 0x2E00_0000
+_A_BHST = 0x2F00_0000
+_A_BVT = 0x3000_0000
+_A_BENV = 0x3100_0000
+_A_BACT = 0x3200_0000
+_A_BSLT = 0x3300_0000
+_A_BTRN = 0x3400_0000
+_A_BJRN = 0x3500_0000
+_A_BLOG = 0x3600_0000
+_A_BFRM = 0x3700_0000
+_A_BCOD = 0x3800_0000
+_A_BRLP = 0x3900_0000
+_A_BLDB = 0x3A00_0000
+_A_TXR = 0x3B00_0000
 
 
 def _reg(name: str, base: int, size, writable: bool) -> MemRegion:
@@ -217,7 +275,7 @@ def _call_handler(
         clobber_caller_saved(st, tag)
         return
 
-    if target == "mako_http_copy_bytes":
+    if target in ("mako_http_copy_bytes", "mako_bytes_copy"):
         dst, src, n = st.regs[0], st.regs[1], st.regs[2]
         _chk(src, n, False)
         _chk(dst, n, True)
@@ -268,7 +326,7 @@ def _call_handler(
         st.regs[0] = rv
         return
 
-    if target == "mako_u256_to_be":
+    if target in ("mako_u256_to_be", "mako_u256_from_be"):
         dst, src = st.regs[0], st.regs[1]
         _chk(src, bv64(32), False)
         _chk(dst, bv64(32), True)
@@ -601,7 +659,9 @@ def _call_handler(
         st.mem = st.mem.store(st_o, z3.BitVec(f"ecost_{tag}", 64), 8)
         clobber_caller_saved(st, tag)
         rv = z3.BitVec(f"ecor_{tag}", 64)
-        st.path_conds.append(z3.Or(rv == _OK, rv == _ERR_INVALID, rv == _ERR_BOUNDS))
+        st.path_conds.append(z3.Or(
+            rv == _OK, rv == _ERR_INVALID, rv == _ERR_BOUNDS, rv == _ERR_FULL,
+        ))
         st.regs[0] = rv
         return
 
@@ -615,6 +675,158 @@ def _call_handler(
         st.path_conds.append(z3.ULE(ol, bv64(4096)))
         st.mem = st.mem.store(po, bv64(_A_EVMM), 8)
         st.mem = st.mem.store(lo, ol, 8)
+        return
+
+    if target == "mako_evm_state_get_acct":
+        stp, addr, io = st.regs[0], st.regs[1], st.regs[2]
+        _chk(stp, bv64(_EVM_STATE_SIZE), False)
+        _chk(addr, bv64(20), False)
+        _chk(io, bv64(8), True)
+        clobber_caller_saved(st, tag)
+        idx = z3.BitVec(f"esga_i_{tag}", 64)
+        st.path_conds.append(z3.ULT(idx, bv64(64)))
+        st.mem = st.mem.store(io, idx, 8)
+        rv = z3.BitVec(f"esga_r_{tag}", 64)
+        st.path_conds.append(z3.Or(rv == _OK, rv == _ERR_NOT_FOUND))
+        st.regs[0] = rv
+        return
+
+    if target == "mako_ethrpc_ae_code_slice":
+        accts, idx, po, lo = st.regs[0], st.regs[1], st.regs[2], st.regs[3]
+        _chk(accts + (idx << 7), bv64(_EVM_AE_SIZE), False)
+        _chk(po, bv64(8), True)
+        _chk(lo, bv64(8), True)
+        clobber_caller_saved(st, tag)
+        clen = z3.BitVec(f"aecs_l_{tag}", 64)
+        st.path_conds.append(z3.ULE(clen, bv64(_EVM_MAX_CODE_SIZE)))
+        st.mem = st.mem.store(po, bv64(_A_CODE), 8)
+        st.mem = st.mem.store(lo, clen, 8)
+        return
+
+    if target == "mako_ethrpc_copy_created_code":
+        stp, addr, op, oc = st.regs[0], st.regs[1], st.regs[2], st.regs[3]
+        _chk(stp, bv64(_EVM_STATE_SIZE), False)
+        _chk(addr, bv64(20), False)
+        _chk(op, oc, True)
+        clobber_caller_saved(st, tag)
+        rv = z3.BitVec(f"ccc_r_{tag}", 64)
+        st.path_conds.append(z3.ULE(rv, oc))
+        st.regs[0] = rv
+        return
+
+    if target in ("mako_evm_state_init", "mako_evm_state_bind_journal"):
+        _chk(st.regs[0], bv64(_EVM_STATE_SIZE), True)
+        clobber_caller_saved(st, tag)
+        return
+
+    if target == "mako_ethrpc_env_clamp_gas":
+        _chk(st.regs[0], bv64(_EVM_ENV_SIZE), True)
+        clobber_caller_saved(st, tag)
+        return
+
+    if target == "mako_evm_host_init":
+        _chk(st.regs[0], bv64(_EVM_HOST_SIZE), True)
+        _chk(st.regs[1], bv64(_EVM_HVT_SIZE), True)
+        _chk(st.regs[2], bv64(_EVM_STATE_SIZE), False)
+        _chk(st.regs[3], bv64(_EVM_ENV_SIZE), False)
+        clobber_caller_saved(st, tag)
+        return
+
+    if target == "mako_evm_host_bind_code_arena":
+        _chk(st.regs[0], bv64(_EVM_HOST_SIZE), True)
+        clobber_caller_saved(st, tag)
+        return
+
+    if target == "mako_evm_bridge_bind_log_hook":
+        _chk(st.regs[0], bv64(_EVM_HOST_SIZE), True)
+        _chk(st.regs[1], bv64(_EVM_HVT_SIZE), True)
+        clobber_caller_saved(st, tag)
+        return
+
+    if target == "mako_ethrpc_bridge_init_host":
+        _chk(st.regs[0], bv64(_ETHS_SIZE), False)
+        _chk(st.regs[1], bv64(_ETH_CALL_SIZE), False)
+        _chk(st.regs[2], bv64(_BEVM_SIZE), False)
+        clobber_caller_saved(st, tag)
+        return
+
+    if target in ("mako_evm_bridge_import_accts", "mako_evm_bridge_import_slots"):
+        _chk(st.regs[0], bv64(_EVM_STATE_SIZE), True)
+        _chk(st.regs[1], bv64(_DB_STATE_SIZE), False)
+        clobber_caller_saved(st, tag)
+        rv = z3.BitVec(f"bimp_{tag}", 64)
+        st.path_conds.append(z3.Or(rv == _OK, rv == _ERR_FULL, rv == _ERR_INVALID))
+        st.regs[0] = rv
+        return
+
+    if target == "mako_ethrpc_bridge_out_buf":
+        srv, ar, po, co = st.regs[0], st.regs[1], st.regs[2], st.regs[3]
+        _chk(srv, bv64(_ETHS_SIZE), False)
+        _chk(ar, bv64(_BEVM_SIZE), False)
+        _chk(po, bv64(8), True)
+        _chk(co, bv64(8), True)
+        clobber_caller_saved(st, tag)
+        st.mem = st.mem.store(po, bv64(_A_BRLP), 8)
+        st.mem = st.mem.store(co, bv64(4096), 8)
+        return
+
+    if target == "mako_ethrpc_bridge_out_slice":
+        srv, ar, po, lo = st.regs[0], st.regs[1], st.regs[2], st.regs[3]
+        _chk(srv, bv64(_ETHS_SIZE), False)
+        _chk(ar, bv64(_BEVM_SIZE), False)
+        _chk(po, bv64(8), True)
+        _chk(lo, bv64(8), True)
+        clobber_caller_saved(st, tag)
+        ol = z3.BitVec(f"bosl_{tag}", 64)
+        st.path_conds.append(z3.ULE(ol, bv64(4096)))
+        st.mem = st.mem.store(po, bv64(_A_BRLP), 8)
+        st.mem = st.mem.store(lo, ol, 8)
+        return
+
+    if target == "mako_ethrpc_build_call_txr":
+        srv, call, req = st.regs[0], st.regs[1], st.regs[5]
+        _chk(srv, bv64(_ETHS_SIZE), False)
+        _chk(call, bv64(_ETH_CALL_SIZE), False)
+        _chk(req, bv64(_EVM_TXR_SIZE), True)
+        clobber_caller_saved(st, tag)
+        ic = z3.BitVec(f"bct_ic_{tag}", 64)
+        st.path_conds.append(z3.Or(ic == bv64(0), ic == bv64(1)))
+        st.mem = st.mem.store(req + bv64(_EVM_TXR_IS_CREATE), ic, 8)
+        return
+
+    if target == "mako_evm_exec_tx":
+        host, req, res = st.regs[0], st.regs[1], st.regs[2]
+        _chk(host, bv64(_EVM_HOST_SIZE), True)
+        _chk(req, bv64(_EVM_TXR_SIZE), False)
+        _chk(res, bv64(_EVM_TXO_SIZE), True)
+        clobber_caller_saved(st, tag)
+        st.mem = st.mem.store(res + bv64(_EVM_TXO_STATUS), z3.BitVec(f"etx_s_{tag}", 64), 8)
+        st.mem = st.mem.store(res + bv64(_EVM_TXO_GAS_USED), z3.BitVec(f"etx_g_{tag}", 64), 8)
+        ol = z3.BitVec(f"etx_ol_{tag}", 64)
+        st.path_conds.append(z3.ULE(ol, bv64(4096)))
+        st.mem = st.mem.store(res + bv64(_EVM_TXO_OUT_LEN), ol, 8)
+        rv = z3.BitVec(f"etx_r_{tag}", 64)
+        st.path_conds.append(z3.Or(
+            rv == _OK, rv == _ERR_OOG, rv == _ERR_INVALID, rv == _ERR_BOUNDS, rv == _ERR_FULL,
+        ))
+        st.regs[0] = rv
+        return
+
+    if target == "mako_ethrpc_exec_call_evm":
+        srv, ar, call, gu_o, st_o = st.regs[0], st.regs[1], st.regs[2], st.regs[4], st.regs[5]
+        _chk(srv, bv64(_ETHS_SIZE), True)
+        _chk(ar, bv64(_BEVM_SIZE), False)
+        _chk(call, bv64(_ETH_CALL_SIZE), False)
+        _chk(gu_o, bv64(8), True)
+        _chk(st_o, bv64(8), True)
+        st.mem = st.mem.store(gu_o, z3.BitVec(f"ecegu_{tag}", 64), 8)
+        st.mem = st.mem.store(st_o, z3.BitVec(f"ecest_{tag}", 64), 8)
+        clobber_caller_saved(st, tag)
+        rv = z3.BitVec(f"ecer_{tag}", 64)
+        st.path_conds.append(z3.Or(
+            rv == _OK, rv == _ERR_INVALID, rv == _ERR_BOUNDS, rv == _ERR_FULL,
+        ))
+        st.regs[0] = rv
         return
 
     if target == "mako_ethrpc_bsearch_gas":
@@ -920,6 +1132,14 @@ def _spec_simple_setter(name: str, checks_fn):
         st.regions.extend([_reg("srv", _A_SRV, _ETHS_SIZE, True)])
 
     register_spec(ProofSpec(name=name, setup=_setup, postcond=checks_fn))
+
+_spec_simple_setter(
+    "mako_ethrpc_bind_block_evm",
+    lambda e, r: z3.And(
+        load_le(r.mem, e.regs[0] + bv64(_ETHS_BLOCK_EVM_ARENA), 8) == e.regs[1],
+        load_le(r.mem, e.regs[0] + bv64(_ETHS_LAST_OUT_LEN), 8) == bv64(0),
+    ),
+)
 
 
 _spec_simple_setter(
@@ -1543,6 +1763,202 @@ register_spec(ProofSpec(
     call_handler=_call_handler,
 ))
 
+def _setup_env_clamp_gas(st: SymState):
+    st.regs[0] = bv64(_A_WENV)
+    st.regions.extend([_reg("env", _A_WENV, _EVM_ENV_SIZE, True)])
+
+def _post_env_clamp_gas(e: SymState, r: SymState):
+    old_g = load_le(e.mem, e.regs[0] + bv64(_EVM_ENV_GASLIMIT), 8)
+    want = z3.If(z3.ULT(old_g, e.regs[1]), e.regs[1], old_g)
+    return load_le(r.mem, e.regs[0] + bv64(_EVM_ENV_GASLIMIT), 8) == want
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_env_clamp_gas",
+    setup=_setup_env_clamp_gas,
+    postcond=_post_env_clamp_gas,
+))
+
+def _setup_bridge_out_buf(st: SymState):
+    st.regs[0] = bv64(_A_SRV)
+    st.regs[1] = bv64(_A_BEVM)
+    st.regs[2] = bv64(_A_TMP1)
+    st.regs[3] = bv64(_A_TMP2)
+    st.regions.extend([
+        _reg("srv", _A_SRV, _ETHS_SIZE, False),
+        _reg("bevm", _A_BEVM, _BEVM_SIZE, False),
+        _reg("po", _A_TMP1, 8, True),
+        _reg("co", _A_TMP2, 8, True),
+    ])
+
+def _post_bridge_out_buf(e: SymState, r: SymState):
+    rdp = load_le(e.mem, e.regs[0] + bv64(_ETHS_EVM_RD), 8)
+    rdc = load_le(e.mem, e.regs[0] + bv64(_ETHS_EVM_RD_CAP), 8)
+    rlp = load_le(e.mem, e.regs[1] + bv64(_BEVM_LOG_RLP), 8)
+    rlc = load_le(e.mem, e.regs[1] + bv64(_BEVM_LOG_RLP_CAP), 8)
+    wp = z3.If(rdp != bv64(0), rdp, rlp)
+    wc = z3.If(rdp != bv64(0), rdc, rlc)
+    return z3.And(load_le(r.mem, e.regs[2], 8) == wp, load_le(r.mem, e.regs[3], 8) == wc)
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_bridge_out_buf",
+    setup=_setup_bridge_out_buf,
+    postcond=_post_bridge_out_buf,
+))
+
+def _post_bridge_out_slice(e: SymState, r: SymState):
+    rdp = load_le(e.mem, e.regs[0] + bv64(_ETHS_EVM_RD), 8)
+    rdc = load_le(e.mem, e.regs[0] + bv64(_ETHS_EVM_RD_CAP), 8)
+    rlp = load_le(e.mem, e.regs[1] + bv64(_BEVM_LOG_RLP), 8)
+    rlc = load_le(e.mem, e.regs[1] + bv64(_BEVM_LOG_RLP_CAP), 8)
+    bp = z3.If(rdp != bv64(0), rdp, rlp)
+    bc = z3.If(rdp != bv64(0), rdc, rlc)
+    olen = load_le(e.mem, e.regs[0] + bv64(_ETHS_LAST_OUT_LEN), 8)
+    clamped = z3.If(z3.UGT(olen, bc), bc, olen)
+    ok = z3.And(bp != bv64(0), olen != bv64(0))
+    return z3.If(
+        ok,
+        z3.And(load_le(r.mem, e.regs[2], 8) == bp, load_le(r.mem, e.regs[3], 8) == clamped),
+        z3.And(load_le(r.mem, e.regs[2], 8) == bv64(0), load_le(r.mem, e.regs[3], 8) == bv64(0)),
+    )
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_bridge_out_slice",
+    setup=_setup_bridge_out_buf,
+    postcond=_post_bridge_out_slice,
+))
+
+def _setup_ae_code_slice(st: SymState):
+    st.regs[0] = bv64(_A_BACT)
+    st.path_conds.append(z3.ULT(st.regs[1], bv64(64)))
+    st.regs[2] = bv64(_A_TMP1)
+    st.regs[3] = bv64(_A_TMP2)
+    st.regions.extend([
+        _reg("accts", _A_BACT, 64 * _EVM_AE_SIZE, False),
+        _reg("po", _A_TMP1, 8, True),
+        _reg("lo", _A_TMP2, 8, True),
+    ])
+
+def _post_ae_code_slice(e: SymState, r: SymState):
+    ent = e.regs[0] + (e.regs[1] << 7)
+    return z3.And(
+        load_le(r.mem, e.regs[2], 8) == load_le(e.mem, ent + bv64(_EVM_AE_CODE_PTR), 8),
+        load_le(r.mem, e.regs[3], 8) == load_le(e.mem, ent + bv64(_EVM_AE_CODE_LEN), 8),
+    )
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_ae_code_slice",
+    setup=_setup_ae_code_slice,
+    postcond=_post_ae_code_slice,
+))
+
+def _setup_copy_created_code(st: SymState):
+    st.regs[0] = bv64(_A_BST)
+    st.regs[1] = bv64(_A_TMP1)
+    st.regs[2] = bv64(_A_BRLP)
+    st.path_conds.append(z3.ULE(st.regs[3], bv64(8192)))
+    st.mem = st.mem.store(bv64(_A_BST + _EVM_ST_ACCTS_PTR), bv64(_A_BACT), 8)
+    st.regions.extend([
+        _reg("st", _A_BST, _EVM_STATE_SIZE, False),
+        _reg("addr", _A_TMP1, 20, False),
+        _reg("accts", _A_BACT, 64 * _EVM_AE_SIZE, False),
+        _reg("code", _A_CODE, _EVM_MAX_CODE_SIZE, False),
+        _reg("out", _A_BRLP, st.regs[3], True),
+    ])
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_copy_created_code",
+    setup=_setup_copy_created_code,
+    postcond=lambda e, r: z3.ULE(r.regs[0], e.regs[3]),
+    call_handler=_call_handler,
+))
+
+def _setup_build_call_txr(st: SymState):
+    st.regs[0] = bv64(_A_SRV)
+    st.regs[1] = bv64(_A_WCL)
+    st.regs[5] = bv64(_A_TXR)
+    st.regions.extend([
+        _reg("srv", _A_SRV, _ETHS_SIZE, False),
+        _reg("call", _A_WCL, _ETH_CALL_SIZE, False),
+        _reg("req", _A_TXR, _EVM_TXR_SIZE, True),
+    ])
+
+def _post_build_call_txr(e: SymState, r: SymState):
+    flags = load_le(e.mem, e.regs[1] + bv64(_ETH_CALL_FLAGS), 8)
+    is_create = z3.LShR(flags, 1) & bv64(1) ^ bv64(1)
+    return z3.And(
+        load_le(r.mem, e.regs[5] + bv64(_EVM_TXR_TX_TYPE), 8) == bv64(0x7E),
+        load_le(r.mem, e.regs[5] + bv64(_EVM_TXR_SPEC_ID), 8)
+        == load_le(e.mem, e.regs[0] + bv64(_ETHS_SPEC_ID), 8),
+        load_le(r.mem, e.regs[5] + bv64(_EVM_TXR_IS_CREATE), 8) == is_create,
+        load_le(r.mem, e.regs[5] + bv64(_EVM_TXR_GAS_LIMIT), 8) == e.regs[2],
+        load_le(r.mem, e.regs[5] + bv64(_EVM_TXR_OUT_PTR), 8) == e.regs[3],
+        load_le(r.mem, e.regs[5] + bv64(_EVM_TXR_OUT_CAP), 8) == e.regs[4],
+    )
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_build_call_txr",
+    setup=_setup_build_call_txr,
+    postcond=_post_build_call_txr,
+    call_handler=_call_handler,
+))
+
+def _setup_bridge_init_host(st: SymState):
+    st.regs[0] = bv64(_A_SRV)
+    st.regs[1] = bv64(_A_WCL)
+    st.regs[2] = bv64(_A_BEVM)
+    st.mem = st.mem.store(bv64(_A_BEVM + _BEVM_STATE), bv64(_A_BST), 8)
+    st.mem = st.mem.store(bv64(_A_BEVM + _BEVM_HOST), bv64(_A_BHST), 8)
+    st.mem = st.mem.store(bv64(_A_BEVM + _BEVM_VT), bv64(_A_BVT), 8)
+    st.mem = st.mem.store(bv64(_A_BEVM + _BEVM_ENV), bv64(_A_BENV), 8)
+    st.regions.extend([
+        _reg("srv", _A_SRV, _ETHS_SIZE, False),
+        _reg("call", _A_WCL, _ETH_CALL_SIZE, False),
+        _reg("bevm", _A_BEVM, _BEVM_SIZE, False),
+        _reg("bst", _A_BST, _EVM_STATE_SIZE, True),
+        _reg("bhst", _A_BHST, _EVM_HOST_SIZE, True),
+        _reg("bvt", _A_BVT, _EVM_HVT_SIZE, True),
+        _reg("benv", _A_BENV, _EVM_ENV_SIZE, True),
+    ])
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_bridge_init_host",
+    setup=_setup_bridge_init_host,
+    postcond=lambda e, r: z3.BoolVal(True),
+    call_handler=_call_handler,
+))
+
+def _setup_exec_call_evm(st: SymState):
+    st.regs[0] = bv64(_A_SRV)
+    st.regs[1] = bv64(_A_BEVM)
+    st.regs[2] = bv64(_A_WCL)
+    st.regs[4] = bv64(_A_TMP1)
+    st.regs[5] = bv64(_A_TMP2)
+    st.mem = st.mem.store(bv64(_A_SRV + _ETHS_DB), bv64(_A_DB), 8)
+    st.mem = st.mem.store(bv64(_A_BEVM + _BEVM_STATE), bv64(_A_BST), 8)
+    st.mem = st.mem.store(bv64(_A_BEVM + _BEVM_HOST), bv64(_A_BHST), 8)
+    st.regions.extend([
+        _reg("srv", _A_SRV, _ETHS_SIZE, True),
+        _reg("bevm", _A_BEVM, _BEVM_SIZE, False),
+        _reg("call", _A_WCL, _ETH_CALL_SIZE, False),
+        _reg("db", _A_DB, _DB_STATE_SIZE, False),
+        _reg("bst", _A_BST, _EVM_STATE_SIZE, True),
+        _reg("bhst", _A_BHST, _EVM_HOST_SIZE, True),
+        _reg("brlp", _A_BRLP, 4096, True),
+        _reg("gu", _A_TMP1, 8, True),
+        _reg("st", _A_TMP2, 8, True),
+    ])
+
+register_spec(ProofSpec(
+    name="mako_ethrpc_exec_call_evm",
+    setup=_setup_exec_call_evm,
+    stack_limit=1024,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == _OK, r.regs[0] == _ERR_BOUNDS,
+        r.regs[0] == _ERR_INVALID, r.regs[0] == _ERR_FULL,
+    ),
+    call_handler=_call_handler,
+))
+
 
 def _setup_exec_call_once(st: SymState):
     st.regs[0] = bv64(_A_SRV)
@@ -1550,13 +1966,17 @@ def _setup_exec_call_once(st: SymState):
     st.regs[3] = bv64(_A_TMP1)
     st.regs[4] = bv64(_A_TMP2)
     dlen = z3.BitVec("eco_dl", 64)
+    bevm = z3.BitVec("eco_bevm", 64)
     st.path_conds.append(z3.ULE(dlen, bv64(4096)))
+    st.path_conds.append(z3.Or(bevm == bv64(0), bevm == bv64(_A_BEVM)))
     st.mem = st.mem.store(bv64(_A_SRV + _ETHS_DB), bv64(_A_DB), 8)
     st.mem = st.mem.store(bv64(_A_SRV + _ETHS_WORK_FRAME), bv64(_A_WFRM), 8)
+    st.mem = st.mem.store(bv64(_A_SRV + _ETHS_BLOCK_EVM_ARENA), bevm, 8)
     st.mem = st.mem.store(bv64(_A_WCL + _ETH_CALL_DATA_PTR), bv64(_A_DATA), 8)
     st.mem = st.mem.store(bv64(_A_WCL + _ETH_CALL_DATA_LEN), dlen, 8)
     st.regions.extend([
-        _reg("srv", _A_SRV, _ETHS_SIZE, False),
+        _reg("srv", _A_SRV, _ETHS_SIZE, True),
+        _reg("bevm", _A_BEVM, _BEVM_SIZE, False),
         _reg("db", _A_DB, _DB_STATE_SIZE, True),
         _reg("call", _A_WCL, _ETH_CALL_SIZE, False),
         _reg("data", _A_DATA, dlen, False),
@@ -1571,7 +1991,8 @@ register_spec(ProofSpec(
     name="mako_ethrpc_exec_call_once",
     setup=_setup_exec_call_once,
     postcond=lambda e, r: z3.Or(
-        r.regs[0] == _OK, r.regs[0] == _ERR_BOUNDS, r.regs[0] == _ERR_INVALID
+        r.regs[0] == _OK, r.regs[0] == _ERR_BOUNDS,
+        r.regs[0] == _ERR_INVALID, r.regs[0] == _ERR_FULL,
     ),
     call_handler=_call_handler,
 ))
@@ -1615,13 +2036,18 @@ def _setup_handle_call(st: SymState):
     st.regs[0] = bv64(_A_SRV)
     st.regs[1] = bv64(_A_PAR)
     st.regs[3] = bv64(_A_OUT)
+    bevm = z3.BitVec("hc_bevm", 64)
     st.path_conds.append(z3.ULE(st.regs[2], bv64(4096)))
+    st.path_conds.append(z3.Or(bevm == bv64(0), bevm == bv64(_A_BEVM)))
     st.mem = st.mem.store(bv64(_A_SRV + _ETHS_SCRATCH), bv64(_A_SCR), 8)
     st.mem = st.mem.store(bv64(_A_SRV + _ETHS_SCRATCH_CAP), bv64(4096), 8)
     st.mem = st.mem.store(bv64(_A_SRV + _ETHS_WORK_CALL), bv64(_A_WCL), 8)
     st.mem = st.mem.store(bv64(_A_SRV + _ETHS_WORK_FRAME), bv64(_A_WFRM), 8)
+    st.mem = st.mem.store(bv64(_A_SRV + _ETHS_BLOCK_EVM_ARENA), bevm, 8)
     st.regions.extend([
         _reg("srv", _A_SRV, _ETHS_SIZE, False),
+        _reg("bevm", _A_BEVM, _BEVM_SIZE, False),
+        _reg("brlp", _A_BRLP, 4096, False),
         _reg("params", _A_PAR, st.regs[2], False),
         _reg("out", _A_OUT, _JW_SIZE, True),
         _reg("scr", _A_SCR, 4096, True),
