@@ -1118,4 +1118,121 @@
 #define RMETA_OP_FEE_CONST              72       /* u64 (valid iff META_OPERATOR_FEE) */
 #define RMETA_SIZE                      80
 
+/* ============================================================================
+ * Base Observability Events: Gate, Schema, Rotation & IDs (obs_events.S)
+ * ============================================================================ */
+
+#define MAKO_OBS_DEFAULT_QUEUE_CAP      16384     /* DEFAULT_QUEUE_CAPACITY */
+#define MAKO_OBS_DEFAULT_MAX_FILE_BYTES 134217728 /* 128 MiB */
+#define MAKO_OBS_DEFAULT_MAX_FILES      8         /* DEFAULT_MAX_FILES */
+#define MAKO_OBS_MAX_DATA_DEPTH         16        /* MAX_DATA_VALIDATION_DEPTH */
+#define MAKO_OBS_MAX_ROTATE_ATTEMPTS    1000      /* MAX_ROTATED_PATH_ATTEMPTS */
+#define MAKO_OBS_SCHEMA_VER_LEN         20        /* strlen("transaction-event/v1") */
+#define MAKO_OBS_EVENT_ID_HEX_LEN       66        /* "0x" + 64 lowercase hex */
+
+/* TransactionEventProducer (4 variants) */
+#define MAKO_OBS_PROD_RETH_NODE         0         /* "base-reth-node" */
+#define MAKO_OBS_PROD_BUILDER           1         /* "base-builder" */
+#define MAKO_OBS_PROD_INGRESS_RPC       2         /* "ingress-rpc" (retired) */
+#define MAKO_OBS_PROD_PROXYD            3         /* "base-routing/proxyd" */
+#define MAKO_OBS_PROD_COUNT             4
+
+/* TransactionEventType (41 native-block variants, 0..40) */
+#define MAKO_OBS_EVT_PROXY_RECEIVED                     0
+#define MAKO_OBS_EVT_PROXY_REJECTED                     1
+#define MAKO_OBS_EVT_PROXY_VALIDATION_ACCEPTED          2
+#define MAKO_OBS_EVT_PROXY_VALIDATION_REJECTED          3
+#define MAKO_OBS_EVT_PROXY_ROUTED_TO_BACKEND            4
+#define MAKO_OBS_EVT_PROXY_BACKEND_SUCCESS              5
+#define MAKO_OBS_EVT_PROXY_BACKEND_FAILURE              6
+#define MAKO_OBS_EVT_PROXY_INGRESS_RPC_ATTEMPT          7
+#define MAKO_OBS_EVT_PROXY_INGRESS_RPC_SUCCESS          8
+#define MAKO_OBS_EVT_PROXY_INGRESS_RPC_FAILURE          9
+#define MAKO_OBS_EVT_INGRESS_RECEIVED                   10
+#define MAKO_OBS_EVT_SIMULATION_STARTED                 11
+#define MAKO_OBS_EVT_SIMULATION_SUCCEEDED               12
+#define MAKO_OBS_EVT_SIMULATION_FAILED                  13
+#define MAKO_OBS_EVT_INGRESS_METERING_SEND_ATTEMPT      14
+#define MAKO_OBS_EVT_INGRESS_METERING_SEND_SUCCESS      15
+#define MAKO_OBS_EVT_INGRESS_METERING_SEND_FAILURE      16
+#define MAKO_OBS_EVT_INGRESS_METERING_SEND_DROPPED      17
+#define MAKO_OBS_EVT_TXPOOL_PENDING                     18
+#define MAKO_OBS_EVT_TXPOOL_QUEUED                      19
+#define MAKO_OBS_EVT_TXPOOL_PENDING_TO_QUEUED           20
+#define MAKO_OBS_EVT_TXPOOL_QUEUED_TO_PENDING           21
+#define MAKO_OBS_EVT_TXPOOL_DROPPED                     22
+#define MAKO_OBS_EVT_TXPOOL_REPLACED                    23
+#define MAKO_OBS_EVT_TXPOOL_TRACKING_OVERFLOWED         24
+#define MAKO_OBS_EVT_TXPOOL_BUILDER_FORWARD_ATTEMPT     25
+#define MAKO_OBS_EVT_TXPOOL_BUILDER_FORWARD_SUCCESS     26
+#define MAKO_OBS_EVT_TXPOOL_BUILDER_FORWARD_FAILURE     27
+#define MAKO_OBS_EVT_TXPOOL_BUILDER_FORWARD_DROPPED     28
+#define MAKO_OBS_EVT_TXPOOL_BUILDER_CONSUMED            29
+#define MAKO_OBS_EVT_TXPOOL_VALIDATED_INSERT_ACCEPTED   30
+#define MAKO_OBS_EVT_TXPOOL_VALIDATED_INSERT_REJECTED   31
+#define MAKO_OBS_EVT_TXPOOL_SEND_RAW_TX                 32
+#define MAKO_OBS_EVT_TXPOOL_SEND_RAW_TX_VALIDITY        33
+#define MAKO_OBS_EVT_BUILDER_CONSIDERED                 34
+#define MAKO_OBS_EVT_BUILDER_ACCEPTED                   35
+#define MAKO_OBS_EVT_BUILDER_REJECTED                   36
+#define MAKO_OBS_EVT_BUILDER_DEFERRED                   37
+#define MAKO_OBS_EVT_BUILDER_EXPIRED                    38
+#define MAKO_OBS_EVT_BUILDER_INCLUDED                   39
+#define MAKO_OBS_EVT_BUILDER_PAYLOAD_FINALIZED          40
+#define MAKO_OBS_EVT_COUNT                              41
+
+/* TransactionEventValidationError status codes */
+#define MAKO_OBS_VAL_OK                 0
+#define MAKO_OBS_VAL_BAD_SCHEMA         1         /* InvalidSchemaVersion */
+#define MAKO_OBS_VAL_MISSING_ID         2         /* MissingEventId */
+#define MAKO_OBS_VAL_FORBIDDEN_KEY      3         /* ForbiddenDataKey */
+#define MAKO_OBS_VAL_DATA_TOO_DEEP      4         /* DataTooDeep */
+#define MAKO_OBS_VAL_BAD_PRODUCER       5         /* producer >= PROD_COUNT */
+#define MAKO_OBS_VAL_BAD_EVENT_TYPE     6         /* event_type >= EVT_COUNT */
+#define MAKO_OBS_VAL_BAD_JSON           7         /* malformed JSON data object */
+
+/* Join key presence flags for MakoObsEvent */
+#define MAKO_OBS_KEY_TX_HASH            1
+#define MAKO_OBS_KEY_BLOCK_HASH         2
+#define MAKO_OBS_KEY_BLOCK_NUMBER       4
+#define MAKO_OBS_KEY_PAYLOAD_ID         8
+#define MAKO_OBS_KEY_REQUEST_ID         16
+#define MAKO_OBS_KEY_NETWORK            32
+
+/* MakoObsGate (16 bytes): TransactionEventGate + gated skip counter */
+#define OBSG_OPEN                       0         /* u64: 0=closed, 1=open */
+#define OBSG_GATED_CNT                  8         /* u64: skipped events while closed */
+#define OBSG_SIZE                       16
+
+/* MakoObsRollCfg (32 bytes): SizeRollingFile + bounded queue parameters */
+#define OBSR_QUEUE_CAP                  0         /* u64: max(1, queue_capacity) */
+#define OBSR_MAX_FILE_BYTES             8         /* u64: max(1, max_file_bytes) */
+#define OBSR_MAX_FILES                  16        /* u64: max(1, max_files) */
+#define OBSR_CURRENT_SIZE               24        /* u64: active segment bytes written */
+#define OBSR_SIZE                       32
+
+/* MakoObsQueue (64 bytes): bounded non-blocking queue & drop counters */
+#define OBSQ_ENABLED                    0         /* u64: 0=disabled, 1=enabled */
+#define OBSQ_CONNECTED                  8         /* u64: 0=disconnected, 1=connected */
+#define OBSQ_CAP                        16        /* u64: bounded capacity (>= 1) */
+#define OBSQ_LEN                        24        /* u64: currently queued events */
+#define OBSQ_SUBMITTED                  32        /* u64: submitted_events counter */
+#define OBSQ_DROPPED_DIS                40        /* u64: dropped(disabled) */
+#define OBSQ_DROPPED_BP                 48        /* u64: dropped(backpressure) */
+#define OBSQ_DROPPED_DISC               56        /* u64: dropped(disconnected) */
+#define OBSQ_SIZE                       64
+
+/* MakoObsEvent (128 bytes): TransactionEvent envelope metadata */
+#define OBSE_SCHEMA                     0         /* Slice (16B: schema_version) */
+#define OBSE_EVENT_ID                   16        /* Slice (16B: event_id) */
+#define OBSE_PRODUCER                   32        /* u64: TransactionEventProducer */
+#define OBSE_EVENT_TYPE                 40        /* u64: TransactionEventType */
+#define OBSE_TIME_MS                    48        /* u64: UTC epoch ms */
+#define OBSE_KEY_FLAGS                  56        /* u64: MAKO_OBS_KEY_* bitmask */
+#define OBSE_BLOCK_NUM                  64        /* u64: optional block_number */
+#define OBSE_RESERVED                   72        /* u64: reserved (0) */
+#define OBSE_TX_HASH                    80        /* u8[32]: optional tx_hash */
+#define OBSE_DATA_JSON                  112       /* Slice (16B: optional JSON data) */
+#define OBSE_SIZE                       128
+
 #endif /* MAKO_LAYOUT_INC */
