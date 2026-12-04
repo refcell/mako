@@ -1052,4 +1052,99 @@
 #define AUP_PAD                                  160
 #define AUP_SIZE                                 168
 
+/* Bounded L1/L2 Chain Provider LRU Caches, Beacon Blob Fallback Selector, & L1 JSON-RPC. */
+#define MAKO_PCACHE_CAP                          32
+#define MAKO_PCACHE_F_CANON                      1
+#define MAKO_PCACHE_F_HAS_SYSCFG                 2
+
+/* Pipeline error classes matching base-ref PipelineErrorKind. */
+#define MAKO_PERR_OK                             0
+#define MAKO_PERR_TEMP                           1
+#define MAKO_PERR_RESET                          2
+#define MAKO_PERR_CRIT                           3
+
+/* MakoL1CacheEntry (96 bytes, 8-byte aligned): BlockInfo(80) + lru_tick(8) + flags(8). */
+#define L1CE_BINFO                               0
+#define L1CE_TICK                                80
+#define L1CE_FLAGS                               88
+#define L1CE_SIZE                                96
+
+/* MakoL1Cache (3120 bytes, 16-byte aligned): 48B header + 32 x 96B LRU entries. */
+#define L1C_TICK                                 0
+#define L1C_COUNT                                8
+#define L1C_HITS                                 16
+#define L1C_MISSES                               24
+#define L1C_EVICTIONS                            32
+#define L1C_TRUST_RPC                            40
+#define L1C_ENTRIES                              48
+#define L1C_SIZE                                 3120
+
+/* MakoL2CacheEntry (304 bytes, 16-byte aligned): L2BlockInfo(128) + SysCfg(160) + tick + flg. */
+#define L2CE_L2BINFO                             0
+#define L2CE_SYSCFG                              128
+#define L2CE_TICK                                288
+#define L2CE_FLAGS                               296
+#define L2CE_SIZE                                304
+
+/* MakoL2Cache (9776 bytes, 16-byte aligned): 48B header + 32 x 304B LRU entries. */
+#define L2C_TICK                                 0
+#define L2C_COUNT                                8
+#define L2C_HITS                                 16
+#define L2C_MISSES                               24
+#define L2C_EVICTIONS                            32
+#define L2C_TRUST_RPC                            40
+#define L2C_ENTRIES                              48
+#define L2C_SIZE                                 9776
+
+/* Beacon Blob Primary-to-Fallback DA Selector (144 bytes, 16-byte aligned). */
+#define MAKO_BLOB_SRC_PRIMARY                    0
+#define MAKO_BLOB_SRC_FALLBACK                   1
+#define MAKO_BLOB_ACT_DONE                       0
+#define MAKO_BLOB_ACT_TRY_FALLBACK               1
+#define MAKO_BLOB_ACT_TRY_PRIMARY                2
+#define MAKO_BLOB_ACT_RESET                      3
+#define MAKO_BLOB_ACT_RETRY_TEMP                 4
+#define MAKO_BLOBSEL_DEF_FAIL_THRESH             3
+#define MAKO_BLOBSEL_DEF_COOLDOWN_NS             30000000000
+
+#define BSEL_GENESIS_TIME                        0
+#define BSEL_SLOT_INTERVAL                       8
+#define BSEL_HAS_FALLBACK                        16
+#define BSEL_FALLBACK_ACTIVE                     24
+#define BSEL_PRI_FAILURES                        32
+#define BSEL_PRI_FAIL_THRESH                     40
+#define BSEL_PRI_COOLDOWN_NS                     48
+#define BSEL_PRI_DEMOTED_NS                      56
+#define BSEL_TOTAL_PRI_OK                        64
+#define BSEL_TOTAL_PRI_ERR                       72
+#define BSEL_TOTAL_FB_OK                         80
+#define BSEL_TOTAL_FB_ERR                        88
+#define BSEL_TOTAL_SLOT_404                      96
+#define BSEL_LAST_SLOT                           104
+#define BSEL_LAST_HTTP_STATUS                    112
+#define BSEL_LAST_SRC                            120
+#define BSEL_PAD                                 128
+#define BSEL_SIZE                                144
+
+/* MakoBlobFetchInput (48 bytes, 8-byte aligned): primary + fallback sidecars + HTTP codes. */
+#define BFIN_PRI_SC                              0
+#define BFIN_PRI_CNT                             8
+#define BFIN_PRI_STATUS                          16
+#define BFIN_FB_SC                               24
+#define BFIN_FB_CNT                              32
+#define BFIN_FB_STATUS                           40
+#define BFIN_SIZE                                48
+
+/* MakoReceiptArena (48 bytes, 8-byte aligned): zero-heap log + log-data bump arena. */
+#define RARN_LOGS_PTR                            0
+#define RARN_LOGS_CAP                            8
+#define RARN_LOGS_USED                           16
+#define RARN_DATA_PTR                            24
+#define RARN_DATA_CAP                            32
+#define RARN_DATA_USED                           40
+#define RARN_SIZE                                48
+#define MAKO_L1RPC_MAX_TOPICS                    4
+#define MAKO_L1RPC_MAX_LOGS_PER_RCPT             128
+#define MAKO_L1RPC_MAX_RCPTS                     512
+
 #endif /* MAKO_CONSENSUS_INC */
