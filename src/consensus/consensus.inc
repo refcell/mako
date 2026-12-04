@@ -998,4 +998,58 @@
 #define SYNC_LOCAL_SAFE_L2                       784
 #define SYNC_SIZE                                912
 
+/* Persistent SafeDB binary KV format (base-ref SafeDB: u64 BE key + 72B packed value). */
+#define MAKO_SDB_FORMAT_VER                      1
+#define MAKO_SDB_HDR_SIZE                        24
+#define MAKO_SDB_VAL72_SIZE                      72
+#define MAKO_SDB_KV80_SIZE                       80
+#define MAKO_SDB_MAX_BIN_SIZE                    5144
+
+/* L1Watcher head/safe/finalized tracker w/ 32-block canonical reorg history window (2944B). */
+#define MAKO_L1W_HIST_CAP                        32
+#define MAKO_L1W_HAS_HEAD                        1
+#define MAKO_L1W_HAS_SAFE                        2
+#define MAKO_L1W_HAS_FIN                         4
+#define MAKO_L1W_HAS_CUR                         8
+#define MAKO_L1W_DUP                             0
+#define MAKO_L1W_ADVANCED                        1
+#define MAKO_L1W_REORG                           2
+#define MAKO_L1W_INIT_BACKOFF_NS                 50000000
+#define MAKO_L1W_MAX_BACKOFF_NS                  5000000000
+
+#define L1W_FLAGS                                0
+#define L1W_VERIFIER_CONFS                       8
+#define L1W_HEAD_NUM                             16
+#define L1W_REORG_COUNT                          24
+#define L1W_HEAD_UPDATES                         32
+#define L1W_HIST_COUNT                           40
+#define L1W_BACKOFF_NS                           48
+#define L1W_RETRY_ATTEMPTS                       56
+#define L1W_HEAD_L1                              64
+#define L1W_SAFE_L1                              144
+#define L1W_FINALIZED_L1                         224
+#define L1W_CURRENT_L1                           304
+#define L1W_HIST                                 384
+#define L1W_SIZE                                 2944
+
+/* admin_postUnsafePayload RPC wire handler & BaseExecutionPayloadEnvelope parsed struct (168B). */
+#define MAKO_OPRPC_ADMIN_POST_UNSAFE             21
+#define MAKO_OPRPC_ERR_SEQ_UNAVAIL               -32001
+#define MAKO_OPRPC_ERR_NOT_LEADER                -32002
+#define MAKO_OPRPC_ERR_ISOLATED_NET              -32005
+
+#define AUP_BLK_HASH                             0
+#define AUP_PARENT_HASH                          32
+#define AUP_BEACON_ROOT                          64
+#define AUP_BLK_NUMBER                           96
+#define AUP_TIMESTAMP                            104
+#define AUP_HAS_BEACON                           112
+#define AUP_PAYLOAD_OFF                          120
+#define AUP_PAYLOAD_LEN                          128
+#define AUP_GAS_LIMIT                            136
+#define AUP_GAS_USED                             144
+#define AUP_FLAGS                                152
+#define AUP_PAD                                  160
+#define AUP_SIZE                                 168
+
 #endif /* MAKO_CONSENSUS_INC */
