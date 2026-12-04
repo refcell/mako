@@ -78,4 +78,36 @@
 #define KVJ_MAX_VAL_LEN         4096
 #define KVJ_MAX_ENTRIES         1024
 
+/* Multi-hint Preimage Host Service Router (base-proof-host service/handler parity). */
+/* MakoHostService (80 bytes):
+ *  [0]   split_kv     (MakoSplitKv *)    -- Local(1)->local, 2..6->remote
+ *  [8]   oracle_vt    (const IoVtable *) -- Preimage oracle channel
+ *  [16]  hint_vt      (const IoVtable *) -- Hint channel
+ *  [24]  provider_cb  (fn(ctx, hint_id, raw, raw_len, split_kv) -> i64)
+ *  [32]  provider_ctx (void *)
+ *  [40]  chain_id     (u64)              -- Validated Base L2 chain ID
+ *  [48]  flags        (u64)              -- HSVC_FLG_* bitmask
+ *  [56]  hints_ok     (u64)              -- Dispatched hints that succeeded
+ *  [64]  hints_err    (u64)              -- Dispatched hints that failed
+ *  [72]  preimages_ok (u64)              -- Preimages served from SplitKV
+ */
+#define HSVC_SIZE                 80
+#define HSVC_SPLIT_KV             0
+#define HSVC_ORACLE_VT            8
+#define HSVC_HINT_VT              16
+#define HSVC_PROVIDER_CB          24
+#define HSVC_PROVIDER_CTX         32
+#define HSVC_CHAIN_ID             40
+#define HSVC_FLAGS                48
+#define HSVC_HINTS_OK             56
+#define HSVC_HINTS_ERR            64
+#define HSVC_PREIMAGES_OK         72
+
+#define HSVC_FLG_ONLINE           1
+#define HSVC_FLG_PRECOMPILE_ACCEL 2
+#define HSVC_FLG_PAYLOAD_WITNESS  4
+
+#define HSVC_MAX_HINT_DATA        2048
+#define HSVC_HINT_TYPE_COUNT      13
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
