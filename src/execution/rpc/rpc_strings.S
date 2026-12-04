@@ -277,3 +277,19 @@ SYM(mako_ethrpc_s_err_tx):
 .globl SYM(mako_ethrpc_s_err_pool)
 SYM(mako_ethrpc_s_err_pool):
     .ascii "txpool rejected transaction"
+
+.globl SYM(mako_ethrpc_s_zero_qty)
+SYM(mako_ethrpc_s_zero_qty):
+    .ascii "\"0x0\""
+
+.globl SYM(mako_ethrpc_s_empty_hex)
+SYM(mako_ethrpc_s_empty_hex):
+    .ascii "\"0x\""
+
+.globl SYM(mako_ethrpc_s_http_bad)
+SYM(mako_ethrpc_s_http_bad):
+    .ascii "{\"error\":\"bad request\"}"
+
+.globl SYM(mako_ethrpc_s_http_mna)
+SYM(mako_ethrpc_s_http_mna):
+    .ascii "{\"error\":\"method not allowed\"}"
