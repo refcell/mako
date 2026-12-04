@@ -811,9 +811,13 @@ FN_BEGIN mako_evm_fast_calldataload_op
 FN_END mako_evm_fast_calldataload_op
 
 /* u64 mako_evm_fast_lo(EvmFrame *frame, u64 op) -> 1 (handled) or 0 (fallback).
- * Fast-path dispatcher for low opcodes (0x01..0x3D). */
+ * Fast-path dispatcher for low opcodes (0x01..0x4A). */
 FN_BEGIN mako_evm_fast_lo
-    cmp     x1, #0x3D
+    cmp     x1, #0x4A
+    b.hi    .Lflo_miss_leaf
+    cmp     x1, #0x30
+    b.hs    .Lflo_env_call
+    cmp     x1, #0x1E
     b.hi    .Lflo_miss_leaf
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
@@ -821,6 +825,10 @@ FN_BEGIN mako_evm_fast_lo
     b.hi    .Lflo_gt19
     cmp     x1, #0x02
     b.eq    .Lflo_mul
+    cmp     x1, #0x04
+    b.eq    .Lflo_divmod
+    cmp     x1, #0x06
+    b.eq    .Lflo_divmod
     cmp     x1, #0x15
     b.eq    .Lflo_un
     cmp     x1, #0x19
@@ -832,6 +840,9 @@ FN_BEGIN mako_evm_fast_lo
     b       .Lflo_ret
 .Lflo_mul:
     bl      SYM(mako_evm_fast_mul_op)
+    b       .Lflo_ret
+.Lflo_divmod:
+    bl      SYM(mako_evm_fast_divmod_op)
     b       .Lflo_ret
 .Lflo_un:
     bl      SYM(mako_evm_fast_unary_op)
@@ -848,15 +859,7 @@ FN_BEGIN mako_evm_fast_lo
     b.eq    .Lflo_shr
     cmp     x1, #0x1D
     b.eq    .Lflo_sar
-    cmp     x1, #0x35
-    b.eq    .Lflo_cdl
-    cmp     x1, #0x36
-    b.eq    .Lflo_info
-    cmp     x1, #0x38
-    b.eq    .Lflo_info
-    cmp     x1, #0x3D
-    b.eq    .Lflo_info
-    mov     x0, #0
+    bl      SYM(mako_evm_fast_clz_op)
     b       .Lflo_ret
 .Lflo_byte:
     bl      SYM(mako_evm_fast_byte_op)
@@ -870,11 +873,10 @@ FN_BEGIN mako_evm_fast_lo
 .Lflo_sar:
     bl      SYM(mako_evm_fast_sar_op)
     b       .Lflo_ret
-.Lflo_cdl:
-    bl      SYM(mako_evm_fast_calldataload_op)
-    b       .Lflo_ret
-.Lflo_info:
-    bl      SYM(mako_evm_fast_info_lo_op)
+.Lflo_env_call:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      SYM(mako_evm_fast_env)
 .Lflo_ret:
     ldp     x29, x30, [sp], #16
     ret
@@ -902,6 +904,8 @@ FN_BEGIN mako_evm_fast_hi
     b.ls    .Lfhi_info
     cmp     x1, #0x5B
     b.eq    .Lfhi_stk
+    cmp     x1, #0x5E
+    b.eq    .Lfhi_mcopy
     cmp     x1, #0x5F
     b.lo    .Lfhi_miss
     cmp     x1, #0x67
@@ -935,6 +939,9 @@ FN_BEGIN mako_evm_fast_hi
     b       .Lfhi_ret
 .Lfhi_push32:
     bl      SYM(mako_evm_fast_push17_32_op)
+    b       .Lfhi_ret
+.Lfhi_mcopy:
+    bl      SYM(mako_evm_fast_mcopy_op)
     b       .Lfhi_ret
 .Lfhi_miss:
     mov     x0, #0

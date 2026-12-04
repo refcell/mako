@@ -1075,6 +1075,10 @@ _FAST_DISPATCH_TARGETS = {
     "mako_evm_fast_push17_32_op",
     "mako_evm_fast_info_lo_op",
     "mako_evm_fast_info_hi_op",
+    "mako_evm_fast_divmod_op",
+    "mako_evm_fast_clz_op",
+    "mako_evm_fast_env",
+    "mako_evm_fast_mcopy_op",
 }
 
 
