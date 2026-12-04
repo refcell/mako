@@ -116,4 +116,16 @@
 #define BUFW_WRITTEN          32
 #define BUFW_SIZE             40
 
+/* Length-prefixed binary stream framing (src/utilities/io/framed.S). */
+#define FRAMED_MODE_U32BE     0     /* 4-byte big-endian u32 length prefix */
+#define FRAMED_MODE_UVARINT   1     /* canonical unsigned LEB128 uvarint prefix */
+#define FRAMED_DEFAULT_MAX    65536 /* matches BUFIO_MAX_CAP */
+#define FRAMED_HDR_MAX        10    /* max canonical uvarint bytes */
+
+/* MakoFrameCfg: 24 bytes. */
+#define FRMC_MODE             0     /* u64: FRAMED_MODE_U32BE or FRAMED_MODE_UVARINT */
+#define FRMC_MAX_FRAME        8     /* u64: 1..=BUFIO_MAX_CAP (DoS max payload cap) */
+#define FRMC_MAX_RETRIES      16    /* u64: 1..=BUFIO_MAX_RETRIES */
+#define FRMC_SIZE             24
+
 #endif /* MAKO_IO_DEFS_INC */
