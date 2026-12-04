@@ -14,8 +14,8 @@ FN_BEGIN mako_bhuff_lut0
     and     x0, x0, #0xff
     cmp     x0, #128
     b.hs    .Lbl0_hi
-    adrp    x1, L_bhuff_lut0@PAGE
-    add     x1, x1, L_bhuff_lut0@PAGEOFF
+    ADR_PAGE(x1, L_bhuff_lut0)
+    ADD_PAGEOFF(x1, L_bhuff_lut0)
     ldrb    w0, [x1, x0]
     ret
 .Lbl0_hi:
@@ -148,11 +148,11 @@ FN_END mako_bhuff_lit_ctx
 FN_BEGIN mako_bhuff_blen_decode
     cmp     x0, #26
     b.hs    .Lbbld_inv
-    adrp    x1, L_bhuff_blen_base@PAGE
-    add     x1, x1, L_bhuff_blen_base@PAGEOFF
+    ADR_PAGE(x1, L_bhuff_blen_base)
+    ADD_PAGEOFF(x1, L_bhuff_blen_base)
     ldrh    w2, [x1, x0, lsl #1]
-    adrp    x3, L_bhuff_blen_eb@PAGE
-    add     x3, x3, L_bhuff_blen_eb@PAGEOFF
+    ADR_PAGE(x3, L_bhuff_blen_eb)
+    ADD_PAGEOFF(x3, L_bhuff_blen_eb)
     ldrb    w4, [x3, x0]
     orr     x0, x2, x4, lsl #32
     ret
@@ -329,8 +329,8 @@ FN_BEGIN mako_bhuff_encode_ic_full
     lsr     x5, x1, #3                  /* cg in 0..2 */
     add     x6, x4, x4, lsl #1          /* ig * 3 */
     add     x6, x6, x5                  /* idx in 0..8 */
-    adrp    x7, L_bhuff_ic_row@PAGE
-    add     x7, x7, L_bhuff_ic_row@PAGEOFF
+    ADR_PAGE(x7, L_bhuff_ic_row)
+    ADD_PAGEOFF(x7, L_bhuff_ic_row)
     ldrb    w3, [x7, x6]
 .Lbeic_combine:
     and     x4, x0, #7

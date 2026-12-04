@@ -34,6 +34,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import z3
 
 from aarch64_sem import BV8, BV64, SymMem, SymState, _has_array, bv64
+from aarch64_sem import (
+    _build_disjoint_index,
+    _conds_to_idx,
+    _find_base_candidates,
+)
 from obj_loader import FuncImage
 from spec_api import (
     CALLER_CLOBBERED,
@@ -395,6 +400,99 @@ def _classify_postcond(
     return "unknown"
 
 
+def _reduce_loop_stores(
+    labeled: List[Tuple[str, z3.BoolRef]],
+) -> List[Tuple[str, z3.BoolRef]]:
+    """Soundly eliminate disjoint Store(arr, w, v) under Select(..., r) using _build_disjoint_index.
+
+    Equisatisfiable under ``labeled``: only peels a Store when r == w (read-after-write)
+    or r != w is certified by proven non-wrapping disjoint intervals in ``pairs`` or
+    distinct mod-2^64 constant offsets from the same base.
+    """
+    all_c = [e for _, e in labeled]
+    bv_c = tuple(c for c in all_c if not _has_array(c))
+    idx_c = _conds_to_idx(tuple(all_c))
+    const_eqs, affine_eqs, pairs, _same_or, base_exprs, ptr_ids, *_ = _build_disjoint_index(
+        bv_c, idx_c
+    )
+    cand_cache: Dict[int, List[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]] = {}
+    memo: Dict[int, z3.ExprRef] = {}
+    keep: List[z3.ExprRef] = []
+
+    def _cands(a: z3.ExprRef) -> List[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]:
+        aid = a.get_id()
+        hit = cand_cache.get(aid)
+        if hit is not None:
+            return hit
+        keep.append(a)
+        res = _find_base_candidates(a, const_eqs, affine_eqs, base_exprs, ptr_ids)
+        cand_cache[aid] = res
+        return res
+
+    def _fast_byte_disj(r: z3.ExprRef, w: z3.ExprRef) -> bool:
+        for b1, o1, s1 in _cands(r):
+            if o1 is None or s1 is not None:
+                continue
+            for b2, o2, s2 in _cands(w):
+                if o2 is None or s2 is not None:
+                    continue
+                if b1 == b2:
+                    if ((o1 - o2) & 0xFFFFFFFFFFFFFFFF) != 0:
+                        return True
+                for lo1, hi1, lo2, hi2 in pairs.get((b1, b2), ()):
+                    if (
+                        isinstance(hi1, int)
+                        and isinstance(hi2, int)
+                        and lo1 <= o1 < hi1
+                        and lo2 <= o2 < hi2
+                    ):
+                        return True
+        return False
+
+    def walk(e: z3.ExprRef) -> z3.ExprRef:
+        eid = e.get_id()
+        hit = memo.get(eid)
+        if hit is not None:
+            return hit
+        if z3.is_select(e):
+            arr = walk(e.arg(0))
+            idx = walk(e.arg(1))
+            while z3.is_store(arr):
+                waddr = arr.arg(1)
+                if idx.get_id() == waddr.get_id():
+                    res = arr.arg(2)
+                    keep.append(e)
+                    keep.append(res)
+                    memo[eid] = res
+                    return res
+                if _fast_byte_disj(idx, waddr):
+                    arr = arr.arg(0)
+                else:
+                    break
+            same = arr.get_id() == e.arg(0).get_id() and idx.get_id() == e.arg(1).get_id()
+            res = e if same else z3.Select(arr, idx)
+            keep.append(e)
+            keep.append(res)
+            memo[eid] = res
+            return res
+        if z3.is_quantifier(e) or not z3.is_app(e) or e.num_args() == 0:
+            memo[eid] = e
+            return e
+        orig = e.children()
+        kids = [walk(c) for c in orig]
+        if all(k.get_id() == c.get_id() for k, c in zip(kids, orig)):
+            memo[eid] = e
+            return e
+        res = e.decl()(*kids)
+        keep.append(e)
+        keep.append(res)
+        memo[eid] = res
+        return res
+
+    return [(lbl, walk(e)) for lbl, e in labeled]  # type: ignore[misc]
+
+
+
 def check_spec_vacuity(
     func: FuncImage,
     spec: ProofSpec,
@@ -458,6 +556,8 @@ def check_spec_vacuity(
             lp_labeled = list(labeled)
             for j, flat in enumerate(_flatten_conjuncts(inv)):
                 lp_labeled.append((f"loop_inv:{lp.label}:{j}", flat))
+            if not lp.havoc_mem and entry.mem.writes:
+                lp_labeled = _reduce_loop_stores(lp_labeled)
             lp_status, lp_core = _check_sat_with_core(lp_labeled, timeout_ms, has_rodata)
             loop_statuses.append((lp.label, lp_status))
             if lp_status == "unsat":

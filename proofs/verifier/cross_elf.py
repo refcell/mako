@@ -91,8 +91,17 @@ def collect_elf_functions(jobs: int = 0) -> Tuple[Dict[str, FuncImage], int]:
     return funcs, len(tasks)
 
 
-# Functions with explicit `#ifdef __APPLE__` ABI struct-layout differences (sin_len on Darwin).
-_PLATFORM_ABI_FUNCS = frozenset(("mako_net_sockaddr_ipv4", "mako_net_sockaddr_parse"))
+# Functions with explicit `#ifdef __APPLE__` ABI/ISA-dispatch differences:
+# - sockaddr_ipv4/parse: Darwin `sin_len` struct field vs Linux `sa_family_t`.
+# - mako_{keccak_f1600,sha256_compress,sha512_compress}: `#if defined(__APPLE__) ||`
+#   `__ARM_FEATURE_SHA{2,3,512}` dispatches to `_sha3`/`_hw` vs `_scalar` (same spec).
+_PLATFORM_ABI_FUNCS = frozenset((
+    "mako_net_sockaddr_ipv4",
+    "mako_net_sockaddr_parse",
+    "mako_keccak_f1600",
+    "mako_sha256_compress",
+    "mako_sha512_compress",
+))
 
 def check_macho_elf_parity(
     macho_funcs: Dict[str, FuncImage],

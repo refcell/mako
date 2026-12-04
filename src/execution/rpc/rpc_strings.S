@@ -2,7 +2,7 @@
  * Data-only translation unit so code objects contain zero .rodata for fast Z3 verification. */
 #include "mako/abi.inc"
 
-.section __TEXT,__const
+SECTION_RODATA
 
 /* --- JSON-RPC method names (16 methods) --- */
 .globl SYM(mako_ethrpc_s_m_chain_id)

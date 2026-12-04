@@ -1349,6 +1349,68 @@ def run_soundness_suite(td: Path | None = None) -> int:
         ),
     )
     n += 1
+    # 67. Loop-invariant Store reduction in check_vacuity must resolve deep-store SAT
+    #     and still fail closed on read-after-write UNSAT contradictions.
+    def _setup_deep_stores(st: SymState) -> None:
+        from aarch64_sem import bv64 as _b64
+
+        base = _b64(0x10000000)
+        st.regions.append(MemRegion("buf", base, _b64(128), writable=True))
+        for off in range(0, 128, 8):
+            st.mem = st.mem.store(base + _b64(off), _b64(0x42 + off), 8)
+
+    from spec_api import load_le as _load_le
+
+    vr67_sat = check_spec_vacuity(
+        lp_fn,
+        ProofSpec(
+            name="bad_loop_step",
+            setup=_setup_deep_stores,
+            loops=[
+                LoopInvariant(
+                    label=lp_lbl,
+                    invariant=lambda e, s: z3.And(
+                        s.sp == e.sp - bv64(32),
+                        _load_le(s.mem, s.sp, 8) == e.regs[19],
+                        _load_le(s.mem, s.sp + bv64(8), 8) == e.regs[20],
+                        z3.ULE(s.regs[0], bv64(10)),
+                    ),
+                    variant=lambda e, s: s.regs[0],
+                    havoc_regs=(0,),
+                    havoc_sp=True,
+                )
+            ],
+        ),
+    )
+    assert (
+        vr67_sat.entry_status == "sat"
+        and vr67_sat.loop_statuses == [(lp_lbl, "sat")]
+        and not vr67_sat.issues
+    ), f"deep-store loop SAT failed: {vr67_sat}"
+    vr67_unsat = check_spec_vacuity(
+        lp_fn,
+        ProofSpec(
+            name="bad_loop_step",
+            setup=_setup_deep_stores,
+            loops=[
+                LoopInvariant(
+                    label=lp_lbl,
+                    invariant=lambda e, s: z3.And(
+                        s.sp == e.sp - bv64(32),
+                        _load_le(s.mem, s.sp, 8) == e.regs[19],
+                        _load_le(s.mem, bv64(0x10000000), 1) == z3.BitVecVal(0x99, 8),
+                    ),
+                    variant=lambda e, s: s.regs[0],
+                    havoc_regs=(0,),
+                    havoc_sp=True,
+                )
+            ],
+        ),
+    )
+    assert any(iss.kind == "loop_inv_unsat" for iss in vr67_unsat.issues), (
+        f"deep-store read-after-write contradiction missed: {vr67_unsat}"
+    )
+    n += 1
 
     return n
 
