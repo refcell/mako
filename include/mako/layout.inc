@@ -1413,4 +1413,76 @@
 #define BTXE_SET_PAYER_REFUND           32        /* u64 */
 #define BTXE_SET_SIZE                   40
 
+/* Base Genesis ChainConfig, Superchain FeeParams & Genesis Header (chain_config.S) */
+#define MAKO_CCFG_CHAIN_MAINNET         8453
+#define MAKO_CCFG_CHAIN_SEPOLIA         84532
+#define MAKO_CCFG_CHAIN_DEVNET          84538453
+#define MAKO_CCFG_CHAIN_ZERONET         763360
+#define MAKO_CCFG_L1_MAINNET            1
+#define MAKO_CCFG_L1_SEPOLIA            11155111
+#define MAKO_CCFG_L1_DEVNET             1337
+#define MAKO_CCFG_L1_ZERONET            560048
+#define MAKO_CCFG_KIND_MAINNET          0
+#define MAKO_CCFG_KIND_SEPOLIA          1
+#define MAKO_CCFG_KIND_DEVNET           2
+#define MAKO_CCFG_KIND_ZERONET          3
+#define MAKO_CCFG_KIND_COUNT            4
+#define MAKO_CCFG_FLAG_HAS_SIGNER       1
+#define MAKO_CCFG_FLAG_HAS_BERYL_ADMIN  2
+#define MAKO_CCFG_FLAG_ECOTONE_GEN      4
+#define MAKO_CCFG_FLAG_ISTHMUS_GEN      8
+#define MAKO_CCFG_FLAG_JOVIAN_GEN       16
+#define MAKO_CCFG_GEN_BASE_FEE          1000000000
+
+/* MakoChainCfg (160 bytes): Base ChainConfig parameters across all 4 networks */
+#define CCFG_CHAIN_ID                   0         /* u64 */
+#define CCFG_L1_CHAIN_ID                8         /* u64 */
+#define CCFG_GENESIS_KIND               16        /* u64: MAKO_CCFG_KIND_* */
+#define CCFG_BLOCK_TIME                 24        /* u64: seconds */
+#define CCFG_SEQ_WINDOW                 32        /* u64 */
+#define CCFG_MAX_SEQ_DRIFT              40        /* u64 */
+#define CCFG_CHAN_TIMEOUT               48        /* u64 */
+#define CCFG_ELASTICITY                 56        /* u64 */
+#define CCFG_DENOM                      64        /* u64 */
+#define CCFG_DENOM_CANYON               72        /* u64 */
+#define CCFG_GEN_L1_NUM                 80        /* u64 */
+#define CCFG_GEN_L2_NUM                 88        /* u64 */
+#define CCFG_GEN_L2_TIME                96        /* u64 */
+#define CCFG_GEN_GAS_LIMIT              104       /* u64 */
+#define CCFG_PRUNE_LIMIT                112       /* u64 */
+#define CCFG_FLAGS                      120       /* u64: MAKO_CCFG_FLAG_* */
+#define CCFG_GEN_OVERHEAD               128       /* u64 */
+#define CCFG_GEN_SCALAR_LO              136       /* u64 */
+#define CCFG_GEN_SCALAR_VER             144       /* u64: 0=Bedrock, 1=Ecotone */
+#define CCFG_GEN_BASE_FEE               152       /* u64 */
+#define CCFG_SIZE                       160
+
+/* MakoFeeParams (32 bytes): Superchain EIP-1559 BaseFeeParams / FeeInfo */
+#define MAKO_CCFG_FP_HAS_ELAST          1
+#define MAKO_CCFG_FP_HAS_DENOM          2
+#define MAKO_CCFG_FP_HAS_CANYON         4
+#define CCFG_FP_DENOM                   0         /* u64: max_change_denominator */
+#define CCFG_FP_ELAST                   8         /* u64: elasticity_multiplier */
+#define CCFG_FP_DENOM_CANYON            16        /* u64: Canyon denominator */
+#define CCFG_FP_FLAGS                   24        /* u64: MAKO_CCFG_FP_HAS_* */
+#define CCFG_FP_SIZE                    32
+
+/* MakoGenHdrSpec (144 bytes): canonical Base genesis block-header builder/validator spec */
+#define MAKO_GHDR_HAS_BASE_FEE          1
+#define MAKO_GHDR_CANYON                2
+#define MAKO_GHDR_ECOTONE               4
+#define MAKO_GHDR_ISTHMUS               8
+#define MAKO_GHDR_JOVIAN                16
+#define MAKO_GHDR_HAS_PASSER            32
+#define GHDR_TIMESTAMP                  0         /* u64 */
+#define GHDR_GAS_LIMIT                  8         /* u64 */
+#define GHDR_BASE_FEE                   16        /* u64 */
+#define GHDR_FLAGS                      24        /* u64: MAKO_GHDR_* */
+#define GHDR_EXTRA_PTR                  32        /* const u8 * */
+#define GHDR_EXTRA_LEN                  40        /* u64 */
+#define GHDR_COINBASE                   48        /* u8[20] (+4 pad) */
+#define GHDR_STATE_ROOT                 72        /* u8[32] */
+#define GHDR_PASSER_ROOT                104       /* u8[32] (Isthmus L2ToL1MessagePasser root) */
+#define GHDR_SIZE                       144
+
 #endif /* MAKO_LAYOUT_INC */
