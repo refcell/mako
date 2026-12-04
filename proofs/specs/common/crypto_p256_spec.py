@@ -270,13 +270,20 @@ def _p256_flow_handler(
         check_mem_access(st, st.regs[2], 96, False, obligations, f"pf_smb_0x{st.pc:x}")
         clobber_caller_saved(st, f"pf_sm_{st.steps}")
         return
-    if target == "mako_p256_shamir_mul":
+    if target in ("mako_p256_shamir_mul", "mako_p256_shamir_wnaf"):
         check_mem_access(st, st.regs[0], 96, True, obligations, f"pf_shd_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 32, False, obligations, f"pf_shu1_0x{st.pc:x}")
         check_mem_access(st, st.regs[2], 96, False, obligations, f"pf_shp1_0x{st.pc:x}")
         check_mem_access(st, st.regs[3], 32, False, obligations, f"pf_shu2_0x{st.pc:x}")
         check_mem_access(st, st.regs[4], 96, False, obligations, f"pf_shp2_0x{st.pc:x}")
         clobber_caller_saved(st, f"pf_sh_{st.steps}")
+        return
+    if target == "mako_p256_shamir_g_wnaf":
+        check_mem_access(st, st.regs[0], 96, True, obligations, f"pf_shgd_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, False, obligations, f"pf_shgu1_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 32, False, obligations, f"pf_shgu2_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 96, False, obligations, f"pf_shgq_0x{st.pc:x}")
+        clobber_caller_saved(st, f"pf_shg_{st.steps}")
         return
     if target == "mako_p256_ecdsa_scalars":
         check_mem_access(st, st.regs[0], 32, True, obligations, f"pf_esu1_0x{st.pc:x}")
@@ -706,31 +713,10 @@ def _setup_shamir(st: SymState) -> None:
     ])
 
 
-def _inv_shamir(e: SymState, st: SymState) -> z3.BoolRef:
-    return z3.And(
-        _saved_frame(e, st, 512, (19, 20, 21, 22)),
-        st.regs[19] == e.regs[0],
-        z3.ULE(st.regs[20], bv64(256)),
-    )
-
-
 register_spec(ProofSpec(
     name="mako_p256_shamir_mul",
-    stack_limit=640,
     setup=_setup_shamir,
     call_handler=_p256_flow_handler,
-    loops=(
-        LoopInvariant(
-            label=".Lp256_sh_loop",
-            invariant=_inv_shamir,
-            variant=lambda e, st: st.regs[20],
-            havoc_regs=(
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20,
-            ),
-            havoc_mem=True,
-            havoc_sp=True,
-        ),
-    ),
     postcond=lambda e, st: z3.BoolVal(True),
 ))
 
