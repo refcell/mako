@@ -983,4 +983,76 @@
 #define SSZENV_TX_COUNT                 40       /* u64 */
 #define SSZENV_SIZE                     48
 
+/* ============================================================================
+ * Base Precompile ABI Dispatch, Selectors, Errors & Event Topics (precompile_abi.S)
+ * ============================================================================ */
+
+#define MAKO_PABI_CALLDATA_WORD_GAS     6        /* G_SHA3WORD (Nonce / Activation) */
+#define MAKO_PABI_OUTPUT_WORD_GAS       3        /* W_copy (TransactionContext) */
+
+/* IActivationRegistry function selector IDs */
+#define MAKO_PABI_ACT_IS_ACTIVATED      0        /* isActivated(bytes32) */
+#define MAKO_PABI_ACT_CHECK_ACTIVATED   1        /* checkActivated(bytes32) */
+#define MAKO_PABI_ACT_ADMIN             2        /* admin() */
+#define MAKO_PABI_ACT_SET_ADMIN         3        /* setAdmin(address) */
+#define MAKO_PABI_ACT_ACTIVATE          4        /* activate(bytes32) */
+#define MAKO_PABI_ACT_DEACTIVATE        5        /* deactivate(bytes32) */
+
+/* ITransactionContext function selector IDs */
+#define MAKO_PABI_TXCTX_SENDER          0        /* getTransactionSender() */
+#define MAKO_PABI_TXCTX_PAYER           1        /* getTransactionPayer() */
+#define MAKO_PABI_TXCTX_SENDER_ACTOR    2        /* getTransactionSenderActorId() */
+
+/* INonceManager function selector IDs */
+#define MAKO_PABI_NONCE_GET             0        /* getNonce(address,uint256) */
+
+/* BasePrecompileError kinds */
+#define MAKO_PABI_ERRKIND_PANIC         0
+#define MAKO_PABI_ERRKIND_OUT_OF_GAS    1
+#define MAKO_PABI_ERRKIND_UNKNOWN_SEL   2
+#define MAKO_PABI_ERRKIND_ABI_DECODE    3
+#define MAKO_PABI_ERRKIND_SLOT_OVERFLOW 4
+#define MAKO_PABI_ERRKIND_STATIC_CALL   5
+#define MAKO_PABI_ERRKIND_REVERT        6
+#define MAKO_PABI_ERRKIND_FATAL         7
+
+/* Precompile ABI custom & standard error IDs (mako_pabi_error_selector) */
+#define MAKO_PABI_ERR_UNAUTHORIZED      0
+#define MAKO_PABI_ERR_ALREADY_ACT       1
+#define MAKO_PABI_ERR_NOT_ACT           2
+#define MAKO_PABI_ERR_DELEGATECALL      3
+#define MAKO_PABI_ERR_STATICCALL        4
+#define MAKO_PABI_ERR_ADMIN_DISABLED    5
+#define MAKO_PABI_ERR_ZERO_ADMIN        6
+#define MAKO_PABI_ERR_NONPAYABLE        7
+#define MAKO_PABI_ERR_PROTO_NONCE       8
+#define MAKO_PABI_ERR_BAD_NONCE_KEY     9
+#define MAKO_PABI_ERR_BAD_REPLAY_ID     10
+#define MAKO_PABI_ERR_NONCE_OVF         11
+#define MAKO_PABI_ERR_BAD_EXPIRY        12
+#define MAKO_PABI_ERR_EXP_REPLAY        13
+#define MAKO_PABI_ERR_EXP_SET_FULL      14
+#define MAKO_PABI_ERR_PANIC             15
+#define MAKO_PABI_ERR_STRING            16
+#define MAKO_PABI_ERR_COUNT             17
+
+/* IActivationRegistry event topic IDs (mako_pabi_event_topic) */
+#define MAKO_PABI_EVT_FEATURE_ACT       0
+#define MAKO_PABI_EVT_FEATURE_DEACT     1
+#define MAKO_PABI_EVT_ADMIN_CHANGED     2
+#define MAKO_PABI_EVT_COUNT             3
+
+/* Precompile call guard & ActivationRegistry mutation check outcomes */
+#define MAKO_PABI_GUARD_OK              0
+#define MAKO_PABI_GUARD_DELEGATECALL    1
+#define MAKO_PABI_GUARD_NONPAYABLE      2
+
+#define MAKO_PABI_ACT_ERR_OK            0
+#define MAKO_PABI_ACT_ERR_STATIC        1
+#define MAKO_PABI_ACT_ERR_ADMIN_DISABLED 2
+#define MAKO_PABI_ACT_ERR_ZERO_ADMIN    3
+#define MAKO_PABI_ACT_ERR_UNAUTH        4
+#define MAKO_PABI_ACT_ERR_ALREADY       5
+#define MAKO_PABI_ACT_ERR_NOT_ACT       6
+
 #endif /* MAKO_LAYOUT_INC */
