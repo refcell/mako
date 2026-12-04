@@ -124,6 +124,8 @@ FN_BEGIN mako_evm_child_read_result
     subs    x2, x20, x3
     csel    x2, xzr, x2, lo                  // gas_used
     ldr     x3, [x19, #EVM_F_GAS_REFUND]
+    cmp     x1, #EVM_STATUS_REVERT
+    csel    x3, xzr, x3, hs                  // reverted/failed child contributes 0 refund
     mov     x4, x22                          // out_len
     mov     x5, x21
     ldp     x21, x22, [sp, #32]
@@ -690,6 +692,8 @@ FN_BEGIN mako_evm_host_transfer
     bl      SYM(mako_u256_cmp)
     cmp     x0, #0
     b.lt    .Lht_udf
+    cmp     x23, x24
+    b.eq    .Lht_ok                          // self-transfer or CALLCODE balance check: no-op
 
     /* Journal old balances before mutating. */
     ldr     x4, [x19, #EVM_ST_ACCTS_PTR]
@@ -1141,10 +1145,12 @@ FN_BEGIN mako_evm_host_call
     bl      SYM(mako_evm_journal_checkpoint)
     mov     x22, x0
     ldr     x3, [x20, #EVM_CP_KIND]
-    cbnz    x3, .Lhc_chk_pc
+    cmp     x3, #EVM_CALL_KIND_CALLCODE
+    b.hi    .Lhc_chk_pc
     mov     x0, x19
     ldr     x1, [x19, #EVM_H_CUR_ADDR]
     add     x2, x20, #EVM_CP_TARGET
+    csel    x2, x1, x2, eq                   // CALLCODE checks cur_addr >= val without moving ETH
     add     x3, x20, #EVM_CP_VALUE
     bl      SYM(mako_evm_host_transfer)
     cbnz    x0, .Lhc_transfer_fail
@@ -1285,7 +1291,16 @@ FN_BEGIN mako_evm_host_create_finish_deploy
     mov     x22, x3                          // new_addr
     mov     x23, x4                          // code_dst
     mov     x24, x5                          // res_out
+    ldr     x2, [x24, #EVM_CRES_STATUS]
+    cmp     x2, #EVM_STATUS_RETURN
+    b.eq    .Lcfd_has_out
+    mov     x0, x24
+    bl      SYM(mako_evm_call_res_clear_out)
+    mov     x1, #0
+    b       .Lcfd_save_len
+.Lcfd_has_out:
     ldr     x1, [x24, #EVM_CRES_OUT_LEN]
+.Lcfd_save_len:
     str     x1, [sp, #64]                    // deployed_len
     mov     x0, x23
     bl      SYM(mako_evm_validate_deployed_code)
@@ -1296,11 +1311,18 @@ FN_BEGIN mako_evm_host_create_finish_deploy
     add     x2, x2, x1                       // 25 * len
     lsl     x2, x2, #3                       // 200 * len (shift-add, zero multiplier!)
     ldr     x3, [x24, #EVM_CRES_GAS_USED]
-    add     x3, x3, x2
+    adds    x3, x3, x2
+    b.cs    .Lcfd_oog
     ldr     x4, [x20, #EVM_CR_GAS]
     cmp     x3, x4
     b.hi    .Lcfd_oog
     str     x3, [sp, #72]                    // save updated gas_used on stack
+    ldr     x5, [x19, #EVM_H_CODE_OFF]
+    ldr     x6, [x19, #EVM_H_CODE_CAP]
+    adds    x5, x5, x1
+    b.cs    .Lcfd_oog
+    cmp     x5, x6
+    b.hi    .Lcfd_oog
     add     x0, x24, #EVM_CRES_CREATED_ADDR
     mov     x1, x22
     mov     x2, #ADDR_SIZE
@@ -1384,6 +1406,29 @@ FN_BEGIN mako_evm_host_create_build_spec
     ret
 FN_END mako_evm_host_create_build_spec
 
+/* void mako_evm_host_create_copy_revert(
+ *     const EvmCreateParams *p, const u8 *src, const EvmCallResult *res).
+ * Per EIP-211: copies revert returndata from child staging buffer into parent out_ptr. */
+FN_BEGIN mako_evm_host_create_copy_revert
+    ldr     x3, [x2, #EVM_CRES_STATUS]
+    cmp     x3, #EVM_STATUS_REVERT
+    b.ne    .Lccr_ret
+    ldr     x3, [x2, #EVM_CRES_OUT_LEN]
+    cbz     x3, .Lccr_ret
+    ldp     x4, x5, [x0, #EVM_CR_OUT_PTR]    // x4=out_ptr, x5=out_cap
+    cbz     x4, .Lccr_ret
+    cbz     x5, .Lccr_ret
+    cmp     x3, x5
+    csel    x2, x3, x5, lo                   // copy_len = min(out_len, out_cap)
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    mov     x0, x4                           // dst = p->out_ptr (x1 = src)
+    bl      SYM(mako_bytes_copy)
+    ldp     x29, x30, [sp], #16
+.Lccr_ret:
+    ret
+FN_END mako_evm_host_create_copy_revert
+
 /* i64 mako_evm_host_create(EvmHost *host, const EvmCreateParams *p, EvmCallResult *res_out). */
 FN_BEGIN mako_evm_host_create
     stp     x29, x30, [sp, #-288]!
@@ -1437,12 +1482,7 @@ FN_BEGIN mako_evm_host_create
     cbnz    x0, .Lhcr_done
     ldr     x2, [x21, #EVM_CRES_STATUS]
     cmp     x2, #EVM_STATUS_SELFDESTRUCT
-    b.hi    .Lhcr_revert_child
-    cmp     x2, #EVM_STATUS_RETURN
-    b.eq    .Lhcr_deploy
-    mov     x0, x21
-    bl      SYM(mako_evm_call_res_clear_out)
-.Lhcr_deploy:
+    b.hi    .Lhcr_child_fail
     mov     x0, x19
     mov     x1, x20
     mov     x2, x23
@@ -1456,6 +1496,12 @@ FN_BEGIN mako_evm_host_create
     mov     x1, #EVM_STATUS_OUT_OF_GAS
     ldr     x2, [x20, #EVM_CR_GAS]
     bl      SYM(mako_evm_call_res_fail)
+    b       .Lhcr_revert_child
+.Lhcr_child_fail:
+    mov     x0, x20
+    ldr     x1, [sp, #(64 + EVM_CS_OUT_PTR)]
+    mov     x2, x21
+    bl      SYM(mako_evm_host_create_copy_revert)
 .Lhcr_revert_child:
     mov     x0, x22
     ldr     x1, [sp, #264]

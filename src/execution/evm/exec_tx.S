@@ -528,10 +528,19 @@ FN_BEGIN mako_evm_auth_check_and_install
     bl      SYM(mako_evm_eip7702_parse)
     cbz     x0, .Laci_skip
 .Laci_go:
-    ldr     x4, [x20, #EVM_AE_FLAGS]
-    tst     x4, #EVM_AF_EXISTS
+    /* EIP-161/7702 non-empty check: balance != 0 || nonce != 0 || code_len != 0. */
+    ldp     x4, x5, [x20, #EVM_AE_BALANCE]
+    ldp     x6, x7, [x20, #(EVM_AE_BALANCE + 16)]
+    orr     x4, x4, x5
+    orr     x4, x4, x6
+    orr     x4, x4, x7
+    ldr     x5, [x20, #EVM_AE_NONCE]
+    ldr     x6, [x20, #EVM_AE_CODE_LEN]
+    orr     x4, x4, x5
+    orr     x4, x4, x6
+    cmp     x4, #0
     mov     x5, #(EVM_GAS_EIP7702_EMPTY - EVM_GAS_EIP7702_AUTH)
-    csel    x5, x5, xzr, ne                  // add_refund
+    csel    x5, x5, xzr, ne                  // add_refund = 12500 iff account non-empty
     mov     x0, x19
     mov     x1, x20
     add     x2, x21, #AUTH_ADDR
@@ -993,6 +1002,8 @@ FN_BEGIN mako_evm_tx_check_sender
     ldr     x6, [x20, #EVM_TXR_NONCE]
     cmp     x5, x6
     b.ne    .Lcs_inv
+    cmp     x6, #-1
+    b.eq    .Lcs_inv                         // EIP-2681: tx nonce must be < 2^64 - 1
     ldp     x0, x1, [x19, #EVM_AE_CODE_PTR]
     cbz     x1, .Lcs_bal
     add     x2, sp, #80
@@ -1239,6 +1250,8 @@ FN_BEGIN mako_evm_tx_dispatch_top
     bl      SYM(mako_evm_u256_copy)
     ldp     x4, x5, [x20, #EVM_TXR_DATA_PTR]
     stp     x4, x5, [sp, #(64 + EVM_CR_INIT_PTR)]
+    ldp     x4, x5, [x20, #EVM_TXR_OUT_PTR]
+    stp     x4, x5, [sp, #(64 + EVM_CR_OUT_PTR)]
     ldr     x4, [x20, #EVM_TXR_SPEC_ID]
     str     x4, [sp, #(64 + EVM_CR_SPEC_ID)]
     mov     x0, x19

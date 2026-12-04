@@ -281,6 +281,27 @@ def _call_ops_handler(
         check_mem_access(st, st.regs[1], 128, True, obligations, f"cfp_p_0x{st.pc:x}")
         clobber_caller_saved(st, f"cfp_{st.steps}")
         return
+    if target == "mako_evm_eip7702_parse":
+        check_mem_access(st, st.regs[2], 20, True, obligations, f"e7702_0x{st.pc:x}")
+        clobber_caller_saved(st, f"e7702_{st.steps}")
+        b = z3.BitVec(f"e7702_b_{st.steps}", 64)
+        st.path_conds.append(z3.Or(b == bv64(0), b == bv64(1)))
+        st.regs[0] = b
+        return
+    if target == "mako_evm_call_charge_target":
+        check_mem_access(st, st.regs[0], EVM_FRAME_SIZE, True, obligations, f"cct_f_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 20, False, obligations, f"cct_t_0x{st.pc:x}")
+        clobber_caller_saved(st, f"cct_{st.steps}")
+        ret = z3.BitVec(f"cct_r_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(
+                ret == bv64(MAKO_OK),
+                ret == bv64(MAKO_ERR_OUT_OF_GAS),
+                ret == bv64(MAKO_ERR_BOUNDS),
+            )
+        )
+        st.regs[0] = ret
+        return
     if target in ("mako_evm_call_finish", "mako_evm_create_finish"):
         check_mem_access(st, st.regs[0], EVM_FRAME_SIZE, True, obligations, f"fin_f_0x{st.pc:x}")
         check_mem_access(
@@ -384,6 +405,23 @@ register_spec(ProofSpec(
         MemRegion("off_out", st.regs[1], bv64(8), writable=True),
         MemRegion("sz_out", st.regs[2], bv64(8), writable=True),
     ]),
+    call_handler=_call_ops_handler,
+    postcond=_post_call_ret,
+))
+
+def _setup_cct(st: SymState) -> None:
+    _setup_frame_hvt(st)
+    st.regions.append(MemRegion("target", st.regs[2], bv64(20), writable=False))
+
+
+register_spec(ProofSpec(
+    name="mako_evm_call_charge_target",
+    setup=_setup_cct,
+    precond=lambda st: z3.And(
+        _pre_frame_hvt(st),
+        _disjoint(st.regs[0], EVM_FRAME_SIZE, st.regs[2], 20),
+        _disjoint(st.sym_addrs["hvt"], EVM_HVT_SIZE, st.regs[2], 20),
+    ),
     call_handler=_call_ops_handler,
     postcond=_post_call_ret,
 ))

@@ -14,7 +14,7 @@ EVM_AE_SIZE = 128
 EVM_ACCT_INFO_SIZE = 80
 EVM_SD_INFO_SIZE = 32
 EVM_CALL_PARAMS_SIZE = 128
-EVM_CREATE_PARAMS_SIZE = 112
+EVM_CREATE_PARAMS_SIZE = 128
 EVM_CALL_RESULT_SIZE = 64
 EVM_CS_TOTAL_SIZE = 160
 EVM_CHILD_ARENA_STRIDE = 49664
@@ -168,6 +168,7 @@ def _host_call_handler(
         "mako_evm_host_create_derive",
         "mako_evm_host_create_build_spec",
         "mako_evm_acct_bump_nonce",
+        "mako_evm_host_create_copy_revert",
     ):
         clobber_caller_saved(st, f"hhlp_{st.steps}")
         return
@@ -551,6 +552,11 @@ register_spec(ProofSpec(
         st.regs[0], bv64(EVM_FRAME_SIZE), st.regs[4], bv64(EVM_CALL_RESULT_SIZE)
     ),
     call_handler=_host_call_handler,
+    postcond=lambda e, r: r.mem.load(e.regs[4] + bv64(16), 8) == z3.If(
+        z3.UGE(e.mem.load(e.regs[0] + bv64(192), 8), bv64(4)),
+        bv64(0),
+        e.mem.load(e.regs[0] + bv64(56), 8),
+    ),
 ))
 
 register_spec(ProofSpec(
@@ -741,5 +747,14 @@ register_spec(ProofSpec(
         _disjoint(st.sym_addrs["s"], bv64(EVM_STATE_SIZE), st.regs[5], bv64(EVM_CALL_RESULT_SIZE)),
         _disjoint(st.regs[1], bv64(EVM_CREATE_PARAMS_SIZE), st.regs[5], bv64(EVM_CALL_RESULT_SIZE)),
     ),
+    call_handler=_host_call_handler,
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_host_create_copy_revert",
+    setup=lambda st: st.regions.extend([
+        MemRegion("p", st.regs[0], bv64(EVM_CREATE_PARAMS_SIZE), writable=False),
+        MemRegion("res", st.regs[2], bv64(EVM_CALL_RESULT_SIZE), writable=False),
+    ]),
     call_handler=_host_call_handler,
 ))

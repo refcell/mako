@@ -396,48 +396,97 @@ FN_BEGIN mako_evm_call_fill_params
     ret
 FN_END mako_evm_call_fill_params
 
+/* i64 mako_evm_call_charge_target(
+ *     EvmFrame *frame, u64 kind, const u8 target[20], u64 has_value) -> MAKO_OK or error.
+ * Loads target, charges EIP-2929/161 extra gas, and on Isthmus+ warms/charges EIP-7702 delegate. */
+FN_BEGIN mako_evm_call_charge_target
+    stp     x29, x30, [sp, #-160]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, xzr, [sp, #32]
+    mov     x19, x0                          // frame
+    mov     x20, x1                          // kind
+    mov     x21, x3                          // has_value
+    /* acct(80B)=[sp,#48..127], del_addr(20B)=[sp,#128..147], del_cold=[sp,#152] */
+    stp     xzr, xzr, [sp, #(48 + EVM_AI_CODE_PTR)]
+    ldr     x9, [x19, #EVM_F_HOST_VT]
+    ldr     x0, [x19, #EVM_F_HOST_CTX]
+    mov     x1, x2                           // target
+    add     x2, sp, #48                      // acct_out
+    ldr     x10, [x9, #EVM_HVT_ACCOUNT_LOAD]
+    blr     x10
+    cbnz    x0, .Lcct_done
+    mov     x0, x20
+    ldr     x1, [sp, #(48 + EVM_AI_IS_COLD)]
+    mov     x2, x21
+    ldr     x3, [sp, #(48 + EVM_AI_IS_EMPTY)]
+    bl      SYM(mako_evm_call_gas_extra)
+    mov     x1, x0
+    mov     x0, x19
+    bl      SYM(mako_evm_gas_charge)
+    cbnz    x0, .Lcct_done
+    ldr     x2, [x19, #EVM_F_SPEC_ID]
+    cmp     x2, #EVM_SPEC_ISTHMUS
+    b.lo    .Lcct_ok
+    ldp     x0, x1, [sp, #(48 + EVM_AI_CODE_PTR)]
+    add     x2, sp, #128                     // del_addr
+    bl      SYM(mako_evm_eip7702_parse)
+    cbz     x0, .Lcct_ok
+    ldr     x9, [x19, #EVM_F_HOST_VT]
+    ldr     x0, [x19, #EVM_F_HOST_CTX]
+    add     x1, sp, #128                     // del_addr
+    add     x2, sp, #152                     // del_cold_out
+    ldr     x10, [x9, #EVM_HVT_WARM_ACCOUNT]
+    blr     x10
+    cbnz    x0, .Lcct_done
+    ldr     x2, [sp, #152]
+    mov     x1, #EVM_GAS_WARM_ACCESS
+    mov     x3, #EVM_GAS_COLD_ACCOUNT
+    cmp     x2, #0
+    csel    x1, x3, x1, ne
+    mov     x0, x19
+    bl      SYM(mako_evm_gas_charge)
+    b       .Lcct_done
+.Lcct_ok:
+    mov     x0, #MAKO_OK
+.Lcct_done:
+    ldp     x21, xzr, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #160
+    ret
+FN_END mako_evm_call_charge_target
+
 /* i64 mako_evm_op_call(EvmFrame *frame, u64 kind) -> MAKO_OK or error.
  * Executes CALL (0), CALLCODE (1), DELEGATECALL (2), STATICCALL (3). */
 FN_BEGIN mako_evm_op_call
     cmp     x1, #EVM_CALL_KIND_STATIC
     b.hi    .Lcl_bad_kind
 
-    stp     x29, x30, [sp, #-384]!
+    stp     x29, x30, [sp, #-304]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
     stp     x23, xzr, [sp, #48]
     mov     x19, x0
     mov     x20, x1
-    /* params=[sp,#64..191], acct=[sp,#192..271], res=[sp,#272..335], meta[5]=[sp,#336..375] */
+    /* params=[sp,#64..191], res=[sp,#192..255], meta[5]=[sp,#256..295] */
 
     add     x2, sp, #64
-    add     x3, sp, #336
+    add     x3, sp, #256
     bl      SYM(mako_evm_call_prepare)
     cbnz    x0, .Lcl_done
 
-    ldr     x21, [sp, #344]                  // has_value
-    ldr     x9, [x19, #EVM_F_HOST_VT]
-    ldr     x0, [x19, #EVM_F_HOST_CTX]
-    add     x1, sp, #(64 + EVM_CP_TARGET)
-    add     x2, sp, #192
-    ldr     x10, [x9, #EVM_HVT_ACCOUNT_LOAD]
-    blr     x10
-    cbnz    x0, .Lcl_done
-
-    mov     x0, x20
-    ldr     x1, [sp, #(192 + EVM_AI_IS_COLD)]
-    mov     x2, x21
-    ldr     x3, [sp, #(192 + EVM_AI_IS_EMPTY)]
-    bl      SYM(mako_evm_call_gas_extra)
-    mov     x1, x0
+    ldr     x21, [sp, #264]                  // has_value
     mov     x0, x19
-    bl      SYM(mako_evm_gas_charge)
+    mov     x1, x20
+    add     x2, sp, #(64 + EVM_CP_TARGET)
+    mov     x3, x21
+    bl      SYM(mako_evm_call_charge_target)
     cbnz    x0, .Lcl_done
 
     ldr     x0, [x19, #EVM_F_GAS_REM]
     bl      SYM(mako_evm_gas_call_cap)
-    ldr     x2, [sp, #336]                   // req_gas_sat
+    ldr     x2, [sp, #256]                   // req_gas_sat
     cmp     x2, x0
     csel    x22, x2, x0, lo
 
@@ -460,26 +509,31 @@ FN_BEGIN mako_evm_op_call
     add     x1, sp, #64
     mov     x2, x20
     mov     x3, x23
-    ldr     x4, [sp, #352]
+    ldr     x4, [sp, #272]
     bl      SYM(mako_evm_call_fill_params)
 
     ldr     x9, [x19, #EVM_F_HOST_VT]
     ldr     x0, [x19, #EVM_F_HOST_CTX]
     add     x1, sp, #64
-    add     x2, sp, #272
+    add     x2, sp, #192
     ldr     x10, [x9, #EVM_HVT_CALL]
     blr     x10
     cbnz    x0, .Lcl_done
 
     mov     x0, x19
-    add     x1, sp, #272
+    add     x1, sp, #192
     mov     x2, x23
-    ldr     x3, [sp, #360]                   // ret_off
-    ldr     x4, [sp, #368]                   // ret_sz
+    ldr     x3, [sp, #280]                   // ret_off
+    ldr     x4, [sp, #288]                   // ret_sz
     bl      SYM(mako_evm_call_finish)
     b       .Lcl_done
 
 .Lcl_depth_fail:
+    cbz     x21, .Lcl_df_clr
+    mov     x0, x19
+    mov     x1, #EVM_GAS_CALL_STIPEND
+    bl      SYM(mako_evm_frame_add_gas)
+.Lcl_df_clr:
     mov     x0, x19
     mov     x1, #0
     bl      SYM(mako_evm_frame_set_rd_len)
@@ -490,7 +544,7 @@ FN_BEGIN mako_evm_op_call
     ldp     x23, xzr, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #384
+    ldp     x29, x30, [sp], #304
     ret
 .Lcl_bad_kind:
     mov     x0, #MAKO_ERR_INVALID
@@ -686,7 +740,7 @@ FN_BEGIN mako_evm_create_pop_args
 FN_END mako_evm_create_pop_args
 
 FN_BEGIN mako_evm_op_create
-    stp     x29, x30, [sp, #-240]!
+    stp     x29, x30, [sp, #-256]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
@@ -702,7 +756,7 @@ FN_BEGIN mako_evm_op_create
     mov     x0, x19
     mov     x1, x20
     add     x2, sp, #48
-    add     x3, sp, #224
+    add     x3, sp, #240
     bl      SYM(mako_evm_create_pop_args)
     cbnz    x0, .Lcr_done
     ldr     x2, [x19, #EVM_F_DEPTH]
@@ -718,22 +772,25 @@ FN_BEGIN mako_evm_op_create
     str     x20, [sp, #(48 + EVM_CR_IS_CREATE2)]
     str     x22, [sp, #(48 + EVM_CR_GAS)]
     ldr     x2, [x19, #EVM_F_MEM_PTR]
-    ldp     x3, x21, [sp, #224]
+    ldp     x3, x21, [sp, #240]
     add     x2, x2, x3
     stp     x2, x21, [sp, #(48 + EVM_CR_INIT_PTR)]
     ldr     x2, [x19, #EVM_F_DEPTH]
     add     x2, x2, #1
     ldr     x3, [x19, #EVM_F_SPEC_ID]
     stp     x2, x3, [sp, #(48 + EVM_CR_DEPTH)]
+    ldr     x2, [x19, #EVM_F_RD_PTR]
+    ldr     x3, [x19, #EVM_F_RD_CAP]
+    stp     x2, x3, [sp, #(48 + EVM_CR_OUT_PTR)]
     ldr     x9, [x19, #EVM_F_HOST_VT]
     ldr     x0, [x19, #EVM_F_HOST_CTX]
     add     x1, sp, #48
-    add     x2, sp, #160
+    add     x2, sp, #176
     ldr     x10, [x9, #EVM_HVT_CREATE]
     blr     x10
     cbnz    x0, .Lcr_done
     mov     x0, x19
-    add     x1, sp, #160
+    add     x1, sp, #176
     mov     x2, x22
     bl      SYM(mako_evm_create_finish)
     b       .Lcr_done
@@ -753,7 +810,7 @@ FN_BEGIN mako_evm_op_create
 .Lcr_done:
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #240
+    ldp     x29, x30, [sp], #256
     ret
 FN_END mako_evm_op_create
 

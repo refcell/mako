@@ -289,6 +289,48 @@ ht_code_log_emitter:
     .byte 0x5B,0x60,0x44,0x60,0x43,0x60,0x42,0x60,0x41,0x60,0x00,0x60,0x00,0xA4
     .byte 0x60,0x00,0x60,0x00,0xFD                          // 51..69 (0x33) -> total 70 bytes
 
+/* Phase 5A bytecodes. */
+/* 5a-1. Reverting initcode (17 bytes): MSTORE(0, 0xDEADBEEFCAFEBABE); REVERT(24, 8). */
+ht_p5_init_rev8:
+    .byte 0x67,0xDE,0xAD,0xBE,0xEF,0xCA,0xFE,0xBA,0xBE
+    .byte 0x60,0x00,0x52,0x60,0x08,0x60,0x18,0xFD
+
+/* 5a-1. Parent CREATE revert probe (30 bytes): returns created(32B)||rdsz(32B)||rd(8B). */
+ht_p5_parent_cr_rev:
+    .byte 0x36,0x60,0x00,0x60,0x00,0x37
+    .byte 0x36,0x60,0x00,0x60,0x00,0xF0
+    .byte 0x60,0x00,0x52,0x3D,0x60,0x20,0x52
+    .byte 0x3D,0x60,0x00,0x60,0x40,0x3E,0x60,0x48,0x60,0x00,0xF3
+
+/* 5a-2. SSTORE clear + REVERT (10 bytes): SSTORE(1, 0); REVERT(0, 0). */
+ht_p5_sstore_rev:
+    .byte 0x60,0x00,0x60,0x01,0x55,0x60,0x00,0x60,0x00,0xFD
+
+/* 5a-3. CALLCODE target (14 bytes): SSTORE(0, 0x42); return CALLVALUE(32B). */
+ht_p5_cc_target:
+    .byte 0x60,0x42,0x60,0x00,0x55,0x34,0x60,0x00,0x52,0x60,0x20,0x60,0x00,0xF3
+
+/* 5a-3. CALLCODE caller (26 bytes): CALLCODE(50000, cd[0], cd[32]), returns (ok, ret32). */
+ht_p5_cc_caller:
+    .byte 0x60,0x20,0x60,0x20,0x60,0x00,0x60,0x00
+    .byte 0x60,0x20,0x35,0x60,0x00,0x35,0x61,0xC3,0x50,0xF2
+    .byte 0x60,0x00,0x52,0x60,0x40,0x60,0x00,0xF3
+
+/* 5a-4. EIP-7702 delegate gas probe (51 bytes): two STATICCALLs to cd[0], returns (g1, g2). */
+ht_p5_del_probe:
+    .byte 0x5A,0x60,0x00,0x60,0x00,0x60,0x00,0x60,0x00,0x60,0x00,0x35,0x61,0x4E,0x20,0xFA,0x50
+    .byte 0x5A,0x90,0x03,0x60,0x00,0x52
+    .byte 0x5A,0x60,0x00,0x60,0x00,0x60,0x00,0x60,0x00,0x60,0x00,0x35,0x61,0x4E,0x20,0xFA,0x50
+    .byte 0x5A,0x90,0x03,0x60,0x20,0x52,0x60,0x40,0x60,0x00,0xF3
+
+ht_p5_stop_1b:
+    .byte 0x00
+
+ht_p5_exp_rev8:
+    .byte 0xDE,0xAD,0xBE,0xEF,0xCA,0xFE,0xBA,0xBE
+ht_p5_init_ret8:
+    .byte 0x60,0x08,0x60,0x00,0xF3
+
 .text
 
 /* ============================================================================
@@ -1846,3 +1888,613 @@ FN_BEGIN mako_test_evm_block_differential_gas_bloom_receipts
     ldp     x29, x30, [sp], #80
     ret
 FN_END mako_test_evm_block_differential_gas_bloom_receipts
+
+/* ============================================================================
+ * TEST 5A-A: CREATE/CREATE2 REVERT EIP-211 returndata & reverted SSTORE 0 refund
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5a_create_revert_and_refund
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+
+    /* --- 5A-1a: Nested CREATE REVERT EIP-211 returndata bytes --- */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32                    // 4,294,967,296 wei
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_p5_parent_cr_rev)
+    ADD_PAGEOFF(x3, ht_p5_parent_cr_rev)
+    mov     x4, #30
+    bl      ht_seed_acct
+
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #0xA120, lsl #0
+    movk    x5, #0x0007, lsl #16               // 500,000 gas
+    ADR_PAGE(x6, ht_p5_init_rev8)
+    ADD_PAGEOFF(x6, ht_p5_init_rev8)
+    mov     x7, #17
+    bl      ht_run_call_tx
+    cbnz    x0, .Lht5_fail
+    ADR_PAGE(x19, ht_res)
+    ADD_PAGEOFF(x19, ht_res)
+    ldr     x0, [x19, #EVM_TXO_SUCCESS]
+    cmp     x0, #1
+    b.ne    .Lht5_fail
+    ldr     x0, [x19, #EVM_TXO_OUT_LEN]
+    cmp     x0, #72
+    b.ne    .Lht5_fail
+    ADR_PAGE(x20, ht_out)
+    ADD_PAGEOFF(x20, ht_out)
+    /* created == 0, rdsz == 8, rd[0..7] == 0xDEADBEEFCAFEBABE. */
+    ldr     x0, [x20, #24]
+    cbnz    x0, .Lht5_fail
+    ldrb    w0, [x20, #63]
+    cmp     w0, #8
+    b.ne    .Lht5_fail
+    add     x0, x20, #64
+    ADR_PAGE(x1, ht_p5_exp_rev8)
+    ADD_PAGEOFF(x1, ht_p5_exp_rev8)
+    mov     x2, #8
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lht5_fail
+
+    /* --- 5A-1b: Top-level creation tx REVERT EIP-211 returndata bytes --- */
+    ADR_PAGE(x0, ht_req)
+    ADD_PAGEOFF(x0, ht_req)
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x0, ht_res)
+    ADD_PAGEOFF(x0, ht_res)
+    mov     x1, #EVM_TXO_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x0, ht_out)
+    ADD_PAGEOFF(x0, ht_out)
+    mov     x1, #2048
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x21, ht_req)
+    ADD_PAGEOFF(x21, ht_req)
+    add     x0, x21, #EVM_TXR_CALLER
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    mov     x2, #ADDR_SIZE
+    bl      SYM(mako_bytes_copy)
+    mov     x1, #2
+    str     x1, [x21, #EVM_TXR_TX_TYPE]
+    mov     x1, #EVM_SPEC_AZUL
+    str     x1, [x21, #EVM_TXR_SPEC_ID]
+    mov     x1, #1
+    str     x1, [x21, #EVM_TXR_IS_CREATE]
+    str     x1, [x21, #EVM_TXR_NONCE]          // sender nonce is now 1
+    movz    x1, #0xA120, lsl #0
+    movk    x1, #0x0007, lsl #16
+    str     x1, [x21, #EVM_TXR_GAS_LIMIT]
+    mov     x1, #20
+    str     x1, [x21, #EVM_TXR_MAX_FEE]
+    mov     x1, #5
+    str     x1, [x21, #EVM_TXR_MAX_PRIO]
+    ADR_PAGE(x1, ht_p5_init_rev8)
+    ADD_PAGEOFF(x1, ht_p5_init_rev8)
+    mov     x2, #17
+    stp     x1, x2, [x21, #EVM_TXR_DATA_PTR]
+    mov     x2, #2048
+    stp     x20, x2, [x21, #EVM_TXR_OUT_PTR]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x21
+    mov     x2, x19
+    bl      SYM(mako_evm_exec_tx)
+    cbnz    x0, .Lht5_fail
+    ldr     x0, [x19, #EVM_TXO_SUCCESS]
+    cbnz    x0, .Lht5_fail
+    ldr     x0, [x19, #EVM_TXO_OUT_LEN]
+    cmp     x0, #8
+    b.ne    .Lht5_fail
+    mov     x0, x20
+    ADR_PAGE(x1, ht_p5_exp_rev8)
+    ADD_PAGEOFF(x1, ht_p5_exp_rev8)
+    mov     x2, #8
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lht5_fail
+
+    /* --- 5A-1c: Deployed bytecode > code_cap MUST fail with OOG and leave code_off==0 --- */
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    ADR_PAGE(x1, ht_code_arena)
+    ADD_PAGEOFF(x1, ht_code_arena)
+    mov     x2, #4                             // cap = 4 < 8 deployed bytes
+    bl      SYM(mako_evm_host_bind_code_arena)
+    mov     x1, #2
+    str     x1, [x21, #EVM_TXR_NONCE]          // sender nonce is now 2
+    ADR_PAGE(x1, ht_p5_init_ret8)
+    ADD_PAGEOFF(x1, ht_p5_init_ret8)
+    mov     x2, #5
+    stp     x1, x2, [x21, #EVM_TXR_DATA_PTR]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x21
+    mov     x2, x19
+    bl      SYM(mako_evm_exec_tx)
+    cbnz    x0, .Lht5_fail
+    ldr     x0, [x19, #EVM_TXO_SUCCESS]
+    cbnz    x0, .Lht5_fail                     // MUST fail when deployed_len > code_cap!
+    ldr     x0, [x19, #EVM_TXO_STATUS]
+    cmp     x0, #EVM_STATUS_OUT_OF_GAS
+    b.ne    .Lht5_fail
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    ldr     x0, [x0, #EVM_H_CODE_OFF]
+    cbnz    x0, .Lht5_fail                     // code_off MUST remain 0!
+
+    /* --- 5A-2: Reverted top-level tx SSTORE gas refund MUST BE 0 --- */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_p5_sstore_rev)
+    ADD_PAGEOFF(x3, ht_p5_sstore_rev)
+    mov     x4, #10
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #1
+    mov     x2, #0xAA
+    bl      ht_seed_slot
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #0xC350, lsl #0                // 50,000 gas
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cbnz    x0, .Lht5_fail
+    ldr     x0, [x19, #EVM_TXO_SUCCESS]
+    cbnz    x0, .Lht5_fail
+    ldr     x0, [x19, #EVM_TXO_GAS_REFUNDED]
+    cbnz    x0, .Lht5_fail                     // reverted tx MUST NOT get SSTORE refund!
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #1
+    bl      ht_get_slot_lo
+    cmp     x0, #0xAA
+    b.ne    .Lht5_fail
+    mov     x0, #MAKO_OK
+    b       .Lht5a_done
+.Lht5_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.Lht5a_done:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_test_evm_phase5a_create_revert_and_refund
+
+/* ============================================================================
+ * TEST 5A-B: CALLCODE balance/noop, EIP-7702 delegate gas, depth==1024 stipend
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5a_callcode_and_7702_gas
+    stp     x29, x30, [sp, #-288]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    ADR_PAGE(x19, ht_res)
+    ADD_PAGEOFF(x19, ht_res)
+    ADR_PAGE(x20, ht_out)
+    ADD_PAGEOFF(x20, ht_out)
+
+    /* --- 5A-3: CALLCODE insufficient balance reject & sufficient non-transfer --- */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #100                           // balance = 100 wei
+    mov     x2, #1
+    ADR_PAGE(x3, ht_p5_cc_caller)
+    ADD_PAGEOFF(x3, ht_p5_cc_caller)
+    mov     x4, #26
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_b)
+    ADD_PAGEOFF(x0, ht_addr_contract_b)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_p5_cc_target)
+    ADD_PAGEOFF(x3, ht_p5_cc_target)
+    mov     x4, #14
+    bl      ht_seed_acct
+
+    /* 3A: calldata = [contract_b (32B), value = 500 (32B)] -> MUST fail (ok == 0). */
+    ADR_PAGE(x22, ht_cdata)
+    ADD_PAGEOFF(x22, ht_cdata)
+    mov     x0, x22
+    mov     x1, #64
+    bl      SYM(mako_bytes_zero)
+    add     x0, x22, #12
+    ADR_PAGE(x1, ht_addr_contract_b)
+    ADD_PAGEOFF(x1, ht_addr_contract_b)
+    mov     x2, #ADDR_SIZE
+    bl      SYM(mako_bytes_copy)
+    mov     w0, #0x01
+    strb    w0, [x22, #62]
+    mov     w0, #0xF4
+    strb    w0, [x22, #63]                     // 0x01F4 = 500 wei > 100 wei
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #0xA120, lsl #0
+    movk    x5, #0x0007, lsl #16
+    mov     x6, x22
+    mov     x7, #64
+    bl      ht_run_call_tx
+    cbnz    x0, .Lht5b_fail
+    ldr     x0, [x19, #EVM_TXO_SUCCESS]
+    cmp     x0, #1
+    b.ne    .Lht5b_fail
+    ldrb    w0, [x20, #31]                     // ok == 0
+    cbnz    w0, .Lht5b_fail
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    bl      ht_get_slot_lo
+    cbnz    x0, .Lht5b_fail                    // target MUST NOT have run!
+
+    /* 3B: calldata value = 50 <= 100 -> ok==1, ret==50, slot0==0x42, balances unchanged! */
+    strb    wzr, [x22, #62]
+    mov     w0, #50
+    strb    w0, [x22, #63]
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #1
+    mov     x4, #0
+    movz    x5, #0xA120, lsl #0
+    movk    x5, #0x0007, lsl #16
+    mov     x6, x22
+    mov     x7, #64
+    bl      ht_run_call_tx
+    cbnz    x0, .Lht5b_fail
+    ldrb    w0, [x20, #31]                     // ok == 1
+    cmp     w0, #1
+    b.ne    .Lht5b_fail
+    ldrb    w0, [x20, #63]                     // returned CALLVALUE == 50
+    cmp     w0, #50
+    b.ne    .Lht5b_fail
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    bl      ht_get_slot_lo
+    cmp     x0, #0x42
+    b.ne    .Lht5b_fail
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    bl      ht_find_acct_ptr
+    ldr     x0, [x0, #EVM_AE_BALANCE]
+    cmp     x0, #100                           // contract_a balance still 100!
+    b.ne    .Lht5b_fail
+    ADR_PAGE(x0, ht_addr_contract_b)
+    ADD_PAGEOFF(x0, ht_addr_contract_b)
+    bl      ht_find_acct_ptr
+    ldr     x0, [x0, #EVM_AE_BALANCE]
+    cbnz    x0, .Lht5b_fail                    // contract_b balance still 0!
+
+    /* --- 5A-4: EIP-7702 delegated target cold/warm gas (+2500 auth + 2500 del = +5000) --- */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_p5_del_probe)
+    ADD_PAGEOFF(x3, ht_p5_del_probe)
+    mov     x4, #51
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_b)
+    ADD_PAGEOFF(x0, ht_addr_contract_b)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_p5_stop_1b)
+    ADD_PAGEOFF(x3, ht_p5_stop_1b)
+    mov     x4, #1
+    bl      ht_seed_acct
+    /* Encode 23B EIP-7702 designator -> ht_addr_contract_b on ht_addr_eoa_sink. */
+    ADR_PAGE(x0, ht_addr_contract_b)
+    ADD_PAGEOFF(x0, ht_addr_contract_b)
+    add     x1, sp, #64
+    bl      SYM(mako_evm_eip7702_encode)
+    ADR_PAGE(x0, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x0, ht_addr_eoa_sink)
+    mov     x1, #0
+    mov     x2, #1
+    add     x3, sp, #64
+    mov     x4, #23
+    bl      ht_seed_acct
+    mov     x0, x22
+    mov     x1, #32
+    bl      SYM(mako_bytes_zero)
+    add     x0, x22, #12
+    ADR_PAGE(x1, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x1, ht_addr_eoa_sink)
+    mov     x2, #ADDR_SIZE
+    bl      SYM(mako_bytes_copy)
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #0xA120, lsl #0
+    movk    x5, #0x0007, lsl #16
+    mov     x6, x22
+    mov     x7, #32
+    bl      ht_run_call_tx
+    cbnz    x0, .Lht5b_fail
+    ldr     x0, [x19, #EVM_TXO_SUCCESS]
+    cmp     x0, #1
+    b.ne    .Lht5b_fail
+    /* Read BE u64 gas_diff1 ([24..31]) and gas_diff2 ([56..63]). */
+    ldr     x1, [x20, #24]
+    rev     x1, x1
+    ldr     x2, [x20, #56]
+    rev     x2, x2
+    sub     x3, x1, x2
+    movz    x4, #5000                          // exact 2500 (auth) + 2500 (delegate)!
+    cmp     x3, x4
+    b.ne    .Lht5b_fail
+
+    /* --- 5A-5: CALL at depth==1024 with value>0 stipend refund (net cost 6800) --- */
+    /* Warm contract_b so access=100, val=9000, stipend_refund=2300 => net=6800. */
+    ADR_PAGE(x0, ht_state)
+    ADD_PAGEOFF(x0, ht_state)
+    ADR_PAGE(x1, ht_addr_contract_b)
+    ADD_PAGEOFF(x1, ht_addr_contract_b)
+    add     x2, sp, #272
+    bl      SYM(mako_evm_state_warm_acct)
+    ADR_PAGE(x23, ht_frame_d)
+    ADD_PAGEOFF(x23, ht_frame_d)
+    mov     x0, x23
+    ADR_PAGE(x1, ht_stack_d)
+    ADD_PAGEOFF(x1, ht_stack_d)
+    ADR_PAGE(x2, ht_mem_d)
+    ADD_PAGEOFF(x2, ht_mem_d)
+    mov     x3, #1024
+    movz    x4, #0x86A0, lsl #0
+    movk    x4, #0x0001, lsl #16               // 100,000 gas
+    mov     x5, #EVM_SPEC_AZUL
+    bl      SYM(mako_evm_frame_init)
+    ADR_PAGE(x1, ht_vt)
+    ADD_PAGEOFF(x1, ht_vt)
+    str     x1, [x23, #EVM_F_HOST_VT]
+    ADR_PAGE(x1, ht_host)
+    ADD_PAGEOFF(x1, ht_host)
+    str     x1, [x23, #EVM_F_HOST_CTX]
+    ADR_PAGE(x1, ht_rd_d)
+    ADD_PAGEOFF(x1, ht_rd_d)
+    mov     x2, #256
+    str     x1, [x23, #EVM_F_RD_PTR]
+    str     x2, [x23, #EVM_F_RD_CAP]
+    mov     x1, #1024
+    str     x1, [x23, #EVM_F_DEPTH]
+    /* Push CALL args: retLen=0, retOff=0, argsLen=0, argsOff=0, value=1, addr=B, gas=50000. */
+    mov     x0, x23
+    mov     x1, #0
+    bl      SYM(mako_evm_stack_push_u64)
+    mov     x0, x23
+    mov     x1, #0
+    bl      SYM(mako_evm_stack_push_u64)
+    mov     x0, x23
+    mov     x1, #0
+    bl      SYM(mako_evm_stack_push_u64)
+    mov     x0, x23
+    mov     x1, #0
+    bl      SYM(mako_evm_stack_push_u64)
+    mov     x0, x23
+    mov     x1, #1                             // value = 1 wei
+    bl      SYM(mako_evm_stack_push_u64)
+    mov     x0, x23
+    ADR_PAGE(x1, ht_addr_contract_b)
+    ADD_PAGEOFF(x1, ht_addr_contract_b)
+    bl      SYM(mako_evm_push_addr20)
+    mov     x0, x23
+    movz    x1, #50000
+    bl      SYM(mako_evm_stack_push_u64)
+    mov     x0, x23
+    mov     x1, #EVM_CALL_KIND_CALL
+    bl      SYM(mako_evm_op_call)
+    cbnz    x0, .Lht5b_fail
+    /* Expect gas_rem == 100000 - (100 + 9000 - 2300) == 93200! */
+    ldr     x0, [x23, #EVM_F_GAS_REM]
+    movz    x1, #0x6C10, lsl #0
+    movk    x1, #0x0001, lsl #16               // 93,200
+    cmp     x0, x1
+    b.ne    .Lht5b_fail
+    mov     x0, x23
+    add     x1, sp, #240
+    bl      SYM(mako_evm_stack_pop)
+    cbnz    x0, .Lht5b_fail
+    ldr     x0, [sp, #240]
+    cbnz    x0, .Lht5b_fail                    // pushed 0 (call failed at depth 1024)
+    mov     x0, #MAKO_OK
+    b       .Lht5b_done
+.Lht5b_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.Lht5b_done:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #288
+    ret
+FN_END mako_test_evm_phase5a_callcode_and_7702_gas
+
+/* ============================================================================
+ * TEST 5A-C: EIP-7702 auth non-empty refund & EIP-2681 tx.nonce==UINT64_MAX
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5a_auth_and_nonce
+    stp     x29, x30, [sp, #-288]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+
+    /* --- 5A-6: EIP-7702 auth non-empty refund for ETH-funded acct without EVM_AF_EXISTS --- */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #5000
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    /* Transfer 1000 wei to fresh ht_addr_eoa_sink (flags==0, EVM_AF_EXISTS NOT set!). */
+    add     x0, sp, #240
+    mov     x1, #32
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #1000
+    str     x0, [sp, #240]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x2, ht_addr_eoa_sink)
+    add     x3, sp, #240
+    bl      SYM(mako_evm_host_transfer)
+    cbnz    x0, .Lht5c_fail
+    /* Prepare auth tuple: nonce=0, addr=ht_addr_contract_b. */
+    add     x0, sp, #96
+    mov     x1, #AUTH_SIZE
+    bl      SYM(mako_bytes_zero)
+    add     x0, sp, #(96 + AUTH_ADDR)
+    ADR_PAGE(x1, ht_addr_contract_b)
+    ADD_PAGEOFF(x1, ht_addr_contract_b)
+    mov     x2, #ADDR_SIZE
+    bl      SYM(mako_bytes_copy)
+    str     xzr, [sp, #272]                    // refund_acc = 0
+    ADR_PAGE(x0, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x0, ht_addr_eoa_sink)
+    bl      ht_find_acct_ptr
+    mov     x1, x0                             // ae (bal=1000, nonce=0, code=0, flags=0)
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    add     x2, sp, #96
+    add     x3, sp, #272
+    bl      SYM(mako_evm_auth_check_and_install)
+    cbnz    x0, .Lht5c_fail
+    ldr     x0, [sp, #272]
+    movz    x1, #12500                         // exact EIP-7702 non-empty refund!
+    cmp     x0, x1
+    b.ne    .Lht5c_fail
+    /* Empty account (bal=0, nonce=0, code=0, even with EVM_AF_EXISTS) MUST get 0 refund! */
+    ADR_PAGE(x0, ht_addr_sender2)
+    ADD_PAGEOFF(x0, ht_addr_sender2)
+    mov     x1, #0
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    str     xzr, [sp, #272]
+    ADR_PAGE(x0, ht_addr_sender2)
+    ADD_PAGEOFF(x0, ht_addr_sender2)
+    bl      ht_find_acct_ptr
+    mov     x1, x0
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    add     x2, sp, #96
+    add     x3, sp, #272
+    bl      SYM(mako_evm_auth_check_and_install)
+    cbnz    x0, .Lht5c_fail
+    ldr     x0, [sp, #272]
+    cbnz    x0, .Lht5c_fail                    // empty account MUST receive 0 refund!
+
+    /* --- 5A-7: EIP-2681 tx.nonce == UINT64_MAX rejection --- */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #-1                            // nonce == UINT64_MAX
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x2, ht_addr_eoa_sink)
+    mov     x3, #-1                            // req.nonce == UINT64_MAX
+    mov     x4, #0
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .Lht5c_fail                        // EIP-2681 MUST reject nonce == UINT64_MAX!
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    bl      ht_find_acct_ptr
+    ldr     x0, [x0, #EVM_AE_NONCE]
+    cmp     x0, #-1                            // nonce unchanged (did NOT wrap to 0!)
+    b.ne    .Lht5c_fail
+
+    mov     x0, #MAKO_OK
+    b       .Lht5c_done
+.Lht5c_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.Lht5c_done:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #288
+    ret
+FN_END mako_test_evm_phase5a_auth_and_nonce
