@@ -7,6 +7,8 @@
 #include "../txpool/txpool.inc"
 #include "../../utilities/json/json_defs.inc"
 #include "engine.inc"
+#include "../evm/evm_layout.inc"
+#include "../node/evm_bridge.inc"
 
 SECTION_BSS
     .p2align 4
@@ -68,6 +70,23 @@ g_xe_ep_copy:      .space 16384
 g_xe_prng:         .space PRNG_SIZE
 g_xe_fuzz_bytes:   .space 256
 g_xe_fuzz_out:     .space 256
+g_xe_evm_arena:    .space BEVM_SIZE
+g_xe_evm_state:    .space EVM_STATE_SIZE
+g_xe_evm_host:     .space BEVH_SIZE
+g_xe_evm_vt:       .space EVM_HVT_SIZE
+g_xe_evm_env:      .space EVM_ENV_SIZE
+g_xe_evm_accts:    .space (EVM_AE_SIZE * 64)
+g_xe_evm_slots:    .space (EVM_SE_SIZE * 128)
+g_xe_evm_trans:    .space (EVM_TE_SIZE * 32)
+g_xe_evm_jrn:      .space (EVM_JE_SIZE * 256)
+g_xe_evm_logs:     .space (EVM_LE_SIZE * 64)
+g_xe_evm_frames:   .space (EVM_CHILD_ARENA_STRIDE * 2)
+g_xe_evm_code:     .space 8192
+g_xe_evm_log_rlp:  .space 4096
+g_xe_evm_log_data: .space 4096
+g_xe_dep_addr:     .space 32
+g_xe_sload_key:    .space 32
+g_xe_sload_val:    .space 32
 
 SECTION_RODATA
     .balign 8
@@ -95,6 +114,16 @@ g_xe_prev_randao:
 g_xe_src_hash:
     .byte 0x7e,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f
     .byte 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c,0x1d,0x1e,0x1f
+g_xe_src_hash2:
+    .byte 0x7e,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x29,0x2a,0x2b,0x2c,0x2d,0x2e,0x2f
+    .byte 0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x3a,0x3b,0x3c,0x3d,0x3e,0x3f
+g_xe_initcode:
+    .byte 0x64,0x5f,0x35,0x5f,0x55,0x00,0x5f,0x52,0x60,0x05,0x60,0x1b,0xf3
+g_xe_runtime:
+    .byte 0x5f,0x35,0x5f,0x55,0x00
+g_xe_calldata:
+    .byte 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    .byte 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xde,0xad,0xbe,0xef
 g_xe_unknown_hash:
     .byte 0x99,0x88,0x77,0x66,0x55,0x44,0x33,0x22,0x11,0x00,0xaa,0xbb,0xcc,0xdd,0xee,0xff
     .byte 0xde,0xad,0xc0,0xde,0xfe,0xed,0xfa,0xce,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08
@@ -1745,3 +1774,503 @@ FN_BEGIN mako_test_exec_engine_fuzz
     ldp     x29, x30, [sp], #96
     ret
 FN_END mako_test_exec_engine_fuzz
+
+/* Helper: wire static g_xe_evm_arena and bind it to g_xe_srv. */
+xe_bind_evm_arena:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    ADR_PAGE(x8, g_xe_evm_arena)
+    ADD_PAGEOFF(x8, g_xe_evm_arena)
+    ADR_PAGE(x9, g_xe_evm_state)
+    ADD_PAGEOFF(x9, g_xe_evm_state)
+    str     x9, [x8, #BEVM_STATE]
+    ADR_PAGE(x9, g_xe_evm_host)
+    ADD_PAGEOFF(x9, g_xe_evm_host)
+    str     x9, [x8, #BEVM_HOST]
+    ADR_PAGE(x9, g_xe_evm_vt)
+    ADD_PAGEOFF(x9, g_xe_evm_vt)
+    str     x9, [x8, #BEVM_VT]
+    ADR_PAGE(x9, g_xe_evm_env)
+    ADD_PAGEOFF(x9, g_xe_evm_env)
+    str     x9, [x8, #BEVM_ENV]
+    ADR_PAGE(x9, g_xe_evm_accts)
+    ADD_PAGEOFF(x9, g_xe_evm_accts)
+    mov     x10, #64
+    stp     x9, x10, [x8, #BEVM_ACCTS]
+    ADR_PAGE(x9, g_xe_evm_slots)
+    ADD_PAGEOFF(x9, g_xe_evm_slots)
+    mov     x10, #128
+    stp     x9, x10, [x8, #BEVM_SLOTS]
+    ADR_PAGE(x9, g_xe_evm_trans)
+    ADD_PAGEOFF(x9, g_xe_evm_trans)
+    mov     x10, #32
+    stp     x9, x10, [x8, #BEVM_TRANS]
+    ADR_PAGE(x9, g_xe_evm_jrn)
+    ADD_PAGEOFF(x9, g_xe_evm_jrn)
+    mov     x10, #256
+    stp     x9, x10, [x8, #BEVM_JRN]
+    ADR_PAGE(x9, g_xe_evm_logs)
+    ADD_PAGEOFF(x9, g_xe_evm_logs)
+    mov     x10, #64
+    stp     x9, x10, [x8, #BEVM_LOGS]
+    ADR_PAGE(x9, g_xe_evm_frames)
+    ADD_PAGEOFF(x9, g_xe_evm_frames)
+    movz    x10, #((EVM_CHILD_ARENA_STRIDE * 2) & 0xffff)
+    movk    x10, #(((EVM_CHILD_ARENA_STRIDE * 2) >> 16) & 0xffff), lsl #16
+    stp     x9, x10, [x8, #BEVM_FRAME_ARENA]
+    ADR_PAGE(x9, g_xe_evm_code)
+    ADD_PAGEOFF(x9, g_xe_evm_code)
+    mov     x10, #8192
+    stp     x9, x10, [x8, #BEVM_CODE_ARENA]
+    ADR_PAGE(x9, g_xe_evm_log_rlp)
+    ADD_PAGEOFF(x9, g_xe_evm_log_rlp)
+    mov     x10, #4096
+    stp     x9, x10, [x8, #BEVM_LOG_RLP]
+    ADR_PAGE(x9, g_xe_evm_log_data)
+    ADD_PAGEOFF(x9, g_xe_evm_log_data)
+    mov     x10, #4096
+    stp     x9, x10, [x8, #BEVM_LOG_DATA_BUF]
+    stp     xzr, xzr, [x8, #BEVM_RESERVED0]
+    ADR_PAGE(x0, g_xe_srv)
+    ADD_PAGEOFF(x0, g_xe_srv)
+    mov     x1, x8
+    bl      SYM(mako_exec_eng_bind_evm_arena)
+    ldp     x29, x30, [sp], #16
+    ret
+
+/* Helper: encode custom deposit into g_xe_dep_tx -> encoded len.
+ * x0=to_ptr (0=CREATE), x1=gas_limit, x2=data_ptr, x3=data_len, x4=src_hash_ptr. */
+xe_make_deposit_custom:
+    sub     sp, sp, #464
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, xzr, [sp, #48]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     x22, x3
+    mov     x23, x4
+    add     x0, sp, #64
+    mov     x1, #TX_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x9, #0x7e
+    str     x9, [sp, #(64 + TX_TYPE)]
+    str     x20, [sp, #(64 + TX_GAS_LIMIT)]
+    str     x21, [sp, #(64 + TX_INPUT + SLICE_PTR)]
+    str     x22, [sp, #(64 + TX_INPUT + SLICE_LEN)]
+    add     x0, sp, #(64 + TX_SOURCE_HASH)
+    mov     x1, x23
+    bl      SYM(mako_db_copy32)
+    add     x0, sp, #(64 + TX_FROM)
+    ADR_PAGE(x1, g_xe_addr_dep_from)
+    ADD_PAGEOFF(x1, g_xe_addr_dep_from)
+    bl      SYM(mako_db_copy20)
+    cbz     x19, .Lmdc_enc
+    mov     x9, #TX_FLAGS_HAS_TO
+    str     x9, [sp, #(64 + TX_FLAGS)]
+    add     x0, sp, #(64 + TX_TO)
+    mov     x1, x19
+    bl      SYM(mako_db_copy20)
+.Lmdc_enc:
+    ADR_PAGE(x0, g_xe_dep_tx)
+    ADD_PAGEOFF(x0, g_xe_dep_tx)
+    mov     x1, #512
+    add     x2, sp, #64
+    ADR_PAGE(x3, g_xe_rlp_tmp)
+    ADD_PAGEOFF(x3, g_xe_rlp_tmp)
+    mov     x4, #4096
+    bl      SYM(mako_tx_encode)
+    ldp     x23, xzr, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #464
+    ret
+
+/* Helper: run FCU V3 with g_xe_dep_tx[0..x2) -> payload_id in x0 (0 on failure).
+ * x0 = ts_delta, x1 = parent_hash_ptr, x2 = dep_len. */
+xe_run_fcu_custom:
+    stp     x29, x30, [sp, #-96]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, xzr, [sp, #48]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    ADR_PAGE(x9, g_xe_dep_slice)
+    ADD_PAGEOFF(x9, g_xe_dep_slice)
+    ADR_PAGE(x10, g_xe_dep_tx)
+    ADD_PAGEOFF(x10, g_xe_dep_tx)
+    stp     x10, x21, [x9, #0]
+    ADR_PAGE(x22, g_xe_fcu)
+    ADD_PAGEOFF(x22, g_xe_fcu)
+    add     x0, x22, #FCU_HEAD_HASH
+    mov     x1, x20
+    bl      SYM(mako_db_copy32)
+    add     x0, x22, #FCU_SAFE_HASH
+    mov     x1, x20
+    bl      SYM(mako_db_copy32)
+    add     x0, x22, #FCU_FINALIZED_HASH
+    mov     x1, x20
+    bl      SYM(mako_db_copy32)
+    ADR_PAGE(x23, g_xe_eattr)
+    ADD_PAGEOFF(x23, g_xe_eattr)
+    mov     x0, x23
+    mov     x1, #ENGATTR_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x9, g_xe_gen_hdr)
+    ADD_PAGEOFF(x9, g_xe_gen_hdr)
+    ldr     x9, [x9, #HDR_TIMESTAMP]
+    add     x9, x9, x19
+    str     x9, [x23, #ENGATTR_TIMESTAMP]
+    add     x0, x23, #ENGATTR_PREV_RANDAO
+    ADR_PAGE(x1, g_xe_prev_randao)
+    ADD_PAGEOFF(x1, g_xe_prev_randao)
+    bl      SYM(mako_db_copy32)
+    add     x0, x23, #ENGATTR_FEE_RECIPIENT
+    ADR_PAGE(x1, g_xe_addr_coinbase)
+    ADD_PAGEOFF(x1, g_xe_addr_coinbase)
+    bl      SYM(mako_db_copy20)
+    add     x0, x23, #ENGATTR_BEACON_ROOT
+    ADR_PAGE(x1, g_xe_beacon_root)
+    ADD_PAGEOFF(x1, g_xe_beacon_root)
+    bl      SYM(mako_db_copy32)
+    ADR_PAGE(x9, g_xe_dep_slice)
+    ADD_PAGEOFF(x9, g_xe_dep_slice)
+    mov     x10, #1
+    stp     x9, x10, [x23, #ENGATTR_TXS_PTR]
+    movz    x9, #0xc380
+    movk    x9, #0x01c9, lsl #16
+    str     x9, [x23, #ENGATTR_GAS_LIMIT]
+    mov     x9, #(MAKO_ATTR_HAS_TXS | MAKO_ATTR_HAS_NO_TX_POOL)
+    orr     x9, x9, #(MAKO_ATTR_NO_TX_POOL_VAL | MAKO_ATTR_HAS_GAS_LIMIT)
+    str     x9, [x23, #ENGATTR_FLAGS]
+    add     x0, sp, #64
+    ADR_PAGE(x1, g_xe_rpc_buf)
+    ADD_PAGEOFF(x1, g_xe_rpc_buf)
+    mov     x2, #16384
+    bl      SYM(mako_json_w_init)
+    add     x0, sp, #64
+    mov     x1, #1
+    mov     x2, #MAKO_ENG_API_V3
+    mov     x3, x22
+    mov     x4, x23
+    bl      SYM(mako_eng_build_fcu_req)
+    cbnz    x0, .Lrfc_fail
+    ADR_PAGE(x0, g_xe_srv)
+    ADD_PAGEOFF(x0, g_xe_srv)
+    ADR_PAGE(x1, g_xe_rpc_buf)
+    ADD_PAGEOFF(x1, g_xe_rpc_buf)
+    ldr     x2, [sp, #(64 + JSON_W_LEN)]
+    ADR_PAGE(x3, g_xe_resp_buf)
+    ADD_PAGEOFF(x3, g_xe_resp_buf)
+    mov     x4, #32768
+    ADR_PAGE(x5, g_xe_tmp_buf)
+    ADD_PAGEOFF(x5, g_xe_tmp_buf)
+    mov     x6, #32768
+    bl      SYM(mako_exec_eng_handle_rpc)
+    tbnz    x0, #63, .Lrfc_fail
+    mov     x22, x0
+    ADR_PAGE(x0, g_xe_resp_buf)
+    ADD_PAGEOFF(x0, g_xe_resp_buf)
+    mov     x1, #0
+    mov     x2, x22
+    ADR_PAGE(x3, g_xe_k_res)
+    ADD_PAGEOFF(x3, g_xe_k_res)
+    mov     x4, #6
+    add     x5, sp, #64
+    add     x6, sp, #72
+    bl      SYM(mako_json_obj_get)
+    cbnz    x0, .Lrfc_fail
+    ADR_PAGE(x0, g_xe_resp_buf)
+    ADD_PAGEOFF(x0, g_xe_resp_buf)
+    ldr     x1, [sp, #64]
+    mov     x2, x22
+    ADR_PAGE(x3, g_xe_fcu_res)
+    ADD_PAGEOFF(x3, g_xe_fcu_res)
+    bl      SYM(mako_eng_parse_fcu_resp)
+    cbnz    x0, .Lrfc_fail
+    ADR_PAGE(x9, g_xe_fcu_res)
+    ADD_PAGEOFF(x9, g_xe_fcu_res)
+    ldr     x10, [x9, #ENGF_STATUS]
+    cmp     x10, #MAKO_ENG_STATUS_VALID
+    b.ne    .Lrfc_fail
+    ldr     x10, [x9, #ENGF_HAS_PAYLOAD_ID]
+    cmp     x10, #1
+    b.ne    .Lrfc_fail
+    ldr     x0, [x9, #ENGF_PAYLOAD_ID]
+    b       .Lrfc_ret
+.Lrfc_fail:
+    mov     x0, #0
+.Lrfc_ret:
+    ldp     x23, xzr, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    ret
+
+/* Helper: send FCU V3 advancing head/safe/finalized to hash x0 (attrs=null) -> 0 on VALID. */
+xe_advance_head:
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0
+    ADR_PAGE(x20, g_xe_fcu)
+    ADD_PAGEOFF(x20, g_xe_fcu)
+    add     x0, x20, #FCU_HEAD_HASH
+    mov     x1, x19
+    bl      SYM(mako_db_copy32)
+    add     x0, x20, #FCU_SAFE_HASH
+    mov     x1, x19
+    bl      SYM(mako_db_copy32)
+    add     x0, x20, #FCU_FINALIZED_HASH
+    mov     x1, x19
+    bl      SYM(mako_db_copy32)
+    add     x0, sp, #48
+    ADR_PAGE(x1, g_xe_rpc_buf)
+    ADD_PAGEOFF(x1, g_xe_rpc_buf)
+    mov     x2, #16384
+    bl      SYM(mako_json_w_init)
+    add     x0, sp, #48
+    mov     x1, #5
+    mov     x2, #MAKO_ENG_API_V3
+    mov     x3, x20
+    mov     x4, #0
+    bl      SYM(mako_eng_build_fcu_req)
+    cbnz    x0, .Lah_fail
+    ADR_PAGE(x0, g_xe_srv)
+    ADD_PAGEOFF(x0, g_xe_srv)
+    ADR_PAGE(x1, g_xe_rpc_buf)
+    ADD_PAGEOFF(x1, g_xe_rpc_buf)
+    ldr     x2, [sp, #(48 + JSON_W_LEN)]
+    ADR_PAGE(x3, g_xe_resp_buf)
+    ADD_PAGEOFF(x3, g_xe_resp_buf)
+    mov     x4, #32768
+    ADR_PAGE(x5, g_xe_tmp_buf)
+    ADD_PAGEOFF(x5, g_xe_tmp_buf)
+    mov     x6, #32768
+    bl      SYM(mako_exec_eng_handle_rpc)
+    tbnz    x0, #63, .Lah_fail
+    mov     x19, x0
+    ADR_PAGE(x0, g_xe_resp_buf)
+    ADD_PAGEOFF(x0, g_xe_resp_buf)
+    mov     x1, #0
+    mov     x2, x19
+    ADR_PAGE(x3, g_xe_k_res)
+    ADD_PAGEOFF(x3, g_xe_k_res)
+    mov     x4, #6
+    add     x5, sp, #48
+    add     x6, sp, #56
+    bl      SYM(mako_json_obj_get)
+    cbnz    x0, .Lah_fail
+    ADR_PAGE(x0, g_xe_resp_buf)
+    ADD_PAGEOFF(x0, g_xe_resp_buf)
+    ldr     x1, [sp, #48]
+    mov     x2, x19
+    ADR_PAGE(x3, g_xe_fcu_res)
+    ADD_PAGEOFF(x3, g_xe_fcu_res)
+    bl      SYM(mako_eng_parse_fcu_resp)
+    cbnz    x0, .Lah_fail
+    ADR_PAGE(x9, g_xe_fcu_res)
+    ADD_PAGEOFF(x9, g_xe_fcu_res)
+    ldr     x10, [x9, #ENGF_STATUS]
+    cmp     x10, #MAKO_ENG_STATUS_VALID
+    b.ne    .Lah_fail
+    mov     x0, #0
+    b       .Lah_ret
+.Lah_fail:
+    mov     x0, #-1
+.Lah_ret:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+
+/* Test 5: Multi-block Engine API V4 EVM contract CREATE + CALL + SSTORE + tamper rollback. */
+FN_BEGIN mako_test_exec_engine_evm_contract_v3_v4
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x0, #(ENG_F_EIP4788 | ENG_F_EIP2935 | ENG_F_JOVIAN_DA | ENG_F_ISTHMUS_V4)
+    bl      xe_init_fixture
+    cbnz    x0, .Lt5_fail
+    bl      xe_bind_evm_arena
+    /* Compute CREATE address for (g_xe_addr_dep_from, nonce=0). */
+    ADR_PAGE(x0, g_xe_addr_dep_from)
+    ADD_PAGEOFF(x0, g_xe_addr_dep_from)
+    mov     x1, #0
+    ADR_PAGE(x2, g_xe_dep_addr)
+    ADD_PAGEOFF(x2, g_xe_dep_addr)
+    bl      SYM(mako_evm_create_addr)
+
+    /* Block 1: FCU V3 builds CREATE payload -> getPayloadV4 -> newPayloadV4 -> advance head. */
+    mov     x0, #0
+    movz    x1, #0x0d40
+    movk    x1, #0x0003, lsl #16            /* 200000 gas */
+    ADR_PAGE(x2, g_xe_initcode)
+    ADD_PAGEOFF(x2, g_xe_initcode)
+    mov     x3, #13
+    ADR_PAGE(x4, g_xe_src_hash)
+    ADD_PAGEOFF(x4, g_xe_src_hash)
+    bl      xe_make_deposit_custom
+    tbnz    x0, #63, .Lt5_fail
+    mov     x2, x0
+    mov     x0, #2
+    ADR_PAGE(x1, g_xe_gen_hdr)
+    ADD_PAGEOFF(x1, g_xe_gen_hdr)
+    add     x1, x1, #HDR_HASH
+    bl      xe_run_fcu_custom
+    cbz     x0, .Lt5_fail
+    mov     x1, x0
+    mov     x0, #MAKO_ENG_API_V4
+    bl      xe_fetch_ep_json
+    tbnz    x0, #63, .Lt5_fail
+    mov     x1, x0
+    mov     x0, #MAKO_ENG_API_V4
+    bl      xe_send_new_payload
+    cbnz    x0, .Lt5_fail
+    ADR_PAGE(x9, g_xe_pstat)
+    ADD_PAGEOFF(x9, g_xe_pstat)
+    ldr     x10, [x9, #ENGST_STATUS]
+    cmp     x10, #MAKO_ENG_STATUS_VALID
+    b.ne    .Lt5_fail
+    ADR_PAGE(x0, g_xe_blocks)
+    ADD_PAGEOFF(x0, g_xe_blocks)
+    add     x0, x0, #(ENGBLK_SIZE + HDR_HASH)
+    bl      xe_advance_head
+    cbnz    x0, .Lt5_fail
+
+    /* Verify deployed 5-byte EVM runtime is committed in g_xe_db_canon. */
+    ADR_PAGE(x19, g_xe_db_canon)
+    ADD_PAGEOFF(x19, g_xe_db_canon)
+    mov     x0, x19
+    ADR_PAGE(x1, g_xe_dep_addr)
+    ADD_PAGEOFF(x1, g_xe_dep_addr)
+    bl      SYM(mako_db_find_account)
+    tbnz    x0, #63, .Lt5_fail
+    ldr     x9, [x19, #DB_ACC_PTR]
+    add     x9, x9, x0, lsl #DB_ACC_SHIFT
+    mov     x0, x19
+    add     x1, x9, #DB_ACC_CHASH
+    add     x2, sp, #48
+    bl      SYM(mako_db_get_code)
+    cmp     x0, #5
+    b.ne    .Lt5_fail
+    ldr     x0, [sp, #48]
+    ADR_PAGE(x1, g_xe_runtime)
+    ADD_PAGEOFF(x1, g_xe_runtime)
+    mov     x2, #5
+    bl      SYM(mako_bytes_eq)
+    cbz     x0, .Lt5_fail
+
+    /* Block 2: CALL deployed contract with 0xdeadbeef -> SSTORE(0, 0xdeadbeef). */
+    ADR_PAGE(x0, g_xe_dep_addr)
+    ADD_PAGEOFF(x0, g_xe_dep_addr)
+    movz    x1, #0x86a0
+    movk    x1, #0x0001, lsl #16            /* 100000 gas */
+    ADR_PAGE(x2, g_xe_calldata)
+    ADD_PAGEOFF(x2, g_xe_calldata)
+    mov     x3, #32
+    ADR_PAGE(x4, g_xe_src_hash2)
+    ADD_PAGEOFF(x4, g_xe_src_hash2)
+    bl      xe_make_deposit_custom
+    tbnz    x0, #63, .Lt5_fail
+    mov     x2, x0
+    mov     x0, #4
+    ADR_PAGE(x1, g_xe_blocks)
+    ADD_PAGEOFF(x1, g_xe_blocks)
+    add     x1, x1, #(ENGBLK_SIZE + HDR_HASH)
+    bl      xe_run_fcu_custom
+    cbz     x0, .Lt5_fail
+    mov     x21, x0                         /* pid2 */
+    mov     x0, #MAKO_ENG_API_V4
+    mov     x1, x21
+    bl      xe_fetch_ep_json
+    tbnz    x0, #63, .Lt5_fail
+    mov     x20, x0                         /* ep2_len */
+
+    /* Tamper check: flip 1 hex digit of stateRoot -> newPayloadV4 MUST return INVALID. */
+    ADR_PAGE(x0, g_xe_k_sr)
+    ADD_PAGEOFF(x0, g_xe_k_sr)
+    mov     x1, #9
+    mov     x2, x20
+    bl      xe_flip_ep_field_hex
+    cbnz    x0, .Lt5_fail
+    mov     x0, #MAKO_ENG_API_V4
+    mov     x1, x20
+    bl      xe_send_new_payload
+    cbnz    x0, .Lt5_fail
+    ADR_PAGE(x9, g_xe_pstat)
+    ADD_PAGEOFF(x9, g_xe_pstat)
+    ldr     x10, [x9, #ENGST_STATUS]
+    cmp     x10, #MAKO_ENG_STATUS_INVALID
+    b.ne    .Lt5_fail
+
+    /* Re-fetch clean cached payload via getPayloadV4, send newPayloadV4 -> VALID. */
+    mov     x0, #MAKO_ENG_API_V4
+    mov     x1, x21
+    bl      xe_fetch_ep_json
+    tbnz    x0, #63, .Lt5_fail
+    mov     x20, x0
+    mov     x0, #MAKO_ENG_API_V4
+    mov     x1, x20
+    bl      xe_send_new_payload
+    cbnz    x0, .Lt5_fail
+    ADR_PAGE(x9, g_xe_pstat)
+    ADD_PAGEOFF(x9, g_xe_pstat)
+    ldr     x10, [x9, #ENGST_STATUS]
+    cmp     x10, #MAKO_ENG_STATUS_VALID
+    b.ne    .Lt5_fail
+    ADR_PAGE(x0, g_xe_blocks)
+    ADD_PAGEOFF(x0, g_xe_blocks)
+    add     x0, x0, #((ENGBLK_SIZE * 2) + HDR_HASH)
+    bl      xe_advance_head
+    cbnz    x0, .Lt5_fail
+
+    /* Verify SSTORE persisted slot 0 == 0xdeadbeef in g_xe_db_canon & gas_used > 40000. */
+    ADR_PAGE(x0, g_xe_sload_key)
+    ADD_PAGEOFF(x0, g_xe_sload_key)
+    mov     x1, #64
+    bl      SYM(mako_bytes_zero)
+    mov     x0, x19
+    ADR_PAGE(x1, g_xe_dep_addr)
+    ADD_PAGEOFF(x1, g_xe_dep_addr)
+    ADR_PAGE(x2, g_xe_sload_key)
+    ADD_PAGEOFF(x2, g_xe_sload_key)
+    ADR_PAGE(x3, g_xe_sload_val)
+    ADD_PAGEOFF(x3, g_xe_sload_val)
+    bl      SYM(mako_db_sload)
+    tbnz    x0, #63, .Lt5_fail
+    ADR_PAGE(x9, g_xe_sload_val)
+    ADD_PAGEOFF(x9, g_xe_sload_val)
+    ldr     x10, [x9]
+    movz    x11, #0xbeef
+    movk    x11, #0xdead, lsl #16
+    cmp     x10, x11
+    b.ne    .Lt5_fail
+    ldp     x10, x11, [x9, #8]
+    orr     x10, x10, x11
+    ldr     x11, [x9, #24]
+    orr     x10, x10, x11
+    cbnz    x10, .Lt5_fail
+    ADR_PAGE(x9, g_xe_blocks)
+    ADD_PAGEOFF(x9, g_xe_blocks)
+    add     x9, x9, #(ENGBLK_SIZE * 2)
+    ldr     x10, [x9, #HDR_GAS_USED]
+    movz    x11, #40000
+    cmp     x10, x11
+    b.ls    .Lt5_fail
+
+    mov     x0, #0
+    b       .Lt5_ret
+.Lt5_fail:
+    mov     x0, #1
+.Lt5_ret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+FN_END mako_test_exec_engine_evm_contract_v3_v4

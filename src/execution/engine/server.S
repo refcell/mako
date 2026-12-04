@@ -638,6 +638,8 @@ FN_BEGIN mako_exec_eng_build_and_cache
     lsr     x1, x1, #1                      /* map ENG_F_{4788,2935,JOV} -> PATTR_F_* */
     and     x1, x1, #7
     str     x1, [x21, #PATTR_FLAGS]
+    ldr     x1, [x19, #ENGS_EVM_ARENA]
+    str     x1, [x21, #PATTR_EVM_ARENA]
     add     x0, sp, #720
     mov     x1, #POUT_SIZE
     bl      SYM(mako_bytes_zero)
@@ -1102,6 +1104,8 @@ FN_BEGIN mako_exec_eng_run_new_payload
     str     x1, [sp, #BCFG_FLAGS]
     ldr     x1, [x19, #ENGS_L1_FEE_PARAMS]
     str     x1, [sp, #BCFG_L1_FEE_PARAMS]
+    ldr     x1, [x19, #ENGS_EVM_ARENA]
+    str     x1, [sp, #BCFG_EVM_ARENA]
     add     x0, sp, #64
     mov     x1, #BOUT_SIZE
     bl      SYM(mako_bytes_zero)
@@ -1621,3 +1625,10 @@ FN_BEGIN mako_exec_eng_handle_http
     ldp     x29, x30, [sp], #80
     ret
 FN_END mako_exec_eng_handle_http
+
+/* 22. void mako_exec_eng_bind_evm_arena(MakoEngineServer *srv, const MakoBlockEvmArena *ar)
+ *     Binds an optional MakoBlockEvmArena for full EVM bytecode execution in FCU & newPayload. */
+FN_BEGIN mako_exec_eng_bind_evm_arena
+    str     x1, [x0, #ENGS_EVM_ARENA]
+    ret
+FN_END mako_exec_eng_bind_evm_arena

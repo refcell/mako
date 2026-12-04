@@ -27,6 +27,7 @@
 #include "../db/db.inc"
 #include "../payload/payload.inc"
 #include "node.inc"
+#include "evm_bridge.inc"
 #include "replay.inc"
 #include "replay_cli.inc"
 #include "runtime.inc"
@@ -394,6 +395,9 @@ FN_BEGIN mako_mrp_decode
     RCAR_PTR x3, x21, RCAR_PARENT_HDR
     RCAR_PTR x4, x21, RCAR_BLOCK_HDR
     bl      SYM(mako_mrp_bind_hdr)
+    RCAR_PTR x2, x21, RCAR_BCFG
+    RCAR_PTR x10, x21, RCAR_EVM_ARENA
+    str     x10, [x2, #BCFG_EVM_ARENA]
     mov     x9, #MRP_HDR_SIZE
     str     x9, [sp, #48]
     /* Accounts */
@@ -678,6 +682,8 @@ FN_BEGIN mako_replay_run_mrp
     mov     x0, x23
     mov     x1, x22
     bl      SYM(mako_replay_arena_init_ctx)
+    mov     x0, x23
+    bl      SYM(mako_replay_arena_init_evm)
     mov     x0, x23                         /* db = r_arena + RCAR_DB (0) */
     add     x1, x23, #RCAR_BND              /* bnd */
     add     x2, x23, #RCAR_RCTX             /* ctx */
@@ -799,3 +805,47 @@ FN_BEGIN mako_replay_cli_run_static
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_replay_cli_run_static
+
+/* 18. void mako_replay_arena_init_evm(u8 *r_arena)
+ *     Wires the static MakoBlockEvmArena at RCAR_EVM_ARENA inside the replay arena. */
+FN_BEGIN mako_replay_arena_init_evm
+    RCAR_PTR x8, x0, RCAR_EVM_ARENA
+    RCAR_PTR x10, x0, RCAR_EVM_STATE
+    str     x10, [x8, #BEVM_STATE]
+    RCAR_PTR x10, x0, RCAR_EVM_HOST
+    str     x10, [x8, #BEVM_HOST]
+    RCAR_PTR x10, x0, RCAR_EVM_VT
+    str     x10, [x8, #BEVM_VT]
+    RCAR_PTR x10, x0, RCAR_EVM_ENV
+    str     x10, [x8, #BEVM_ENV]
+    RCAR_PTR x10, x0, RCAR_EVM_ACCTS
+    mov     x11, #RCAR_EVM_MAX_ACCTS
+    stp     x10, x11, [x8, #BEVM_ACCTS]
+    RCAR_PTR x10, x0, RCAR_EVM_SLOTS
+    mov     x11, #RCAR_EVM_MAX_SLOTS
+    stp     x10, x11, [x8, #BEVM_SLOTS]
+    RCAR_PTR x10, x0, RCAR_EVM_TRANS
+    mov     x11, #RCAR_EVM_MAX_TRANS
+    stp     x10, x11, [x8, #BEVM_TRANS]
+    RCAR_PTR x10, x0, RCAR_EVM_JRN
+    mov     x11, #RCAR_EVM_MAX_JRN
+    stp     x10, x11, [x8, #BEVM_JRN]
+    RCAR_PTR x10, x0, RCAR_EVM_LOGS
+    mov     x11, #RCAR_EVM_MAX_LOGS
+    stp     x10, x11, [x8, #BEVM_LOGS]
+    RCAR_PTR x10, x0, RCAR_EVM_FRAME_ARENA
+    movz    x11, #(RCAR_EVM_FRAME_CAP & 0xffff)
+    movk    x11, #(RCAR_EVM_FRAME_CAP >> 16), lsl #16
+    stp     x10, x11, [x8, #BEVM_FRAME_ARENA]
+    RCAR_PTR x10, x0, RCAR_EVM_CODE_ARENA
+    mov     x11, #RCAR_EVM_CODE_CAP
+    stp     x10, x11, [x8, #BEVM_CODE_ARENA]
+    RCAR_PTR x10, x0, RCAR_EVM_LOG_RLP
+    mov     x11, #RCAR_EVM_LOG_RLP_CAP
+    stp     x10, x11, [x8, #BEVM_LOG_RLP]
+    RCAR_PTR x10, x0, RCAR_EVM_LOG_DATA
+    mov     x11, #RCAR_EVM_LOG_DATA_CAP
+    stp     x10, x11, [x8, #BEVM_LOG_DATA_BUF]
+    stp     xzr, xzr, [x8, #BEVM_RESERVED0]
+    ret
+FN_END mako_replay_arena_init_evm

@@ -48,7 +48,7 @@ _JW_LEN = 16
 
 _ENGBLK_SIZE = 800
 _ENGJOB_SIZE = 832
-_ENGS_SIZE = 384
+_ENGS_SIZE = 400
 _ENG_MAX_BLOCKS = 64
 _ENG_MAX_JOBS = 16
 _ENG_MAX_TXS = 256
@@ -75,6 +75,7 @@ _ENGS_WORK_TX_CAP = 176
 _ENGS_WORK_TX_ARENA = 184
 _ENGS_WORK_TX_ARENA_CAP = 192
 _ENGS_FLAGS = 208
+_ENGS_EVM_ARENA = 384
 
 _DB_ACC_PTR = 0
 _DB_ACC_CAP = 8
@@ -1688,4 +1689,19 @@ register_spec(ProofSpec(
     ),
     call_handler=_srv_call_handler,
     stack_limit=384,
+))
+
+
+# -- 22. mako_exec_eng_bind_evm_arena -----------------------------------------
+
+def _setup_bind_evm_arena(st: SymState) -> None:
+    srv = bv64(0x20000000)
+    st.regs[0] = srv
+    st.regions.append(MemRegion("srv", srv, bv64(_ENGS_SIZE), writable=True))
+
+
+register_spec(ProofSpec(
+    name="mako_exec_eng_bind_evm_arena",
+    setup=_setup_bind_evm_arena,
+    postcond=lambda e, ret: load_le(ret.mem, e.regs[0] + bv64(_ENGS_EVM_ARENA), 8) == e.regs[1],
 ))

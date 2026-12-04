@@ -67,7 +67,7 @@
 #define MRP_BLOCK_HDR          1008      /* MakoHeader (720B: 1008..1727) */
 #define MRP_HDR_SIZE           1728      /* 16-byte aligned fixed header size */
 
-/* Static zero-heap replay CLI workspace arena (RCAR_SIZE = 442336 bytes, 16-byte aligned). */
+/* Static zero-heap replay CLI workspace arena (RCAR_SIZE = 736032 bytes, 16-byte aligned). */
 #define RCAR_MAX_ACC           64
 #define RCAR_MAX_SLOT          128
 #define RCAR_MAX_TS            16
@@ -82,6 +82,15 @@
 #define RCAR_RLP_TMP_CAP       4096
 #define RCAR_WIT_RLP_CAP       512
 #define RCAR_MRP_BUF_CAP       65536
+#define RCAR_EVM_MAX_ACCTS     64
+#define RCAR_EVM_MAX_SLOTS     128
+#define RCAR_EVM_MAX_TRANS     32
+#define RCAR_EVM_MAX_JRN       256
+#define RCAR_EVM_MAX_LOGS      64
+#define RCAR_EVM_FRAME_CAP     198656    /* 4 * EVM_CHILD_ARENA_STRIDE (49664) */
+#define RCAR_EVM_CODE_CAP      16384
+#define RCAR_EVM_LOG_RLP_CAP   8192
+#define RCAR_EVM_LOG_DATA_CAP  8192
 
 #define RCAR_DB                0         /* MakoStateDb (160B) */
 #define RCAR_SR_SCR            160       /* MakoStateRootScratch (48B) */
@@ -116,6 +125,20 @@
 #define RCAR_WIT_MPT           305712    /* MakoMpt (5552B) */
 #define RCAR_WIT_NODES         311264    /* 128 * 512 = 65536B */
 #define RCAR_MRP_BUF           376800    /* 65536B disk-loaded .mrp bundle buffer */
-#define RCAR_SIZE              442336    /* 376800 + 65536, 16-byte aligned */
+#define RCAR_EVM_ARENA         442336    /* MakoBlockEvmArena (192B) */
+#define RCAR_EVM_STATE         442528    /* EvmState (128B) */
+#define RCAR_EVM_HOST          442656    /* MakoEvmBridgeHost (160B) */
+#define RCAR_EVM_VT            442816    /* EvmHostVtable (128B) */
+#define RCAR_EVM_ENV           442944    /* EvmEnv (224B) */
+#define RCAR_EVM_ACCTS         443168    /* 64 * 128 = 8192B */
+#define RCAR_EVM_SLOTS         451360    /* 128 * 128 = 16384B */
+#define RCAR_EVM_TRANS         467744    /* 32 * 128 = 4096B */
+#define RCAR_EVM_JRN           471840    /* 256 * 64 = 16384B */
+#define RCAR_EVM_LOGS          488224    /* 64 * 256 = 16384B */
+#define RCAR_EVM_FRAME_ARENA   504608    /* 4 * 49664 = 198656B */
+#define RCAR_EVM_CODE_ARENA    703264    /* 16384B */
+#define RCAR_EVM_LOG_RLP       719648    /* 8192B */
+#define RCAR_EVM_LOG_DATA      727840    /* 8192B */
+#define RCAR_SIZE              736032    /* 727840 + 8192, 16-byte aligned */
 
 #endif /* MAKO_EXECUTION_NODE_REPLAY_CLI_INC */

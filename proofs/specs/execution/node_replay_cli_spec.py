@@ -135,7 +135,55 @@ RCAR_STOR_MPT = 234624
 RCAR_STOR_NODES = 240176
 RCAR_WIT_MPT = 305712
 RCAR_WIT_NODES = 311264
-RCAR_SIZE = 442336
+RCAR_EVM_MAX_ACCTS = 64
+RCAR_EVM_MAX_SLOTS = 128
+RCAR_EVM_MAX_TRANS = 32
+RCAR_EVM_MAX_JRN = 256
+RCAR_EVM_MAX_LOGS = 64
+RCAR_EVM_FRAME_CAP = 198656
+RCAR_EVM_CODE_CAP = 16384
+RCAR_EVM_LOG_RLP_CAP = 8192
+RCAR_EVM_LOG_DATA_CAP = 8192
+RCAR_EVM_ARENA = 442336
+RCAR_EVM_STATE = 442528
+RCAR_EVM_HOST = 442656
+RCAR_EVM_VT = 442816
+RCAR_EVM_ENV = 442944
+RCAR_EVM_ACCTS = 443168
+RCAR_EVM_SLOTS = 451360
+RCAR_EVM_TRANS = 467744
+RCAR_EVM_JRN = 471840
+RCAR_EVM_LOGS = 488224
+RCAR_EVM_FRAME_ARENA = 504608
+RCAR_EVM_CODE_ARENA = 703264
+RCAR_EVM_LOG_RLP = 719648
+RCAR_EVM_LOG_DATA = 727840
+RCAR_SIZE = 736032
+
+BEVM_STATE = 0
+BEVM_HOST = 8
+BEVM_VT = 16
+BEVM_ENV = 24
+BEVM_ACCTS = 32
+BEVM_ACCTS_CAP = 40
+BEVM_SLOTS = 48
+BEVM_SLOTS_CAP = 56
+BEVM_TRANS = 64
+BEVM_TRANS_CAP = 72
+BEVM_JRN = 80
+BEVM_JRN_CAP = 88
+BEVM_LOGS = 96
+BEVM_LOGS_CAP = 104
+BEVM_FRAME_ARENA = 112
+BEVM_FRAME_CAP = 120
+BEVM_CODE_ARENA = 128
+BEVM_CODE_CAP = 136
+BEVM_LOG_RLP = 144
+BEVM_LOG_RLP_CAP = 152
+BEVM_LOG_DATA_BUF = 160
+BEVM_LOG_DATA_CAP = 168
+BEVM_RESERVED0 = 176
+BEVM_RESERVED1 = 184
 
 IO_VT_SIZE = 64
 CLI_CFG_SIZE = 96
@@ -869,7 +917,8 @@ def _ch_run_mrp(
     st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
 ) -> None:
     if target in (
-        "mako_replay_reset_result", "mako_replay_arena_init_db", "mako_replay_arena_init_ctx",
+        "mako_replay_reset_result", "mako_replay_arena_init_db",
+        "mako_replay_arena_init_ctx", "mako_replay_arena_init_evm",
     ):
         clobber_caller_saved(st, f"rm_{st.steps}")
         return
@@ -1034,4 +1083,49 @@ register_spec(ProofSpec(
     setup=_setup_cli_run_static,
     call_handler=_ch_cli_run_static,
     postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_INVALID)),
+))
+
+
+# ----------------------------------------------------------------------------
+# 18. mako_replay_arena_init_evm(r_arena)
+# ----------------------------------------------------------------------------
+def _setup_arena_init_evm(st: SymState) -> None:
+    st.regs[0] = _BASE_ARENA
+    st.regions.append(MemRegion("r_arena", _BASE_ARENA, bv64(RCAR_SIZE), writable=True))
+
+
+def _post_arena_init_evm(e: SymState, r: SymState) -> z3.BoolRef:
+    ea = _BASE_ARENA + bv64(RCAR_EVM_ARENA)
+    return z3.And(
+        load_le(r.mem, ea + bv64(BEVM_STATE), 8) == _BASE_ARENA + bv64(RCAR_EVM_STATE),
+        load_le(r.mem, ea + bv64(BEVM_HOST), 8) == _BASE_ARENA + bv64(RCAR_EVM_HOST),
+        load_le(r.mem, ea + bv64(BEVM_VT), 8) == _BASE_ARENA + bv64(RCAR_EVM_VT),
+        load_le(r.mem, ea + bv64(BEVM_ENV), 8) == _BASE_ARENA + bv64(RCAR_EVM_ENV),
+        load_le(r.mem, ea + bv64(BEVM_ACCTS), 8) == _BASE_ARENA + bv64(RCAR_EVM_ACCTS),
+        load_le(r.mem, ea + bv64(BEVM_ACCTS_CAP), 8) == bv64(RCAR_EVM_MAX_ACCTS),
+        load_le(r.mem, ea + bv64(BEVM_SLOTS), 8) == _BASE_ARENA + bv64(RCAR_EVM_SLOTS),
+        load_le(r.mem, ea + bv64(BEVM_SLOTS_CAP), 8) == bv64(RCAR_EVM_MAX_SLOTS),
+        load_le(r.mem, ea + bv64(BEVM_TRANS), 8) == _BASE_ARENA + bv64(RCAR_EVM_TRANS),
+        load_le(r.mem, ea + bv64(BEVM_TRANS_CAP), 8) == bv64(RCAR_EVM_MAX_TRANS),
+        load_le(r.mem, ea + bv64(BEVM_JRN), 8) == _BASE_ARENA + bv64(RCAR_EVM_JRN),
+        load_le(r.mem, ea + bv64(BEVM_JRN_CAP), 8) == bv64(RCAR_EVM_MAX_JRN),
+        load_le(r.mem, ea + bv64(BEVM_LOGS), 8) == _BASE_ARENA + bv64(RCAR_EVM_LOGS),
+        load_le(r.mem, ea + bv64(BEVM_LOGS_CAP), 8) == bv64(RCAR_EVM_MAX_LOGS),
+        load_le(r.mem, ea + bv64(BEVM_FRAME_ARENA), 8) == _BASE_ARENA + bv64(RCAR_EVM_FRAME_ARENA),
+        load_le(r.mem, ea + bv64(BEVM_FRAME_CAP), 8) == bv64(RCAR_EVM_FRAME_CAP),
+        load_le(r.mem, ea + bv64(BEVM_CODE_ARENA), 8) == _BASE_ARENA + bv64(RCAR_EVM_CODE_ARENA),
+        load_le(r.mem, ea + bv64(BEVM_CODE_CAP), 8) == bv64(RCAR_EVM_CODE_CAP),
+        load_le(r.mem, ea + bv64(BEVM_LOG_RLP), 8) == _BASE_ARENA + bv64(RCAR_EVM_LOG_RLP),
+        load_le(r.mem, ea + bv64(BEVM_LOG_RLP_CAP), 8) == bv64(RCAR_EVM_LOG_RLP_CAP),
+        load_le(r.mem, ea + bv64(BEVM_LOG_DATA_BUF), 8) == _BASE_ARENA + bv64(RCAR_EVM_LOG_DATA),
+        load_le(r.mem, ea + bv64(BEVM_LOG_DATA_CAP), 8) == bv64(RCAR_EVM_LOG_DATA_CAP),
+        load_le(r.mem, ea + bv64(BEVM_RESERVED0), 8) == bv64(0),
+        load_le(r.mem, ea + bv64(BEVM_RESERVED1), 8) == bv64(0),
+    )
+
+
+register_spec(ProofSpec(
+    name="mako_replay_arena_init_evm",
+    setup=_setup_arena_init_evm,
+    postcond=_post_arena_init_evm,
 ))
