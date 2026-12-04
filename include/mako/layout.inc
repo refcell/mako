@@ -1055,4 +1055,67 @@
 #define MAKO_PABI_ACT_ERR_ALREADY       5
 #define MAKO_PABI_ACT_ERR_NOT_ACT       6
 
+/* ============================================================================
+ * Base Receipt Envelope, Bloomless Storage RLP & RPC Fee Metadata (receipt_env.S)
+ * ============================================================================ */
+
+#define MAKO_RENV_FLAG_STATUS           1        /* EIP-658 boolean status */
+#define MAKO_RENV_FLAG_DEP_NONCE        2        /* Deposit receipt nonce present (Regolith+) */
+#define MAKO_RENV_FLAG_DEP_VER          4        /* Deposit receipt version present (Canyon+) */
+#define MAKO_RENV_FLAG_HAS_BLOOM        8        /* 256-byte logs_bloom populated */
+
+/* MakoReceiptEnv (336 bytes): unified BaseReceiptEnvelope / BaseReceipt */
+#define RENV_TX_TYPE                    0        /* u64: 0x00/0x01/0x02/0x04/0x79/0x7e */
+#define RENV_FLAGS                      8        /* u64: MAKO_RENV_FLAG_* bitmask */
+#define RENV_STATUS                     16       /* u64: 0 or 1 */
+#define RENV_CUM_GAS                    24       /* u64: cumulative_gas_used */
+#define RENV_DEP_NONCE                  32       /* u64: DepositReceipt.deposit_nonce */
+#define RENV_DEP_VERSION                40       /* u64: DepositReceipt.deposit_receipt_version */
+#define RENV_COMMITTED_PHASES           48       /* u64: TxBaseReceipt.committed_phases */
+#define RENV_RESERVED                   56       /* u64: reserved (0) */
+#define RENV_LOGS                       64       /* Slice (16B: pre-encoded logs RLP payload) */
+#define RENV_BLOOM                      80       /* u8[256] (ends at 336) */
+#define RENV_SIZE                       336
+
+/* RPC BaseTransactionReceipt / L1BlockInfo field presence bitmask */
+#define MAKO_RENV_META_L1_GAS_PRICE     1        /* l1GasPrice (non-deposit) */
+#define MAKO_RENV_META_L1_GAS_USED      2        /* l1GasUsed (non-deposit) */
+#define MAKO_RENV_META_L1_FEE           4        /* l1Fee (non-deposit) */
+#define MAKO_RENV_META_L1_FEE_SCALAR    8        /* l1FeeScalar (pre-Ecotone only) */
+#define MAKO_RENV_META_ECOTONE_FEES     16       /* l1BaseFeeScalar/l1BlobBaseFee/Scalar */
+#define MAKO_RENV_META_OPERATOR_FEE     32       /* operatorFeeScalar/Const (Isthmus+ & nonzero) */
+#define MAKO_RENV_META_DA_FOOTPRINT     64       /* daFootprintGasScalar & blobGasUsed (Jovian+) */
+#define MAKO_RENV_META_DEP_NONCE        128      /* depositNonce (Deposit & Regolith+) */
+#define MAKO_RENV_META_DEP_VER          256      /* depositReceiptVersion (Deposit & Canyon+) */
+#define MAKO_RENV_META_BASE_TX_FIELDS   512      /* payer/phaseStatuses/metadata (0x79) */
+#define MAKO_RENV_META_TO_IS_NULL       1024     /* BaseTx overrides receipt.to = null */
+
+/* MakoReceiptRpcIn (96 bytes): inputs to mako_renv_compute_rpc_meta */
+#define RMIN_TX_TYPE                    0        /* u64 */
+#define RMIN_UPGRADE_ID                 8        /* u64 (MAKO_SCHED_UPG_*) */
+#define RMIN_CUM_GAS                    16       /* u64 */
+#define RMIN_PREV_CUM_GAS               24       /* u64 */
+#define RMIN_MAX_FEE                    32       /* u64 (or Legacy/2930 gas_price) */
+#define RMIN_MAX_PRIO                   40       /* u64 (ignored for Legacy/2930/Deposit) */
+#define RMIN_BASE_FEE                   48       /* u64 */
+#define RMIN_FLZ_EST_SCALED             56       /* u64 (tx_estimated_size_fjord, scaled 1e6) */
+#define RMIN_OP_FEE_SCALAR              64       /* u64 */
+#define RMIN_OP_FEE_CONST               72       /* u64 */
+#define RMIN_DA_SCALAR                  80       /* u64 (u16 Jovian da_footprint_gas_scalar) */
+#define RMIN_DEP_NONCE                  88       /* u64 */
+#define RMIN_SIZE                       96
+
+/* MakoReceiptRpcMeta (80 bytes): derived RPC receipt fields */
+#define RMETA_FIELD_MASK                0        /* u64 (MAKO_RENV_META_* bitmask) */
+#define RMETA_GAS_USED                  8        /* u64 (cum_gas - prev_cum_gas) */
+#define RMETA_EFF_GAS_PRICE             16       /* u64 */
+#define RMETA_L1_DATA_GAS               24       /* u64 (Fjord fastlz data gas if >= Fjord) */
+#define RMETA_OPERATOR_FEE              32       /* u64 (Isthmus/Jovian operator fee) */
+#define RMETA_DA_FOOTPRINT              40       /* u64 (Jovian blob_gas_used) */
+#define RMETA_DEP_NONCE                 48       /* u64 (valid iff META_DEP_NONCE) */
+#define RMETA_DEP_VERSION               56       /* u64 (1 iff META_DEP_VER, else 0) */
+#define RMETA_OP_FEE_SCALAR             64       /* u64 (valid iff META_OPERATOR_FEE) */
+#define RMETA_OP_FEE_CONST              72       /* u64 (valid iff META_OPERATOR_FEE) */
+#define RMETA_SIZE                      80
+
 #endif /* MAKO_LAYOUT_INC */
