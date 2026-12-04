@@ -64,4 +64,14 @@
 #define MPT_ACCT_CODE_HASH    72
 #define MPT_ACCT_EXISTS       104
 
+/* OrderedListWalker constants & MakoMptListItem (32 bytes = 1 << 5). */
+#define MPT_EMPTY_STRING_CODE 0x80
+#define MPT_LIST_MAX_ITEMS    256
+#define MPT_LIST_MAX_DEPTH    32
+#define MPT_LITEM_SIZE        32
+#define MPT_LITEM_VAL_PTR     0
+#define MPT_LITEM_VAL_LEN     8
+#define MPT_LITEM_RLP_IDX     16
+#define MPT_LITEM_NIB_LEN     24
+
 #endif /* MAKO_PROOF_MPT_DEFS_INC */
