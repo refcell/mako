@@ -615,4 +615,51 @@
 #define MAKO_BTX_STRUCT_BAD_PAYER_AUTH  3
 #define MAKO_BTX_STRUCT_BAD_ACCT_CHANGE 4
 
+/* Transaction Bundle spec (`MakoBundleSpec`, 96 bytes). */
+#define BSPEC_SIZE                     96
+#define BSPEC_TXS                      0    /* Slice of MakoSlice raw EIP-2718 txs (len=count) */
+#define BSPEC_REVERTING                16   /* Slice of B256 allowed-reverting hashes (len=cnt) */
+#define BSPEC_DROPPING                 32   /* Slice of B256 allowed-dropping hashes (len=cnt) */
+#define BSPEC_BLOCK_NUM                48   /* u64: target block number (0 = any) */
+#define BSPEC_MIN_TS                   56   /* u64: inclusive min timestamp (0 = unbounded) */
+#define BSPEC_MAX_TS                   64   /* u64: inclusive max timestamp (0 = unbounded) */
+#define BSPEC_FLAGS                    72   /* u64: bit 0 = has_replacement_uuid */
+#define BSPEC_UUID                     80   /* u8[16]: 128-bit bundle / replacement UUID */
+
+/* Bundle eligibility status codes. */
+#define MAKO_BUNDLE_ELIG_OK            0
+#define MAKO_BUNDLE_ELIG_EMPTY         1
+#define MAKO_BUNDLE_ELIG_BAD_WINDOW    2
+#define MAKO_BUNDLE_ELIG_WRONG_BLOCK   3
+#define MAKO_BUNDLE_ELIG_TOO_EARLY     4
+#define MAKO_BUNDLE_ELIG_EXPIRED       5
+
+/* Bundle per-tx failure disposition codes. */
+#define MAKO_BUNDLE_ONFAIL_REJECT      0
+#define MAKO_BUNDLE_ONFAIL_REVERT_OK   1
+#define MAKO_BUNDLE_ONFAIL_DROP_OK     2
+
+/* Per-transaction bundle metering item (`MakoBundleTxMeter`, 160 bytes). */
+#define BTXM_SIZE                      160
+#define BTXM_TX_HASH                   0    /* B256 (32B) */
+#define BTXM_GAS_FEES                  32   /* U256 (32B) */
+#define BTXM_COINBASE_DIFF             64   /* U256 (32B) */
+#define BTXM_ETH_TO_COINBASE           96   /* U256 (32B) */
+#define BTXM_GAS_USED                  128  /* u64 */
+#define BTXM_EXEC_US_LO                136  /* u64: u128 lo */
+#define BTXM_EXEC_US_HI                144  /* u64: u128 hi */
+#define BTXM_DA_SIZE                   152  /* u64: Fjord estimated DA bytes */
+
+/* Aggregated bundle metering response (`MakoBundleMeter`, 192 bytes). */
+#define BMTR_SIZE                      192
+#define BMTR_BUNDLE_HASH               0    /* B256 (32B) */
+#define BMTR_BUNDLE_GAS_PRICE          32   /* U256 (32B) */
+#define BMTR_TOTAL_GAS_FEES            64   /* U256 (32B) */
+#define BMTR_COINBASE_DIFF             96   /* U256 (32B) */
+#define BMTR_ETH_TO_COINBASE           128  /* U256 (32B) */
+#define BMTR_TOTAL_GAS_USED            160  /* u64 */
+#define BMTR_TOTAL_EXEC_LO             168  /* u64: u128 lo */
+#define BMTR_TOTAL_EXEC_HI             176  /* u64: u128 hi */
+#define BMTR_TOTAL_DA_SIZE             184  /* u64 */
+
 #endif /* MAKO_LAYOUT_INC */
