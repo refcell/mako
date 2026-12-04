@@ -693,4 +693,54 @@
 #define MAKO_MAX_WITHDRAWALS_PER_PAYLOAD 0       /* Base V2+ withdrawals must be empty */
 #define MAKO_MAX_DECOMP_ENVELOPE_BYTES 10485760  /* 10 MiB */
 
+/* Base native precompile primitives (`base_precompiles.S`, base/base precompiles). */
+#define MAKO_BPREC_ACTIVATION_REGISTRY  0   /* 0x8453...0001 */
+#define MAKO_BPREC_POLICY_REGISTRY      1   /* 0x8453...0002 */
+#define MAKO_BPREC_B20_FACTORY          2   /* 0xB20F...0000 */
+#define MAKO_BPREC_NONCE_MANAGER        3   /* 0x8130...aa01 */
+#define MAKO_BPREC_TX_CONTEXT           4   /* 0x8130...aa02 */
+#define MAKO_BPREC_ADDR_COUNT           5
+
+#define MAKO_BPREC_ACT_POLICY_REGISTRY  0   /* keccak256("base.policy_registry") */
+#define MAKO_BPREC_ACT_B20_STABLECOIN   1   /* keccak256("base.b20_stablecoin") */
+#define MAKO_BPREC_ACT_B20_ASSET        2   /* keccak256("base.b20_asset") */
+#define MAKO_BPREC_ACT_COUNT            3
+
+#define MAKO_B20_PREFIX_BYTE            0xb2
+#define MAKO_B20_VARIANT_ASSET          0
+#define MAKO_B20_VARIANT_STABLECOIN     1
+
+#define MAKO_B20_PAUSE_TRANSFER         0
+#define MAKO_B20_PAUSE_MINT             1
+#define MAKO_B20_PAUSE_BURN             2
+#define MAKO_B20_PAUSE_SEIZE            3
+
+#define MAKO_B20_POLICY_TRANSFER_SENDER   0
+#define MAKO_B20_POLICY_TRANSFER_RECEIVER 1
+#define MAKO_B20_POLICY_TRANSFER_EXECUTOR 2
+#define MAKO_B20_POLICY_MINT_RECEIVER     3
+#define MAKO_B20_POLICY_SEIZE_EXEMPT      4
+#define MAKO_B20_POLICY_SEIZE_RECEIVER    5
+#define MAKO_B20_POLICY_SCOPE_COUNT       6
+
+#define MAKO_POL_TYPE_BLOCKLIST         0
+#define MAKO_POL_TYPE_ALLOWLIST         1
+#define MAKO_POL_TYPE_UNION             2
+#define MAKO_POL_TYPE_INTERSECT         3
+#define MAKO_POL_ALWAYS_ALLOW_ID        0
+#define MAKO_POL_MAX_BATCH_ACCOUNTS     64
+#define MAKO_POL_MIN_CHILDREN           2
+#define MAKO_POL_MAX_CHILDREN           4
+#define MAKO_BPREC_POLF_INVERTED        0x0100
+#define MAKO_BPREC_POLF_WELL_FORMED     0x0200
+#define MAKO_BPREC_POLF_COMPOSITE       0x0400
+#define MAKO_BPREC_POLF_BUILTIN         0x0800
+#define MAKO_BPREC_POLF_VALID_CHILD     0x1000
+
+#define MAKO_BPREC_CAP_BN254_PAIR       0
+#define MAKO_BPREC_CAP_BLS_G1_MSM       1
+#define MAKO_BPREC_CAP_BLS_G2_MSM       2
+#define MAKO_BPREC_CAP_BLS_PAIRING      3
+#define MAKO_BPREC_CAP_COUNT            4
+
 #endif /* MAKO_LAYOUT_INC */
