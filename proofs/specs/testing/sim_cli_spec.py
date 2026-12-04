@@ -95,13 +95,14 @@ def _cli_call(
         "mako_sim_run_swarm", "mako_sim_minimize_seed",
         "mako_sim_reorg_swarm", "mako_sim_partition_swarm",
         "mako_sim_challenge_swarm", "mako_sim_equivocation_swarm",
+        "mako_sim_e2e_swarm",
     ):
         check_mem_access(st, st.regs[2], 8, True, obligations, f"sw_o_0x{st.pc:x}")
         clobber_caller_saved(st, f"sw_{st.steps}")
         res = z3.BitVec(f"sw_r_{st.steps}", 64)
         st.path_conds.append(z3.Or(
             res == _MAKO_OK, res == _MAKO_ERR_INVALID,
-            res == _MAKO_ERR_OVERFLOW, res == _MAKO_ERR_FULL,
+            res == _MAKO_ERR_OVERFLOW, res == _MAKO_ERR_FULL, res == bv64(-15),
         ))
         st.regs[0] = res
         return
@@ -203,7 +204,7 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_sim_parse_mode",
     setup=lambda st: st.regions.append(MemRegion("out_def", st.regs[1], bv64(8), writable=True)),
-    postcond=lambda e, r: z3.ULE(r.regs[0], bv64(7)),
+    postcond=lambda e, r: z3.ULE(r.regs[0], bv64(8)),
 ))
 
 register_spec(ProofSpec(
@@ -212,6 +213,6 @@ register_spec(ProofSpec(
     call_handler=_cli_call,
     postcond=lambda e, r: z3.Or(
         r.regs[0] == _MAKO_OK, r.regs[0] == _MAKO_ERR_INVALID,
-        r.regs[0] == _MAKO_ERR_OVERFLOW, r.regs[0] == _MAKO_ERR_FULL,
+        r.regs[0] == _MAKO_ERR_OVERFLOW, r.regs[0] == _MAKO_ERR_FULL, r.regs[0] == bv64(-15),
     ),
 ))

@@ -115,4 +115,34 @@
 #define EQST_BAD_FINAL      48
 #define EQST_DIGEST         56
 
+/* MakoE2eState (128 bytes = 1 << 7): L1->Derivation->L2->Proposer->Challenger->Bond DST.
+ *  [0]   seed            (u64)
+ *  [8]   l1_block        (u64 current L1 head number)
+ *  [16]  l1_timestamp    (u64 current L1 timestamp seconds)
+ *  [24]  l2_safe_head    (u64 latest derived & executed L2 block)
+ *  [32]  anchor_l2       (u64 finalized anchor L2 block — MUST be monotonic)
+ *  [40]  epochs_run      (u64)
+ *  [48]  l1_reorgs       (u64 injected L1 reorgs recovered cleanly)
+ *  [56]  proposals_ok    (u64 honest proposals finalized & settled)
+ *  [64]  proposals_bad   (u64 Byzantine proposals injected & caught)
+ *  [72]  zk_fallbacks    (u64 TEE prover failures caught via ZK fallback)
+ *  [80]  bonds_settled   (u64 DelayedWETH bond claims matured & settled)
+ *  [88]  bad_finalized   (u64 — safety invariant: MUST stay 0)
+ *  [96]  digest          (u64 deterministic state commitment)
+ *  [104..127] reserved */
+#define E2E_SIZE            128
+#define E2E_SEED            0
+#define E2E_L1_BLOCK        8
+#define E2E_L1_TS           16
+#define E2E_L2_SAFE         24
+#define E2E_ANCHOR_L2       32
+#define E2E_EPOCHS          40
+#define E2E_REORGS          48
+#define E2E_PROP_OK         56
+#define E2E_PROP_BAD        64
+#define E2E_ZK_FB           72
+#define E2E_SETTLED         80
+#define E2E_BAD_FINAL       88
+#define E2E_DIGEST          96
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */
