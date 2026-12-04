@@ -3,7 +3,7 @@
 All numbers below are measured directly on native Apple Silicon AArch64 (`just bench`,
 `just verify`, `just metrics`, `otool -L`). Never extrapolate or fabricate figures.
 
-## Measured Snapshot (v0.6.0 — 2026-12-03)
+## Measured Snapshot (v0.7.0 — 2026-12-04)
 
 ### Proof Coverage & Binary Footprint
 
@@ -11,60 +11,75 @@ All numbers below are measured directly on native Apple Silicon AArch64 (`just b
 | --- | --- |
 | Target architecture | AArch64 (`arm64-apple-darwin`) |
 | Runtime dependencies (`otool -L`) | `/usr/lib/libSystem.B.dylib` only (zero third-party deps) |
-| Linked binary sizes | `mako` `377.3 KB`, `mako-sim` `114.9 KB`, `mako-bench` `290.2 KB`, `mako-test` `1.52 MB` |
-| Verified function coverage | `3,378 / 3,378` (`100.0%`) |
-| Machine-checked SMT-LIB2 obligations | `103,254` UNSAT (`0 sorry`, `0 admit`, `271` spec modules) |
-| Native assembly tests (`just test`) | `421 / 421` PASS + `320 / 320` official Ethereum/OP/RFC vectors PASS |
-| Library assembly LOC (`just metrics`) | `142,541` non-blank lines |
-| Test assembly LOC (`just metrics`) | `78,909` non-blank lines |
-| Formal proof spec LOC (`just metrics`) | `141,786` lines |
+| Linked binary sizes | `mako` `523.7 KB`, `mako-sim` `163.3 KB`, `mako-bench` `371.3 KB`, `mako-test` `1.95 MB` |
+| Verified function coverage | `4,183 / 4,183` (`100.0%`) |
+| Machine-checked SMT-LIB2 obligations | `130,342` UNSAT (`0 sorry`, `0 admit`, `315` spec modules) |
+| Native assembly tests (`just test`) | `506 / 506` PASS + `385 / 385` official Ethereum/OP/RFC vectors PASS |
+| Library assembly LOC (`just metrics`) | `178,765` non-blank lines |
+| Test assembly LOC (`just metrics`) | `101,658` non-blank lines |
+| Formal proof spec LOC (`just metrics`) | `179,304` lines |
 
-### Native AArch64 Microbenchmarks (`just bench`, 40 verified benchmarks, median of 3 runs)
+### Native AArch64 Microbenchmarks (`just bench`, 51 verified benchmarks, median of 3 runs)
 
 | Benchmark | Iterations | Elapsed Time | Latency / Op | Throughput |
 | --- | ---: | ---: | ---: | ---: |
-| `u256_add` (`mako_u256_add`) | `1,048,576` | `0.87 ms` | `0.83 ns/op` | `1,205M ops/s` |
-| `u256_mul` (`mako_u256_mul`) | `1,048,576` | `23.01 ms` | `21.94 ns/op` | `45.6M ops/s` |
-| `u256_udivmod` (`mako_u256_udivmod`) | `65,536` | `116.72 ms` | `1,781 ns/op` | `561.5K ops/s` |
-| `keccak256_128B` (`mako_keccak256`, ARMv8 SHA3) | `65,536` | `14.16 ms` | `216.1 ns/op` | `592.4 MB/s` |
-| `sha256_128B` (`mako_sha256`, ARMv8 SHA2) | `65,536` | `3.84 ms` | `58.56 ns/op` | `2,186 MB/s` |
-| `secp256k1_fp_mul` (`mako_secp_fp_mul`) | `262,144` | `5.30 ms` | `20.22 ns/op` | `49.5M ops/s` |
-| `secp256k1_fp_inv` (`mako_secp_fp_inv`) | `4,096` | `104.98 ms` | `25.63 us/op` | `39.0K ops/s` |
-| `secp256k1_ecrecover` (precompile `0x01`) | `64` | `19.11 ms` | `298.6 us/op` | `3,349 ops/s` |
-| `bn254_ecpairing_2p` (EIP-197 2-pair identity) | `4` | `180.00 ms` | `45.00 ms/op` | `22.2 pairings/s` |
-| `bls12_381_g1_add` (EIP-2537 G1 add + subchk) | `256` | `7.18 ms` | `28.05 us/op` | `35.7K ops/s` |
-| `bls12_381_pairing` (EIP-2537 1-pair full check) | `4` | `6.23 ms` | `1.56 ms/op` | `641.9 pairings/s` |
-| `kzg_point_eval_0a` (EIP-4844 mainnet proof) | `4` | `76.87 ms` | `19.22 ms/op` | `52.0 proofs/s` |
-| `modexp_rsa2048` (EIP-198/7883 RSA-2048 e=65537) | `256` | `83.59 ms` | `326.5 us/op` | `3,062 ops/s` |
-| `blake2f_12rounds` (EIP-152 BLAKE2b compress) | `65,536` | `29.38 ms` | `448.3 ns/op` | `2.23M ops/s` |
-| `chacha20_poly256B` (RFC 8439 AEAD 256B+32B) | `65,536` | `23.56 ms` | `359.5 ns/op` | `712.1 MB/s` |
-| `blob_vhash_sha256` (EIP-4844 48B->32B vhash) | `65,536` | `1.33 ms` | `20.28 ns/op` | `49.3M hashes/s` |
-| `p256_verify_0x100` (RIP-7212 / EIP-7951) | `16` | `3.10 ms` | `193.5 us/op` | `5,167 ops/s` |
-| `tee_pcr0_hash` (AWS Nitro PCR0 image hash) | `65,536` | `8.89 ms` | `135.6 ns/op` | `7.37M hashes/s` |
-| `kv_journal_rec` (128B checksummed KV enc+dec) | `65,536` | `129.17 ms` | `1.97 us/op` | `507.4K recs/s` |
-| `l1_head_walk_8` (8-hop verified L1 chain walk) | `65,536` | `0.71 ms` | `10.77 ns/op` | `92.9M walks/s` |
-| `schedule_id_pin` (12-upgrade ScheduleId chain) | `65,536` | `383.86 ms` | `5.86 us/op` | `170.7K pins/s` |
-| `rlp_decode_hdr` (`mako_rlp_decode_header`) | `1,048,576` | `1.16 ms` | `1.10 ns/op` | `905.7M ops/s` |
-| `mpt_hp_decode` (`mako_mpt_hp_decode`, 33 B) | `1,048,576` | `48.31 ms` | `46.07 ns/op` | `21.7M ops/s` |
-| `evm_stack_push_pop` (push+pop pair) | `1,048,576` | `4.18 ms` | `3.99 ns/pair` | `250.9M pairs/s` |
-| `http_parse_req` (Engine API POST + JWT) | `262,144` | `46.24 ms` | `176.4 ns/req` | `5.67M req/s` |
-| `json_obj_get` (JSON-RPC 2.0 lookup) | `262,144` | `72.65 ms` | `277.1 ns/op` | `3.61M ops/s` |
-| `zlib_decompress` (RFC 1950 + Adler-32) | `65,536` | `75.63 ms` | `1,154 ns/op` | `866.6K frames/s` |
-| `flz_compress_256B` (OP Stack Fjord FastLZ) | `4,096` | `80.96 ms` | `19.77 us/op` | `13.0 MB/s` |
-| `deflate_ht_256B` (O(N) 32 KiB DEFLATE HT) | `2,048` | `66.71 ms` | `32.58 us/op` | `7.9 MB/s` |
-| `tx_decode_eip1559` (RLP + Keccak-256 hash) | `65,536` | `29.98 ms` | `457.4 ns/tx` | `2.19M tx/s` |
-| `eip2935_ring_slot` (`block_num % 8191`) | `1,048,576` | `1.18 ms` | `1.13 ns/op` | `888.2M ops/s` |
-| `eip4788_root_rw` (StateDB journaled R+W) | `65,536` | `2.35 ms` | `35.88 ns/op` | `27.9M ops/s` |
-| `eip7702_codec` (23B delegation encode+parse) | `1,048,576` | `1.74 ms` | `1.66 ns/op` | `603.9M ops/s` |
-| `dst_l2_slot_200ms` (4-node DST + Keccak) | `64` | `32.5 us` | `508.5 ns/slot` | `393,300x` real-time |
-| `proof_dispute_round` (DST + OutputV0 + FDG) | `32` | `96.7 us` | `3.02 us/game` | `330.9K games/s` |
-| `dst_l1_reorg_4n` (4-node L1 reorg + rollback) | `16` | `241.2 us` | `15.08 us/run` | `66.3K runs/s` |
-| `dst_partition_wal` (asym partition + WAL) | `16` | `209.2 us` | `13.07 us/run` | `76.5K runs/s` |
-| `dst_challenge_16e` (16-epoch bond/slash DST) | `16` | `44.6 us` | `2.79 us/run` | `358.9K runs/s` |
-| `dst_equivoc_16r` (16-round equivocation DST) | `16` | `11.5 us` | `718.8 ns/run` | `1.39M runs/s` |
-| `dst_l2_e2e_16e` (16-epoch full L2 E2E DST) | `16` | `29.1 us` | `1.82 us/run` | `550.1K runs/s` |
+| `u256_add` (`mako_u256_add`) | `1,048,576` | `821.8 us` | `0.78 ns/op` | `1,275.9M ops/s` |
+| `u256_mul` (`mako_u256_mul`) | `1,048,576` | `15.38 ms` | `14.67 ns/op` | `68.2M ops/s` |
+| `u256_udivmod` (`mako_u256_udivmod`) | `65,536` | `72.80 ms` | `1.11 us/op` | `900.2K ops/s` |
+| `keccak256_128B` (`mako_keccak256`, ARMv8 SHA3) | `65,536` | `8.82 ms` | `134.5 ns/op` | `951.4 MB/s` |
+| `sha256_128B` (`mako_sha256`, ARMv8 SHA2) | `65,536` | `3.66 ms` | `55.91 ns/op` | `2,289.3 MB/s` |
+| `secp256k1_fp_mul` (`mako_secp_fp_mul`) | `262,144` | `4.87 ms` | `18.59 ns/op` | `53.8M ops/s` |
+| `secp256k1_fp_inv` (`mako_secp_fp_inv`) | `4,096` | `27.19 ms` | `6.64 us/op` | `150.6K ops/s` |
+| `secp256k1_ecrecover` (precompile `0x01`) | `64` | `13.24 ms` | `206.85 us/op` | `4.8K ops/s` |
+| `bn254_ecpairing_2p` (EIP-197 2-pair identity) | `4` | `48.64 ms` | `12.16 ms/op` | `82.2 pairings/s` |
+| `bls12_381_g1_add` (EIP-2537 G1 add + subchk) | `256` | `6.57 ms` | `25.67 us/op` | `39.0K ops/s` |
+| `bls12_381_pairing` (EIP-2537 1-pair full check) | `4` | `4.88 ms` | `1.22 ms/op` | `819.6 pairings/s` |
+| `kzg_point_eval_0a` (EIP-4844 mainnet proof) | `4` | `9.79 ms` | `2.45 ms/op` | `408.6 proofs/s` |
+| `modexp_rsa2048` (EIP-198/7883 RSA-2048 e=65537) | `256` | `29.39 ms` | `114.81 us/op` | `8.7K ops/s` |
+| `blake2f_12rounds` (EIP-152 BLAKE2b compress) | `65,536` | `10.81 ms` | `165.0 ns/op` | `6.1M ops/s` |
+| `chacha20_poly256B` (RFC 8439 AEAD 256B+32B) | `65,536` | `20.57 ms` | `313.8 ns/op` | `815.8 MB/s` |
+| `blob_vhash_sha256` (EIP-4844 48B->32B vhash) | `65,536` | `1.22 ms` | `18.58 ns/op` | `53.8M hashes/s` |
+| `p256_verify_0x100` (RIP-7212 / EIP-7951) | `16` | `2.83 ms` | `177.10 us/op` | `5.6K ops/s` |
+| `tee_pcr0_hash` (AWS Nitro PCR0 image hash) | `65,536` | `8.21 ms` | `125.3 ns/op` | `8.0M hashes/s` |
+| `tee_cose_parse` (Nitro COSE_Sign1 + CRL allow) | `65,536` | `480.2 us` | `7.33 ns/op` | `136.5M ops/s` |
+| `psrv_session_id` (Keccak-256 ProverSession ID) | `65,536` | `9.20 ms` | `140.3 ns/op` | `7.1M ids/s` |
+| `zk_plonk_seal` (SP1 PLONK on-chain seal enc) | `65,536` | `1.22 ms` | `18.63 ns/op` | `53.7M seals/s` |
+| `kv_journal_rec` (128B checksummed KV enc+dec) | `65,536` | `36.12 ms` | `551.1 ns/op` | `1.8M recs/s` |
+| `l1_head_walk_8` (8-hop verified L1 chain walk) | `65,536` | `632.0 us` | `9.64 ns/op` | `103.7M walks/s` |
+| `schedule_id_pin` (12-upgrade ScheduleId chain) | `65,536` | `107.43 ms` | `1.64 us/op` | `610.0K pins/s` |
+| `rlp_decode_hdr` (`mako_rlp_decode_header`) | `1,048,576` | `1.09 ms` | `1.04 ns/op` | `958.0M ops/s` |
+| `mpt_hp_decode` (`mako_mpt_hp_decode`, 33 B) | `1,048,576` | `11.41 ms` | `10.88 ns/op` | `91.9M ops/s` |
+| `list_walker_idx` (MPT ListWalker RLP idx+reord) | `262,144` | `797.6 us` | `3.04 ns/op` | `328.7M ops/s` |
+| `hsvc_hint_parse` (Host 13-HintType inline parse) | `262,144` | `459.6 us` | `1.75 ns/op` | `570.3M ops/s` |
+| `cdrv_attempt_step` (Challenger attempt init+need) | `262,144` | `467.7 us` | `1.78 ns/op` | `560.5M ops/s` |
+| `triedb_holocene` (Holocene 9B extra_data R+W) | `262,144` | `400.2 us` | `1.53 ns/op` | `655.1M ops/s` |
+| `wrpc_req_build` (`debug_executionWitness` JSON) | `65,536` | `2.54 ms` | `38.81 ns/req` | `25.8M reqs/s` |
+| `rcache_lru_get` (Reorg-checked LRU put+get) | `65,536` | `6.11 ms` | `93.27 ns/op` | `10.7M ops/s` |
+| `evm_stack_push_pop` (push+pop pair) | `1,048,576` | `3.84 ms` | `3.66 ns/pair` | `273.2M pairs/s` |
+| `http_parse_req` (Engine API POST + JWT) | `262,144` | `26.38 ms` | `100.6 ns/req` | `9.9M reqs/s` |
+| `json_obj_get` (JSON-RPC 2.0 lookup) | `262,144` | `23.02 ms` | `87.81 ns/op` | `11.4M ops/s` |
+| `zlib_decompress` (RFC 1950 + Adler-32) | `65,536` | `14.53 ms` | `221.7 ns/op` | `4.5M frames/s` |
+| `flz_compress_256B` (OP Stack Fjord FastLZ) | `4,096` | `35.51 ms` | `8.67 us/op` | `29.5 MB/s` |
+| `deflate_ht_256B` (O(N) 32 KiB DEFLATE HT) | `2,048` | `5.67 ms` | `2.77 us/op` | `92.4 MB/s` |
+| `tx_decode_eip1559` (RLP + Keccak-256 hash) | `65,536` | `18.74 ms` | `286.0 ns/tx` | `3.5M tx/s` |
+| `eip2935_ring_slot` (`block_num % 8191`) | `1,048,576` | `819.5 us` | `0.78 ns/op` | `1,279.6M ops/s` |
+| `eip4788_root_rw` (StateDB journaled R+W) | `65,536` | `2.16 ms` | `32.91 ns/op` | `30.4M ops/s` |
+| `eip7702_codec` (23B delegation encode+parse) | `1,048,576` | `1.60 ms` | `1.53 ns/op` | `653.9M ops/s` |
+| `dst_l2_slot_200ms` (4-node DST + Keccak) | `64` | `30.4 us` | `474.6 ns/slot` | `421,399x real-time` |
+| `proof_dispute_round` (DST + OutputV0 + FDG) | `32` | `95.0 us` | `2.97 us/game` | `336.7K games/s` |
+| `dst_l1_reorg_4n` (4-node L1 reorg + rollback) | `16` | `219.6 us` | `13.72 us/run` | `72.9K runs/s` |
+| `dst_partition_wal` (asym partition + WAL) | `16` | `196.0 us` | `12.25 us/run` | `81.6K runs/s` |
+| `dst_challenge_16e` (16-epoch bond/slash DST) | `16` | `42.0 us` | `2.62 us/run` | `381.3K runs/s` |
+| `dst_equivoc_16r` (16-round equivocation DST) | `16` | `11.0 us` | `687.5 ns/run` | `1.5M runs/s` |
+| `dst_l2_e2e_16e` (16-epoch full L2 E2E DST) | `16` | `27.6 us` | `1.72 us/run` | `580.0K runs/s` |
+| `dst_zkworker_16s` (16-seed ZK prover pool DST) | `16` | `8.8 us` | `552.1 ns/seed` | `1.8M seeds/s` |
+| `dst_registrar_16s` (16-seed Nitro CRL+RPC DST) | `16` | `70.8 us` | `4.43 us/seed` | `225.9K seeds/s` |
 
 ## Previous Snapshots
+
+### v0.6.0 (2026-12-03)
+- Verified coverage: `3,378 / 3,378` (`100.0%`), `103,254` SMT obligations UNSAT, `421` tests PASS + `320` EF/OP vectors.
+- `asm_lib_nonblank_loc=142,541`, `asm_test_nonblank_loc=78,909`, `proof_spec_loc=141,786`.
 
 ### v0.5.0 (2026-12-03)
 - Verified coverage: `2,708 / 2,708` (`100.0%`), `78,213` SMT obligations UNSAT, `349` tests PASS + `258` EF/OP vectors.
