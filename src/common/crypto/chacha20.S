@@ -380,6 +380,32 @@ FN_BEGIN mako_poly1305_block
     ret
 FN_END mako_poly1305_block
 
+/* (x0, x1, x2) = mako_poly1305_fold_x2(u64 p0..p4 in x0..x4)
+ * Folds 5-limb 261-bit sum S = p0 + p1*2^64 + p2*2^128 + p3*2^192 + p4*2^256 (p4 <= 31)
+ * mod (2^130 - 5), returning (h0, h1, h2) in (x0, x1, x2) with h2 <= 4. Zero stack frame. */
+FN_BEGIN mako_poly1305_fold_x2
+    and     x5,  x2,  #3                /* h2' = p2 & 3 */
+    extr    x6,  x3,  x2,  #2           /* u0 = (p2 >> 2) | (p3 << 62) */
+    extr    x7,  x4,  x3,  #2           /* u1 = (p3 >> 2) | (p4 << 62) */
+    lsr     x8,  x4,  #2                /* u2 = p4 >> 2 */
+    lsl     x9,  x6,  #2                /* v0 = u0 << 2 */
+    extr    x10, x7,  x6,  #62          /* v1 = (u0 >> 62) | (u1 << 2) */
+    extr    x11, x8,  x7,  #62          /* v2 = (u1 >> 62) | (u2 << 2) */
+    adds    x0,  x0,  x6                /* + U */
+    adcs    x1,  x1,  x7
+    adc     x5,  x5,  x8
+    adds    x0,  x0,  x9                /* + 4*U */
+    adcs    x1,  x1,  x10
+    adc     x5,  x5,  x11
+    lsr     x6,  x5,  #2                /* final partial fold: h2 <= 4 */
+    and     x2,  x5,  #3
+    add     x6,  x6,  x6, lsl #2        /* c = (h2' >> 2) * 5 */
+    adds    x0,  x0,  x6
+    adcs    x1,  x1,  xzr
+    adc     x2,  x2,  xzr
+    ret
+FN_END mako_poly1305_fold_x2
+
 /* void mako_poly1305_update_padded(Poly1305Ctx *ctx, const u8 *data, u64 len,
  *                                  u64 zero_pad).
  * If zero_pad == 0: RFC 8439 Poly1305 tail (append 0x01, pad=0).
@@ -395,6 +421,14 @@ FN_BEGIN mako_poly1305_update_padded
     mov     x21, x2
     mov     x22, x3
 
+    lsr     x2, x21, #5
+    cbz     x2, .Lp13_upd_loop
+    mov     x0, x19
+    mov     x1, x20
+    bl      SYM(mako_poly1305_blocks_x2)
+    and     x3, x21, #~31
+    add     x20, x20, x3
+    and     x21, x21, #31
 .Lp13_upd_loop:
     cmp     x21, #16
     b.lo    .Lp13_upd_tail

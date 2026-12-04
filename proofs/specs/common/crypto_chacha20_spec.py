@@ -283,6 +283,13 @@ def _cc_flow_handler(
         check_mem_access(st, st.regs[1], 16, False, obligations, f"cc_pbb_0x{st.pc:x}")
         clobber_caller_saved(st, f"cc_pb_{st.steps}")
         return
+    if target == "mako_poly1305_blocks_x2":
+        check_mem_access(st, st.regs[0], 64, True, obligations, f"cc_px2c_0x{st.pc:x}")
+        _check_sym_access(
+            st, st.regs[1], st.regs[2] << 5, False, obligations, f"cc_px2d_0x{st.pc:x}",
+        )
+        clobber_caller_saved(st, f"cc_px2_{st.steps}")
+        return
     if target == "mako_poly1305_update_padded":
         check_mem_access(st, st.regs[0], 64, True, obligations, f"cc_puc_0x{st.pc:x}")
         _check_sym_access(st, st.regs[1], st.regs[2], False, obligations, f"cc_pud_0x{st.pc:x}")
@@ -516,6 +523,47 @@ register_spec(ProofSpec(
     name="mako_poly1305_block",
     setup=_setup_poly_block,
     postcond=_post_poly_block,
+))
+
+
+def _setup_poly_fold_x2(st: SymState) -> None:
+    # S = p0 + p1*2^64 + p2*2^128 + p3*2^192 + p4*2^256 with p4 <= 31 (S < 2^261).
+    st.path_conds.append(z3.ULE(st.regs[4], bv64(31)))
+
+
+def _post_poly_fold_x2(e: SymState, r: SymState) -> z3.BoolRef:
+    # Exact 5-limb -> 3-limb mod (2^130 - 5) fold carry-chain + h2 <= 4 bound.
+    p0, p1, p2, p3, p4 = e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4]
+    h2_0 = p2 & bv64(3)
+    u0 = z3.Extract(65, 2, z3.Concat(p3, p2))
+    u1 = z3.Extract(65, 2, z3.Concat(p4, p3))
+    u2 = z3.LShR(p4, 2)
+    v0 = u0 << 2
+    v1 = z3.Extract(125, 62, z3.Concat(u1, u0))
+    v2 = z3.Extract(125, 62, z3.Concat(u2, u1))
+    s0, c0 = _adds64(p0, u0)
+    s1, c1 = _adcs64(p1, u1, c0)
+    s2 = _adc64(h2_0, u2, c1)
+    t0, c2 = _adds64(s0, v0)
+    t1, c3 = _adcs64(s1, v1, c2)
+    t2 = _adc64(s2, v2, c3)
+    q = z3.LShR(t2, 2)
+    red = q + (q << 2)
+    nh0, c4 = _adds64(t0, red)
+    nh1, c5 = _adcs64(t1, bv64(0), c4)
+    nh2 = _adc64(t2 & bv64(3), bv64(0), c5)
+    return z3.And(
+        r.regs[0] == nh0,
+        r.regs[1] == nh1,
+        r.regs[2] == nh2,
+        z3.ULE(r.regs[2], bv64(4)),
+    )
+
+
+register_spec(ProofSpec(
+    name="mako_poly1305_fold_x2",
+    setup=_setup_poly_fold_x2,
+    postcond=_post_poly_fold_x2,
 ))
 
 

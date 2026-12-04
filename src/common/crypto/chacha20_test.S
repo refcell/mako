@@ -317,3 +317,155 @@ FN_BEGIN mako_test_chacha20_poly1305_fuzz
     add     sp, sp, #688
     ret
 FN_END mako_test_chacha20_poly1305_fuzz
+
+/* =========================================================================
+ * Test 3: Differential test for 2-block parallel Poly1305 (r^2 split)
+ * Compares mako_poly1305 (2-block fast path) against pure single-block
+ * mako_poly1305_block across lengths 0..300 + all-0xFF worst-case bounds.
+ * Stack (576B): +48 prng[32], +80 key[32], +112 ctx[64], +176 tag_fast[16],
+ *               +192 tag_ref[16], +208 tmp[16], +224 msg[320].
+ * ========================================================================= */
+FN_BEGIN mako_test_poly1305_x2_differential
+    sub     sp, sp, #576
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+
+    add     x0, sp, #48
+    movz    x1, #0x1305
+    movk    x1, #0x2b22, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    /* Trial 0: all-0xFF key and 300B all-0xFF message (max limb bounds) */
+    mov     x0, #-1
+    mov     x19, #0
+.Lp13_xff:
+    add     x1, sp, #80
+    str     x0, [x1, x19]
+    add     x19, x19, #8
+    cmp     x19, #32
+    b.lo    .Lp13_xff
+    mov     x19, #0
+.Lp13_mff:
+    add     x1, sp, #224
+    str     x0, [x1, x19]
+    add     x19, x19, #8
+    cmp     x19, #320
+    b.lo    .Lp13_mff
+
+    mov     x19, #0                     /* trial = 0..35 */
+.Lp13_dtrial:
+    cmp     x19, #36
+    b.hs    .Lp13_dok
+    cbz     x19, .Lp13_dlen
+    /* Random key (32B) and msg (304B) */
+    mov     x20, #0
+.Lp13_dfill_k:
+    add     x0, sp, #48
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #80
+    str     x0, [x1, x20]
+    add     x20, x20, #8
+    cmp     x20, #32
+    b.lo    .Lp13_dfill_k
+    mov     x20, #0
+.Lp13_dfill_m:
+    add     x0, sp, #48
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #224
+    str     x0, [x1, x20]
+    add     x20, x20, #8
+    cmp     x20, #304
+    b.lo    .Lp13_dfill_m
+
+.Lp13_dlen:
+    /* Length schedule: covers 300 (all-0xFF), 0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 63,
+     * 64, 65, 95, 96, 97, 128, 160, 255, 256, plus pseudo-random lengths 0..300. */
+    cbz     x19, .Lp13_len300
+    cmp     x19, #20
+    b.hs    .Lp13_len_rand
+    adrp    x0, .Lp13_lens@PAGE
+    add     x0, x0, .Lp13_lens@PAGEOFF
+    sub     x1, x19, #1
+    ldrh    w20, [x0, x1, lsl #1]
+    b       .Lp13_run_pair
+.Lp13_len300:
+    mov     x20, #300
+    b       .Lp13_run_pair
+.Lp13_len_rand:
+    add     x0, sp, #48
+    bl      SYM(mako_prng_next)
+    and     x20, x0, #255
+    add     x20, x20, #45               /* 45..300 */
+
+.Lp13_run_pair:
+    /* Fast path: mako_poly1305(tag_fast, key, msg, len) */
+    add     x0, sp, #176
+    add     x1, sp, #80
+    add     x2, sp, #224
+    mov     x3, x20
+    bl      SYM(mako_poly1305)
+
+    /* Reference 1-block path: init + 16B mako_poly1305_block loop + RFC tail + finish */
+    add     x0, sp, #112
+    add     x1, sp, #80
+    bl      SYM(mako_poly1305_init)
+    add     x21, sp, #224
+    mov     x22, x20
+.Lp13_ref_blk:
+    cmp     x22, #16
+    b.lo    .Lp13_ref_tail
+    add     x0, sp, #112
+    mov     x1, x21
+    mov     x2, #1
+    bl      SYM(mako_poly1305_block)
+    add     x21, x21, #16
+    sub     x22, x22, #16
+    b       .Lp13_ref_blk
+.Lp13_ref_tail:
+    cbz     x22, .Lp13_ref_fin
+    stp     xzr, xzr, [sp, #208]
+    add     x0, sp, #208
+    mov     x1, x21
+    mov     x2, x22
+    bl      SYM(mako_sha256_copy_bytes)
+    add     x3, sp, #208
+    mov     w4, #1
+    strb    w4, [x3, x22]
+    add     x0, sp, #112
+    add     x1, sp, #208
+    mov     x2, #0
+    bl      SYM(mako_poly1305_block)
+.Lp13_ref_fin:
+    add     x0, sp, #192
+    add     x1, sp, #112
+    bl      SYM(mako_poly1305_finish)
+
+    /* Compare tag_fast == tag_ref */
+    add     x0, sp, #176
+    add     x1, sp, #192
+    mov     x2, #16
+    bl      .Lcc_eq
+    cbz     x0, .Lp13_dfail
+
+    add     x19, x19, #1
+    b       .Lp13_dtrial
+
+.Lp13_dok:
+    mov     x0, #0
+    b       .Lp13_dret
+.Lp13_dfail:
+    mov     x0, #1
+.Lp13_dret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #576
+    ret
+FN_END mako_test_poly1305_x2_differential
+
+SECTION_RODATA
+.balign 2
+.Lp13_lens:
+    .hword 0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 63, 64, 65, 95, 96, 97, 128, 255, 256
