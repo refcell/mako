@@ -220,7 +220,7 @@ def _secp_call_handler(
         )
         clobber_caller_saved(st, f"sc_sm_{st.steps}")
         return
-    if target == "mako_secp_scalar_mul_g":
+    if target in ("mako_secp_scalar_mul_g", "mako_secp_scalar_mul_g_comb"):
         dp, kp = st.regs[0], st.regs[1]
         check_mem_access(st, dp, 96, True, obligations, f"sc_sgd_0x{st.pc:x}")
         check_mem_access(st, kp, 32, False, obligations, f"sc_sgk_0x{st.pc:x}")
@@ -571,6 +571,10 @@ register_spec(ProofSpec(
     name="mako_secp_scalar_mul_g",
     setup=_setup_smul_g,
     call_handler=_secp_call_handler,
+    postcond=lambda e, r: (
+        load_le(r.mem, e.regs[0], 96)
+        == _UF_JAC_SMUL(load_le(e.mem, e.regs[1], 32), z3.BitVec("secp_g_const", 768))
+    ),
 ))
 
 

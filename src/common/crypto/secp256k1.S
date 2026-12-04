@@ -520,13 +520,7 @@ FN_END mako_secp_scalar_mul
 
 /* void mako_secp_scalar_mul_g(SecpJac *dst, const U256 *k). Computes k * G. */
 FN_BEGIN mako_secp_scalar_mul_g
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    ADR_PAGE(x2, SYM(mako_secp_g_jac))
-    ADD_PAGEOFF(x2, SYM(mako_secp_g_jac))
-    bl      SYM(mako_secp_scalar_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_secp_scalar_mul_g_comb)
 FN_END mako_secp_scalar_mul_g
 
 /* void mako_secp_shamir_mul(SecpJac *dst, const U256 *u1, const SecpJac *p1,

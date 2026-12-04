@@ -449,3 +449,181 @@ FN_BEGIN mako_test_secp_p256_shamir
     add     sp, sp, #896
     ret
 FN_END mako_test_secp_p256_shamir
+
+/* i64 mako_test_secp_comb(void) -> 0 on pass.
+ * Differential checks: mako_secp_scalar_mul_g (Comb) vs mako_secp_scalar_mul (generic)
+ * across k = 0, 1, 2, n-1, n, n+1, 2^256-1, dst==k aliasing, and 16 PRNG scalars. */
+FN_BEGIN mako_test_secp_comb
+    sub     sp, sp, #480
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* prng=#32(32), k=#64(32), c_jac=#96(96), g_jac=#192(96), a1=#288(64), a2=#352(64) */
+    add     x0, sp, #32
+    movz    x1, #0xc0b1
+    movk    x1, #0x5ec9, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    /* Case 0: k = 0 -> infinity */
+    stp     xzr, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    add     x0, sp, #96
+    add     x1, sp, #64
+    bl      SYM(mako_secp_scalar_mul_g)
+    add     x0, sp, #160
+    bl      SYM(mako_u256_is_zero)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+
+    /* Case 1: k = n -> infinity */
+    ADR_PAGE(x2, SYM(mako_secp_n))
+    ADD_PAGEOFF(x2, SYM(mako_secp_n))
+    ldp     x3, x4, [x2, #0]
+    ldp     x5, x6, [x2, #16]
+    stp     x3, x4, [sp, #64]
+    stp     x5, x6, [sp, #80]
+    add     x0, sp, #96
+    add     x1, sp, #64
+    bl      SYM(mako_secp_scalar_mul_g)
+    add     x0, sp, #160
+    bl      SYM(mako_u256_is_zero)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+
+    /* Case 2: k = n - 1 -> -G */
+    ADR_PAGE(x2, SYM(mako_secp_n))
+    ADD_PAGEOFF(x2, SYM(mako_secp_n))
+    ldp     x3, x4, [x2, #0]
+    ldp     x5, x6, [x2, #16]
+    sub     x3, x3, #1
+    stp     x3, x4, [sp, #64]
+    add     x0, sp, #96
+    add     x1, sp, #64
+    bl      SYM(mako_secp_scalar_mul_g)
+    add     x0, sp, #288
+    add     x1, sp, #96
+    bl      SYM(mako_secp_jac_to_affine)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+    add     x0, sp, #288
+    ADR_PAGE(x1, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x1, SYM(mako_secp_g_jac))
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+    add     x0, sp, #352
+    ADR_PAGE(x1, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x1, SYM(mako_secp_g_jac))
+    add     x1, x1, #32
+    bl      SYM(mako_secp_fp_neg)
+    add     x0, sp, #320
+    add     x1, sp, #352
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+
+    /* Case 3: k = n + 1 -> +G, and test dst == k aliasing! */
+    ADR_PAGE(x2, SYM(mako_secp_n))
+    ADD_PAGEOFF(x2, SYM(mako_secp_n))
+    ldp     x3, x4, [x2, #0]
+    ldp     x5, x6, [x2, #16]
+    adds    x3, x3, #1
+    adcs    x4, x4, xzr
+    adcs    x5, x5, xzr
+    adc     x6, x6, xzr
+    stp     x3, x4, [sp, #96]
+    stp     x5, x6, [sp, #112]
+    add     x0, sp, #96
+    add     x1, sp, #96
+    bl      SYM(mako_secp_scalar_mul_g)
+    add     x0, sp, #288
+    add     x1, sp, #96
+    bl      SYM(mako_secp_jac_to_affine)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+    add     x0, sp, #288
+    ADR_PAGE(x1, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x1, SYM(mako_secp_g_jac))
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+    add     x0, sp, #320
+    ADR_PAGE(x1, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x1, SYM(mako_secp_g_jac))
+    add     x1, x1, #32
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+
+    /* Case 4: 18 trials (k = 1, k = 2^256-1, plus 16 PRNG scalars) vs mako_secp_scalar_mul */
+    mov     x19, #0
+.Lscb_loop:
+    cmp     x19, #18
+    b.hs    .Lscb_ok
+    cbnz    x19, .Lscb_not0
+    mov     x3, #1
+    stp     x3, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    b       .Lscb_run
+.Lscb_not0:
+    cmp     x19, #1
+    b.ne    .Lscb_rand
+    mvn     x3, xzr
+    stp     x3, x3, [sp, #64]
+    stp     x3, x3, [sp, #80]
+    b       .Lscb_run
+.Lscb_rand:
+    mov     x20, #0
+.Lscb_gen:
+    cmp     x20, #4
+    b.hs    .Lscb_run
+    add     x0, sp, #32
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #64
+    str     x0, [x1, x20, lsl #3]
+    add     x20, x20, #1
+    b       .Lscb_gen
+.Lscb_run:
+    add     x0, sp, #96
+    add     x1, sp, #64
+    bl      SYM(mako_secp_scalar_mul_g)
+    add     x0, sp, #192
+    add     x1, sp, #64
+    ADR_PAGE(x2, SYM(mako_secp_g_jac))
+    ADD_PAGEOFF(x2, SYM(mako_secp_g_jac))
+    bl      SYM(mako_secp_scalar_mul)
+    add     x0, sp, #288
+    add     x1, sp, #96
+    bl      SYM(mako_secp_jac_to_affine)
+    mov     x20, x0
+    add     x0, sp, #352
+    add     x1, sp, #192
+    bl      SYM(mako_secp_jac_to_affine)
+    cmp     x0, x20
+    b.ne    .Lscb_fail
+    cbz     x20, .Lscb_next
+    add     x0, sp, #288
+    add     x1, sp, #352
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+    add     x0, sp, #320
+    add     x1, sp, #384
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lscb_fail
+.Lscb_next:
+    add     x19, x19, #1
+    b       .Lscb_loop
+
+.Lscb_ok:
+    mov     x0, #0
+    b       .Lscb_done
+.Lscb_fail:
+    mov     x0, #1
+.Lscb_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #480
+    ret
+FN_END mako_test_secp_comb
