@@ -973,6 +973,408 @@ def _run_rfc8439_chacha_vectors(lib: ctypes.CDLL) -> int:
     return 5
 
 
+def _run_eip4788_and_beacon_vectors(lib: ctypes.CDLL) -> int:
+    """Official EIP-4788 beacon root ring buffer (8191) + Ethereum Beacon slot vectors."""
+    checked = 0
+    out20 = (ctypes.c_uint8 * 20)()
+    exp_addrs = {
+        0: bytes.fromhex("0000f90827f1c53a10cb7a02335b175320002935"),
+        1: bytes.fromhex("000f3df6d732807ef1319fb7b8bb8522d0beac02"),
+        2: bytes.fromhex("4200000000000000000000000000000000000011"),
+        3: bytes.fromhex("4200000000000000000000000000000000000019"),
+        4: bytes.fromhex("420000000000000000000000000000000000001a"),
+        5: bytes.fromhex("420000000000000000000000000000000000001b"),
+    }
+    for sys_id, exp in exp_addrs.items():
+        rc = lib.mako_db_sys_addr(out20, sys_id)
+        if rc != 0 or bytes(out20) != exp:
+            raise AssertionError(f"sys_addr({sys_id}) mismatch: rc={rc}")
+    if lib.mako_db_sys_addr(out20, 6) == 0:
+        raise AssertionError("sys_addr accepted out-of-range id=6")
+    checked += 2
+
+    db = (ctypes.c_uint8 * 256)()
+    accs = (ctypes.c_uint8 * (16 * 128))()
+    slots = (ctypes.c_uint8 * (64 * 128))()
+    ts_tbl = (ctypes.c_uint8 * (8 * 128))()
+    codes = (ctypes.c_uint8 * (4 * 64))()
+    cbuf = (ctypes.c_uint8 * 128)()
+    jrn = (ctypes.c_uint8 * (128 * 128))()
+    lib.mako_db_init(db)
+    lib.mako_db_bind_tables(db, accs, 16, slots, 64, ts_tbl, 8)
+    lib.mako_db_bind_code_journal(db, codes, 4, cbuf, 128, jrn, 128)
+
+    ts_dencun = 1710338135
+    root_a = bytes((i * 17 + 3) & 0xFF for i in range(32))
+    root_b = bytes((i * 29 + 7) & 0xFF for i in range(32))
+    root_c = bytes((i * 43 + 11) & 0xFF for i in range(32))
+    out32 = (ctypes.c_uint8 * 32)()
+    for ts, rt in ((ts_dencun, root_a), (ts_dencun + 12, root_b)):
+        rb = (ctypes.c_uint8 * 32).from_buffer_copy(rt)
+        if lib.mako_db_sys_apply_eip4788(db, ts, rb) != 0:
+            raise AssertionError(f"EIP-4788 apply({ts}) failed")
+        if lib.mako_db_sys_get_eip4788_root(db, ts, out32) != 0 or bytes(out32) != rt:
+            raise AssertionError(f"EIP-4788 lookup({ts}) mismatch")
+        checked += 1
+    rc_buf = (ctypes.c_uint8 * 32).from_buffer_copy(root_c)
+    if lib.mako_db_sys_apply_eip4788(db, ts_dencun + 8191, rc_buf) != 0:
+        raise AssertionError("EIP-4788 wrap apply failed")
+    if lib.mako_db_sys_get_eip4788_root(db, ts_dencun + 8191, out32) != 0:
+        raise AssertionError("EIP-4788 wrapped root lookup failed")
+    if bytes(out32) != root_c:
+        raise AssertionError("EIP-4788 wrapped root mismatch")
+    if lib.mako_db_sys_get_eip4788_root(db, ts_dencun, out32) != -13:
+        raise AssertionError("EIP-4788 failed to evict overwritten ring slot")
+    if lib.mako_db_sys_get_eip4788_root(db, 0, out32) != -1:
+        raise AssertionError("EIP-4788 accepted timestamp=0")
+    checked += 3
+
+    out_slot = ctypes.c_uint64(0)
+    slot_cases = (
+        (1710338135, 1606824023, 12, 8626176),
+        (1746612311, 1606824023, 12, 11649024),
+        (1606824023 + 11, 1606824023, 12, 0),
+        (1655733600 + 240, 1655733600, 12, 20),
+    )
+    for l1_ts, gen_ts, slot_s, exp_slot in slot_cases:
+        rc = lib.mako_l1_beacon_slot(l1_ts, gen_ts, slot_s, ctypes.byref(out_slot))
+        if rc != 0 or out_slot.value != exp_slot:
+            raise AssertionError(f"beacon_slot({l1_ts}) got={out_slot.value} exp={exp_slot}")
+        checked += 1
+    if lib.mako_l1_beacon_slot(1606824022, 1606824023, 12, ctypes.byref(out_slot)) == 0:
+        raise AssertionError("beacon_slot accepted pre-genesis timestamp")
+    if lib.mako_l1_beacon_slot(1606824023, 1606824023, 0, ctypes.byref(out_slot)) == 0:
+        raise AssertionError("beacon_slot accepted slot_time=0")
+    return checked + 1
+
+
+def _run_eip7702_vectors(lib: ctypes.CDLL) -> int:
+    """Official EIP-7702 Set-Code delegation designator (0xef0100 || addr) vectors."""
+    checked = 0
+    out23 = (ctypes.c_uint8 * 23)()
+    out20 = (ctypes.c_uint8 * 20)()
+    addrs = (
+        bytes.fromhex("4200000000000000000000000000000000000015"),
+        bytes.fromhex("d8da6bf26964af9d7eed9e03e53415d37aa96045"),
+        bytes.fromhex("0000000000000000000000000000000000000001"),
+        bytes.fromhex("ffffffffffffffffffffffffffffffffffffffff"),
+    )
+    for addr in addrs:
+        abuf = (ctypes.c_uint8 * 20).from_buffer_copy(addr)
+        n = lib.mako_evm_eip7702_encode(abuf, out23)
+        if n != 23 or bytes(out23) != b"\xef\x01\x00" + addr:
+            raise AssertionError(f"EIP-7702 encode mismatch: n={n}")
+        ok = lib.mako_evm_eip7702_parse(out23, 23, out20)
+        if ok != 1 or bytes(out20) != addr:
+            raise AssertionError(f"EIP-7702 parse roundtrip failed: ok={ok}")
+        checked += 1
+    if lib.mako_evm_eip7702_encode((ctypes.c_uint8 * 20)(), out23) != 0:
+        raise AssertionError("EIP-7702 zero address did not clear delegation")
+    checked += 1
+    bad_codes = (
+        b"\xef\x01\x01" + addrs[0],
+        b"\xef\x00\x00" + addrs[0],
+        b"\x00\x01\x00" + addrs[0],
+        b"\xef\x01\x00" + addrs[0][:19],
+        b"\xef\x01\x00" + addrs[0] + b"\x00",
+    )
+    for idx, code in enumerate(bad_codes):
+        cbuf = (ctypes.c_uint8 * len(code)).from_buffer_copy(code)
+        if lib.mako_evm_eip7702_parse(cbuf, len(code), out20) != 0:
+            raise AssertionError(f"EIP-7702 accepted invalid designator case {idx}")
+        checked += 1
+    return checked
+
+
+def _run_eip2537_msm_phase5_vectors(lib: ctypes.CDLL) -> int:
+    """Extended EIP-2537 BLS12-381 G1 & G2 multi-scalar multiplication (MSM) edge vectors."""
+    p = (
+        0x1A0111EA397FE69A4B1BA7B6434BACD764774B84F38512BF6730D2A0F6B0F624
+        * (1 << 128)
+        + 0x1EABFFFEB153FFFFB9FEFFFFFFFFAAAB
+    )
+    r = 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001
+    g1 = (
+        int(
+            "17f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac58"
+            "6c55e83ff97a1aeffb3af00adb22c6bb",
+            16,
+        ),
+        int(
+            "08b3f481e3aaa0f1a09e30ed741d8ae4fcf5e095d5d00af600db18cb2c04b3ed"
+            "d03cc744a2888ae40caa232946c5e7e1",
+            16,
+        ),
+    )
+    g2 = (
+        (
+            int(
+                "024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d177"
+                "0bac0326a805bbefd48056c8c121bdb8",
+                16,
+            ),
+            int(
+                "13e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049"
+                "334cf11213945d57e5ac7d055d042b7e",
+                16,
+            ),
+        ),
+        (
+            int(
+                "0ce5d527727d6e118cc9cdc6da2e351aadfd9baa8cbdd3a76d429a695160d12c"
+                "923ac9cc3baca289e193548608b82801",
+                16,
+            ),
+            int(
+                "0606c4a02ea734cc32acd2b02bc28b99cb3e287e85a763af267492ab572e99ab"
+                "3f370d275cec1da1aaa9075ff05f79be",
+                16,
+            ),
+        ),
+    )
+
+    def enc_g1(pt: Tuple[int, int] | None) -> bytes:
+        if pt is None:
+            return bytes(128)
+        return bytes(16) + pt[0].to_bytes(48, "big") + bytes(16) + pt[1].to_bytes(48, "big")
+
+    def enc_g2(pt: Tuple[Tuple[int, int], Tuple[int, int]] | None) -> bytes:
+        if pt is None:
+            return bytes(256)
+        (x0, x1), (y0, y1) = pt
+        return b"".join(bytes(16) + c.to_bytes(48, "big") for c in (x0, x1, y0, y1))
+
+    checked = 0
+    out128 = (ctypes.c_uint8 * 128)()
+    out256 = (ctypes.c_uint8 * 256)()
+    g1_cases = (
+        ([(g1, 0)], None),
+        ([(None, 42)], None),
+        ([(g1, 7), (g1, r - 7)], None),
+        ([(g1, 2), (_ec_mul(p, g1, 3), 4), (_ec_mul(p, g1, 5), 6)], _ec_mul(p, g1, 44)),
+        ([(g1, r + 9)], _ec_mul(p, g1, 9)),
+    )
+    for idx, (terms, exp) in enumerate(g1_cases):
+        inp = b"".join(enc_g1(pt) + sc.to_bytes(32, "big") for pt, sc in terms)
+        ibuf = (ctypes.c_uint8 * len(inp)).from_buffer_copy(inp)
+        rc = lib.mako_bls_g1msm_precompile(out128, ibuf, len(inp))
+        if rc != 0 or bytes(out128) != enc_g1(exp):
+            raise AssertionError(f"BLS G1 MSM Phase5 case {idx} failed: rc={rc}")
+        checked += 1
+    if lib.mako_bls_g1msm_precompile(out128, (ctypes.c_uint8 * 1)(), 0) == 0:
+        raise AssertionError("BLS G1 MSM accepted empty input")
+    checked += 1
+
+    g2_cases = (
+        ([(g2, 0)], None),
+        ([(None, 42)], None),
+        ([(g2, 7), (g2, r - 7)], None),
+        ([(g2, 2), (_g2_mul(p, g2, 3), 4), (_g2_mul(p, g2, 5), 6)], _g2_mul(p, g2, 44)),
+        ([(g2, r + 9)], _g2_mul(p, g2, 9)),
+    )
+    for idx, (terms, exp) in enumerate(g2_cases):
+        inp = b"".join(enc_g2(pt) + sc.to_bytes(32, "big") for pt, sc in terms)
+        ibuf = (ctypes.c_uint8 * len(inp)).from_buffer_copy(inp)
+        rc = lib.mako_bls_g2msm_precompile(out256, ibuf, len(inp))
+        if rc != 0 or bytes(out256) != enc_g2(exp):
+            raise AssertionError(f"BLS G2 MSM Phase5 case {idx} failed: rc={rc}")
+        checked += 1
+    if lib.mako_bls_g2msm_precompile(out256, (ctypes.c_uint8 * 1)(), 0) == 0:
+        raise AssertionError("BLS G2 MSM accepted empty input")
+    return checked + 1
+
+
+def _run_op_contracts_and_schedule_vectors(lib: ctypes.CDLL) -> int:
+    """OP Stack OutputV0, ScheduleId, DisputeGameFactory, AggregateVerifier & TEE ABI vectors."""
+    checked = 0
+    out32 = (ctypes.c_uint8 * 32)()
+    # 1. OutputV0 encode + decode + tamper rejection (Base Mainnet / Sepolia test roots).
+    for seed in (0x10, 0x20, 0x30):
+        st = bytes((seed + i) & 0xFF for i in range(32))
+        wd = bytes((seed + i * 3) & 0xFF for i in range(32))
+        bh = bytes((seed + i * 7) & 0xFF for i in range(32))
+        pre = bytes(32) + st + wd + bh
+        exp = _keccak256(lib, pre)
+        lib.mako_proof_output_root_v0(
+            out32,
+            (ctypes.c_uint8 * 32).from_buffer_copy(st),
+            (ctypes.c_uint8 * 32).from_buffer_copy(wd),
+            (ctypes.c_uint8 * 32).from_buffer_copy(bh),
+        )
+        if bytes(out32) != exp:
+            raise AssertionError(f"OutputV0 encode seed={seed} mismatch")
+        o_st, o_wd, o_bh = (ctypes.c_uint8 * 32)(), (ctypes.c_uint8 * 32)(), (ctypes.c_uint8 * 32)()
+        rc = lib.mako_proof_decode_output_v0(
+            (ctypes.c_uint8 * 128).from_buffer_copy(pre), out32, o_st, o_wd, o_bh,
+        )
+        if rc != 0 or bytes(o_st) != st or bytes(o_wd) != wd or bytes(o_bh) != bh:
+            raise AssertionError(f"OutputV0 decode seed={seed} failed: rc={rc}")
+        checked += 1
+    bad_root = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([exp[0] ^ 1]) + exp[1:])
+    if lib.mako_proof_decode_output_v0(
+        (ctypes.c_uint8 * 128).from_buffer_copy(pre), bad_root, o_st, o_wd, o_bh,
+    ) == 0:
+        raise AssertionError("OutputV0 decode accepted mismatched expected_root")
+    checked += 1
+
+    # 2. ProtocolVersions.activatedScheduleId hash-chain + legacy-zero normalization.
+    def ref_schedule_id(ts_list: list[int], gen_ts: int, l2_ts: int) -> bytes:
+        norm = [gen_ts if t == 0 else t for t in ts_list]
+        pinned = 0
+        for idx, t in enumerate(norm):
+            if t != 0xFFFFFFFFFFFFFFFF and t <= l2_ts:
+                pinned = idx + 1
+        acc = bytes(32)
+        for idx in range(pinned):
+            val = 0 if norm[idx] == 0xFFFFFFFFFFFFFFFF else norm[idx]
+            blob = acc + idx.to_bytes(32, "big") + val.to_bytes(32, "big")
+            acc = _keccak256(lib, blob)
+        return acc
+
+    sched_cases = (
+        ([0, 0, 1704992401, 1710374401, 1720627201], 1686789347, 1710374401),
+        ([0, 1699981200, 0xFFFFFFFFFFFFFFFF, 1720627201], 1695768288, 1720627201),
+        ([1700000000, 1800000000], 1686789347, 1690000000),
+        ([0, 1700000000, 1710000000, 1720000000], 1686789347, 1750000000),
+    )
+    for idx, (ts_vals, gen_ts, l2_ts) in enumerate(sched_cases):
+        arr = (ctypes.c_uint64 * len(ts_vals))(*ts_vals)
+        rc = lib.mako_schedule_normalize_and_pin(out32, arr, len(ts_vals), gen_ts, l2_ts)
+        exp_id = ref_schedule_id(ts_vals, gen_ts, l2_ts)
+        if rc != 0 or bytes(out32) != exp_id:
+            raise AssertionError(f"ScheduleId case {idx} mismatch: rc={rc}")
+        checked += 1
+    arr1 = (ctypes.c_uint64 * 1)(100)
+    if lib.mako_schedule_normalize_and_pin(out32, arr1, 1, 0, 200) == 0:
+        raise AssertionError("ScheduleId accepted genesis_l2_time=0")
+    arr33 = (ctypes.c_uint64 * 33)(*range(1, 34))
+    if lib.mako_schedule_normalize_and_pin(out32, arr33, 33, 1, 100) == 0:
+        raise AssertionError("ScheduleId accepted count=33 > 32")
+    checked += 2
+
+    # 3. AggregateVerifier, TEEProverRegistry & DisputeGameFactory Solidity ABI codecs.
+    out512 = (ctypes.c_uint8 * 512)()
+    proof_tee = bytes([0]) + bytes(range(1, 130))
+    proof_zk = bytes([1]) + bytes(range(1, 64))
+    root_32 = bytes([0xAB] * 32)
+    signer20 = bytes.fromhex("1234567890abcdef1234567890abcdef12345678")
+    sel_vp = _keccak256(lib, b"verifyProposalProof(bytes)")[:4]
+    n = lib.mako_av_encode_verify_proposal_call(
+        out512, 512, (ctypes.c_uint8 * len(proof_zk)).from_buffer_copy(proof_zk), len(proof_zk),
+    )
+    if n != 132 or bytes(out512[:4]) != sel_vp or bytes(out512[68:132]) != proof_zk:
+        raise AssertionError(f"verifyProposalProof ABI mismatch: n={n}")
+    checked += 1
+
+    sel_nul = _keccak256(lib, b"nullify(bytes,uint256,bytes32)")[:4]
+    sel_chl = _keccak256(lib, b"challenge(bytes,uint256,bytes32)")[:4]
+    n_nul = lib.mako_av_encode_dispute_call(
+        out512, 512, 0, (ctypes.c_uint8 * len(proof_tee)).from_buffer_copy(proof_tee),
+        len(proof_tee), 7, (ctypes.c_uint8 * 32).from_buffer_copy(root_32),
+    )
+    if n_nul != 292 or bytes(out512[:4]) != sel_nul or bytes(out512[68:100]) != root_32:
+        raise AssertionError(f"nullify ABI mismatch: n={n_nul}")
+    n_chl = lib.mako_av_encode_dispute_call(
+        out512, 512, 1, (ctypes.c_uint8 * len(proof_zk)).from_buffer_copy(proof_zk),
+        len(proof_zk), 3, (ctypes.c_uint8 * 32).from_buffer_copy(root_32),
+    )
+    if n_chl != 196 or bytes(out512[:4]) != sel_chl:
+        raise AssertionError(f"challenge ABI mismatch: n={n_chl}")
+    if lib.mako_av_encode_dispute_call(
+        out512, 512, 1, (ctypes.c_uint8 * len(proof_tee)).from_buffer_copy(proof_tee),
+        len(proof_tee), 0, (ctypes.c_uint8 * 32).from_buffer_copy(root_32),
+    ) >= 0:
+        raise AssertionError("challenge() wrongly accepted TEE proof")
+    checked += 3
+
+    out36 = (ctypes.c_uint8 * 36)()
+    reg_sigs = (
+        b"isValidSigner(address)",
+        b"isRegisteredSigner(address)",
+        b"signerImageHash(address)",
+        b"deregisterSigner(address)",
+    )
+    sbuf = (ctypes.c_uint8 * 20).from_buffer_copy(signer20)
+    for kind, sig in enumerate(reg_sigs):
+        rc = lib.mako_av_encode_signer_query(out36, kind, sbuf)
+        exp_call = _keccak256(lib, sig)[:4] + bytes(12) + signer20
+        if rc != 36 or bytes(out36) != exp_call:
+            raise AssertionError(f"TEEProverRegistry query {kind} ABI mismatch")
+        checked += 1
+
+    dgf_sel = _keccak256(lib, b"gameAtIndex(uint256)")[:4]
+    if lib.mako_dgf_encode_game_at_index(out36, 42) != 36:
+        raise AssertionError("gameAtIndex ABI length mismatch")
+    if bytes(out36) != dgf_sel + (42).to_bytes(32, "big"):
+        raise AssertionError("gameAtIndex ABI payload mismatch")
+    anc_sel = _keccak256(lib, b"setAnchorState(address)")[:4]
+    if lib.mako_anchor_encode_set_state(out36, sbuf) != 36:
+        raise AssertionError("setAnchorState ABI length mismatch")
+    if bytes(out36) != anc_sel + bytes(12) + signer20:
+        raise AssertionError("setAnchorState ABI payload mismatch")
+    checked += 2
+
+    # Verify all 14 AggregateVerifier custom error revert selectors + unknown selector.
+    av_reverts = (
+        (bytes.fromhex("09bde339"), 1),
+        (bytes.fromhex("bcf3e864"), 2),
+        (bytes.fromhex("7141297a"), 3),
+        (bytes.fromhex("bf18af43"), 4),
+        (bytes.fromhex("0f0b8f81"), 5),
+        (bytes.fromhex("bbcafae6"), 6),
+        (bytes.fromhex("f33fa6cf"), 7),
+        (bytes.fromhex("a6c661fd"), 8),
+        (bytes.fromhex("69ed70ab"), 9),
+        (bytes.fromhex("25822d38"), 10),
+        (bytes.fromhex("77f1708f"), 11),
+        (bytes.fromhex("f1a94581"), 12),
+        (bytes.fromhex("7c3e4fdb"), 13),
+        (bytes.fromhex("346119f7"), 14),
+        (bytes.fromhex("deadbeef"), 0),
+    )
+    for raw, exp_code in av_reverts:
+        got = lib.mako_av_classify_revert((ctypes.c_uint8 * 4).from_buffer_copy(raw), 4)
+        if got != exp_code:
+            raise AssertionError(f"AV revert {raw.hex()} got={got} exp={exp_code}")
+    checked += 2
+
+    # 4. Nitro TEE PCR0 imageHash, CertManager._certIdentity & dual-proof arbiter.
+    pcr0 = bytes((i * 11 + 5) & 0xFF for i in range(48))
+    if lib.mako_tee_pcr0_image_hash(out32, (ctypes.c_uint8 * 48).from_buffer_copy(pcr0)) != 0:
+        raise AssertionError("TEE PCR0 imageHash failed")
+    if bytes(out32) != _keccak256(lib, pcr0):
+        raise AssertionError("TEE PCR0 imageHash digest mismatch")
+    if lib.mako_tee_pcr0_image_hash(out32, (ctypes.c_uint8 * 48)()) != -15:
+        raise AssertionError("TEE PCR0 accepted all-zero debug PCR0")
+    checked += 2
+
+    issuer, serial = b"CN=aws.nitro-enclaves", b"\x01\x23\x45\x67"
+    rc = lib.mako_tee_cert_revocation_id(
+        out32,
+        (ctypes.c_uint8 * len(issuer)).from_buffer_copy(issuer), len(issuer),
+        (ctypes.c_uint8 * len(serial)).from_buffer_copy(serial), len(serial),
+    )
+    exp_cid = _keccak256(lib, _keccak256(lib, issuer) + _keccak256(lib, serial))
+    if rc != 0 or bytes(out32) != exp_cid:
+        raise AssertionError("CertManager._certIdentity mismatch")
+    checked += 1
+
+    r1 = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([0x11] * 32))
+    r2 = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([0x22] * 32))
+    for a, b, tv, zv, exp_v in (
+        (r1, r1, 1, 1, 0),
+        (r1, r2, 1, 1, 1),
+        (r1, r2, 1, 0, 2),
+        (r1, r2, 0, 1, 3),
+        (r1, r2, 0, 0, -15),
+    ):
+        got = lib.mako_tee_verify_dual_proof(a, b, tv, zv)
+        if got != exp_v:
+            raise AssertionError(f"dual_proof({tv},{zv}) got={got} exp={exp_v}")
+    checked += 3
+    return checked
+
+
 
 def main() -> int:
     vec_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (REPO_ROOT / ".cache" / "vectors")
@@ -1003,6 +1405,20 @@ def main() -> int:
         "mako_modexp_precompile",
         "mako_blake2f_precompile",
         "mako_chacha20_poly1305_open",
+        "mako_db_sys_addr",
+        "mako_db_sys_apply_eip4788",
+        "mako_db_sys_get_eip4788_root",
+        "mako_l1_beacon_slot",
+        "mako_proof_decode_output_v0",
+        "mako_schedule_normalize_and_pin",
+        "mako_av_encode_verify_proposal_call",
+        "mako_av_encode_dispute_call",
+        "mako_av_encode_signer_query",
+        "mako_dgf_encode_game_at_index",
+        "mako_anchor_encode_set_state",
+        "mako_tee_pcr0_image_hash",
+        "mako_tee_cert_revocation_id",
+        "mako_tee_verify_dual_proof",
     ):
         getattr(lib, fn).restype = ctypes.c_int64
     for fn in ("mako_bfp_fake_exp", "mako_eip2935_ring_slot"):
@@ -1012,6 +1428,8 @@ def main() -> int:
             if fn == "mako_bfp_fake_exp"
             else [ctypes.c_uint64, ctypes.c_uint64]
         )
+    for fn in ("mako_evm_eip7702_encode", "mako_evm_eip7702_parse", "mako_av_classify_revert"):
+        getattr(lib, fn).restype = ctypes.c_uint64
 
     n_rlp_ok = _run_rlp_valid(lib, vec_dir / "rlptest.json")
     n_rlp_bad = _run_rlp_invalid(lib, vec_dir / "invalidRLPTest.json")
@@ -1022,25 +1440,32 @@ def main() -> int:
     n_crypto, n_zlib = _run_diff_crypto_and_zlib(lib)
     n_op = _run_op_proof_vectors(lib)
     n_bn = _run_eip196_197_vectors(lib)
-    n_bls = _run_eip2537_vectors(lib) + _run_eip2537_phase4_vectors(lib)
+    n_bls = (
+        _run_eip2537_vectors(lib)
+        + _run_eip2537_phase4_vectors(lib)
+        + _run_eip2537_msm_phase5_vectors(lib)
+    )
     n_p256 = _run_p256_vectors(lib)
     n_4844, n_2935 = _run_eip4844_and_2935_vectors(lib)
     n_kzg = _run_eip4844_kzg_vectors(lib)
     n_modexp = _run_eip198_modexp_vectors(lib)
     n_blake2f = _run_eip152_blake2f_vectors(lib)
     n_chacha = _run_rfc8439_chacha_vectors(lib)
+    n_4788 = _run_eip4788_and_beacon_vectors(lib)
+    n_7702 = _run_eip7702_vectors(lib)
+    n_op_c = _run_op_contracts_and_schedule_vectors(lib)
     total = (
         n_rlp_ok + n_rlp_bad + n_trie + n_trie_any + n_trie_sec + n_tx
-        + n_crypto + n_zlib + n_op + n_bn + n_bls + n_p256
-        + n_4844 + n_2935 + n_kzg + n_modexp + n_blake2f + n_chacha
+        + n_crypto + n_zlib + n_op + n_op_c + n_bn + n_bls + n_p256
+        + n_4844 + n_2935 + n_4788 + n_7702 + n_kzg + n_modexp + n_blake2f + n_chacha
     )
     print(
         f"vectors: PASS — {total} vectors verified against AArch64 libmako "
         f"(RLP={n_rlp_ok}+{n_rlp_bad}, MPT={n_trie}+{n_trie_any}+{n_trie_sec}, "
-        f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, OPProof={n_op}, "
+        f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, OPProof={n_op + n_op_c}, "
         f"BN254={n_bn}, BLS12-381={n_bls}, P256={n_p256}, EIP4844={n_4844}, "
         f"KZG={n_kzg}, ModExp={n_modexp}, BLAKE2f={n_blake2f}, ChaCha={n_chacha}, "
-        f"EIP2935={n_2935})"
+        f"EIP2935={n_2935}, EIP4788={n_4788}, EIP7702={n_7702})"
     )
     return 0
 
