@@ -1411,6 +1411,103 @@ def run_soundness_suite(td: Path | None = None) -> int:
         f"deep-store read-after-write contradiction missed: {vr67_unsat}"
     )
     n += 1
+    # 68. Scalar-SIMD, fixed-point #fbits, and FJCVTZS (isa_neon_scalar.py):
+    #     valid symbolic proofs must pass and wrong specifications must fail closed.
+    nsc_s = td / "snd_neon_scalar.S"
+    nsc_o = td / "snd_neon_scalar.o"
+    nsc_s.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd68_fjcvtzs\n"
+        "    fmov    d0, x0\n"
+        "    fjcvtzs w0, d0\n"
+        "    cset    x1, eq\n"
+        "    orr     x0, x0, x1, lsl #32\n"
+        "    ret\n"
+        "FN_END snd68_fjcvtzs\n"
+        "FN_BEGIN snd68_fix_rt\n"
+        "    scvtf   d0, w0, #5\n"
+        "    fcvtzs  w0, d0, #5\n"
+        "    ret\n"
+        "FN_END snd68_fix_rt\n"
+        "FN_BEGIN snd68_sqadd_d\n"
+        "    fmov    d0, x0\n"
+        "    fmov    d1, x1\n"
+        "    sqadd   d0, d0, d1\n"
+        "    fmov    x0, d0\n"
+        "    ret\n"
+        "FN_END snd68_sqadd_d\n"
+    )
+    subprocess.run(
+        [
+            "clang", "-arch", "arm64", "-march=armv8.5-a+fp16",
+            "-I", str(REPO_ROOT / "include"), "-c", str(nsc_s), "-o", str(nsc_o),
+        ],
+        check=True,
+    )
+    fn_nsc = load_object(nsc_o)
+    # Exact -2^31 double -> 0x80000000 with Z=1; -0.0 -> 0 with Z=0.
+    verify_function(
+        fn_nsc["snd68_fjcvtzs"],
+        ProofSpec(
+            name="snd68_fjcvtzs_ok",
+            precond=lambda st: z3.Or(
+                st.regs[0] == bv64(0xC1E0000000000000),
+                st.regs[0] == bv64(0x8000000000000000),
+            ),
+            postcond=lambda e, r: r.regs[0]
+            == z3.If(
+                e.regs[0] == bv64(0xC1E0000000000000),
+                bv64(0x0000000180000000),
+                bv64(0),
+            ),
+        ),
+    )
+    _expect_fail(
+        "snd68_fjcvtzs_neg_zero_not_exact",
+        lambda: verify_function(
+            fn_nsc["snd68_fjcvtzs"],
+            ProofSpec(
+                name="snd68_fjcvtzs_bad",
+                precond=lambda st: st.regs[0] == bv64(0x8000000000000000),
+                postcond=lambda e, r: r.regs[0] == bv64(0x0000000100000000),
+            ),
+        ),
+    )
+    # 32-bit int -> f64 (#5) -> 32-bit int (#5) is exact round-trip for every 32-bit signed int.
+    verify_function(
+        fn_nsc["snd68_fix_rt"],
+        ProofSpec(
+            name="snd68_fix_rt_ok",
+            postcond=lambda e, r: z3.Extract(31, 0, r.regs[0]) == z3.Extract(31, 0, e.regs[0]),
+        ),
+    )
+    # Scalar SQADD D saturates SMAX + 1 -> SMAX (must not wrap to SMIN).
+    verify_function(
+        fn_nsc["snd68_sqadd_d"],
+        ProofSpec(
+            name="snd68_sqadd_d_ok",
+            precond=lambda st: z3.And(
+                st.regs[0] == bv64(0x7FFFFFFFFFFFFFFF),
+                st.regs[1] == bv64(1),
+            ),
+            postcond=lambda e, r: r.regs[0] == bv64(0x7FFFFFFFFFFFFFFF),
+        ),
+    )
+    _expect_fail(
+        "snd68_sqadd_d_wrong_wrap",
+        lambda: verify_function(
+            fn_nsc["snd68_sqadd_d"],
+            ProofSpec(
+                name="snd68_sqadd_d_bad",
+                precond=lambda st: z3.And(
+                    st.regs[0] == bv64(0x7FFFFFFFFFFFFFFF),
+                    st.regs[1] == bv64(1),
+                ),
+                postcond=lambda e, r: r.regs[0] == bv64(0x8000000000000000),
+            ),
+        ),
+    )
+    n += 1
 
     return n
 

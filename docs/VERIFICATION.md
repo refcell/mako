@@ -58,7 +58,9 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    `VSRSHR`/`VURSHR`/`VSRSRA`/`VURSRA`/`VSQSHL`/`VUQSHL`/`VSQSHLU`/`VRSHRN`/`VSQSHRN`/`VUQSHRN`/
    `VSQSHRUN`/`VSQRSHRN`/`VUQRSHRN`/`VSQRSHRUN`; `isa_fp_cvt.py`: directed FP-to-int
    `FCVT{A,M,N,P}{S,U}` scalar/vector FP16/32/64, `FRINTI`/`FRINTX`, and ARMv8.5 `FRINT32{Z,X}`/
-   `FRINT64{Z,X}` scalar/vector, plus bit-exact sNaN parity on `FMAXNM`/`FMINNM`),
+   `FRINT64{Z,X}` scalar/vector, plus bit-exact sNaN parity on `FMAXNM`/`FMINNM`;
+   `isa_neon_scalar.py`: ARMv8.3 `FJCVTZS`, scalar/vector/GPR fixed-point `SCVTF`/`UCVTF`/`FCVTZS`/
+   `FCVTZU #fbits` across FP16/32/64, and AdvSIMD scalar 3-same, 2-reg misc, pairwise, and shift-imm),
    with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
@@ -126,10 +128,11 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (468 opcodes,
+across randomized + boundary inputs covering 100% of executable decoded opcodes (531 opcodes,
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, structure LD2-4/ST2-4/LD1R-4R, Crypto, LSE,
-LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/32/64, directed FCVT/FRINT32/64).
-`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 67 fail-closed checks
+LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/32/64, directed FCVT/FRINT32/64,
+scalar-SIMD, fixed-point `#fbits`, and `FJCVTZS`).
+`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 68 fail-closed checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,

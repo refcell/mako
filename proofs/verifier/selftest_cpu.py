@@ -1920,6 +1920,84 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
             f"  hw ={out_fc.raw.hex()}\n  sem={sem_fc.hex()}"
         )
         checks += 1
+    # 13. ARMv8.0/v8.2/v8.3 scalar-SIMD, fixed-point #fbits, & FJCVTZS edge-case hardware parity
+    nsc_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_neon_scalar_edges\n"
+        "    ldr     x2, [x0, #0]\n"
+        "    ldr     x3, [x0, #8]\n"
+        "    ldr     d1, [x0, #16]\n"
+        "    ldr     q2, [x0, #32]\n"
+        "    ldr     q3, [x0, #48]\n"
+        "    scvtf   h4, x2, #64\n"
+        "    ucvtf   h5, x3, #64\n"
+        "    scvtf   s6, x2, #64\n"
+        "    ucvtf   d7, x3, #64\n"
+        "    fcvtzs  x9, h4, #64\n"
+        "    fcvtzu  x10, h5, #64\n"
+        "    fcvtzs  x11, d1, #64\n"
+        "    fcvtzu  x12, d1, #64\n"
+        "    fjcvtzs w13, d1\n"
+        "    cset    x14, eq\n"
+        "    fmaxnmp h8, v2.2h\n"
+        "    fminnmp h9, v2.2h\n"
+        "    fmaxnmp d10, v3.2d\n"
+        "    fminnmp d11, v3.2d\n"
+        "    srshl   d12, d1, d2\n"
+        "    urshr   d13, d1, #64\n"
+        "    sqdmulh s14, s2, s3\n"
+        "    stp     x9, x10, [x1, #0]\n"
+        "    stp     x11, x12, [x1, #16]\n"
+        "    stp     x13, x14, [x1, #32]\n"
+        "    stp     d8, d9, [x1, #48]\n"
+        "    stp     d10, d11, [x1, #64]\n"
+        "    stp     d12, d13, [x1, #80]\n"
+        "    str     d14, [x1, #96]\n"
+        "    str     d7, [x1, #104]\n"
+        "    ret\n"
+        "FN_END selftest_neon_scalar_edges\n"
+    )
+    ns_s = td / "st_neon_scalar.S"
+    ns_o = td / "st_neon_scalar.o"
+    ns_dl = td / "libst_neon_scalar.dylib"
+    ns_s.write_text(nsc_asm)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.5-a+fp16",
+        f"-I{REPO_ROOT / 'include'}", "-c", str(ns_s), "-o", str(ns_o),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(ns_o), "-o", str(ns_dl)])
+    ns_lib = ctypes.CDLL(str(ns_dl))
+    ns_fns = load_object(ns_o)
+    ns_lib.selftest_neon_scalar_edges.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    nsc_cases = [
+        (0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 0x8000000000000000,
+         0x7C017E05_80000000, 0, 0x7FF0000000000001, 0x7FF8000000000002),
+        (0x7FFFFFFFFFFFFFFF, 0x0000000000000001, 0x41E0000000000000,
+         0x7E057C01_80000000, 0, 0x8000000000000000, 0x0000000000000000),
+        (0x0000000000000000, 0x8000000000000001, 0xC1E0000000000000,
+         0x7C013C00_FFFFFFC0, 0, 0x7FF8000000000007, 0x3FF0000000000000),
+        (0xFFFFFFFFFFFFFFFE, 0x0001000000000001, 0x4520000000000001,
+         0x3C007E09_FFFFFFBF, 0, 0x3FF0000000000000, 0x7FF0000000000009),
+        (0x0000400000000001, 0x7FFF000000000000, 0x0000000000000000,
+         0x00008000_00000040, 0, 0xFFF0000000000000, 0x7FF0000000000000),
+    ]
+    for vec in nsc_cases:
+        in_ns = b"".join(v.to_bytes(8, "little") for v in vec) + bytes(8)
+        out_ns = ctypes.create_string_buffer(112)
+        ns_lib.selftest_neon_scalar_edges(ctypes.create_string_buffer(in_ns, 64), out_ns)
+        st_ns = _eval_concrete_fn(
+            ns_fns["selftest_neon_scalar_edges"],
+            {0: 0x1000, 1: 0x2000},
+            {0x1000: in_ns, 0x2000: bytes(112)},
+        )
+        sem_ns = b"".join(
+            z3.simplify(load_le(st_ns.mem, bv64(0x2000 + o), 8)).as_long().to_bytes(8, "little")
+            for o in range(0, 112, 8)
+        )
+        assert out_ns.raw == sem_ns, (
+            f"neon_scalar edges mismatch:\n  hw ={out_ns.raw.hex()}\n  sem={sem_ns.hex()}"
+        )
+        checks += 1
     return checks
 
 
