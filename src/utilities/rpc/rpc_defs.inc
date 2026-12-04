@@ -173,4 +173,86 @@
 #define RSCH_SLOTS               64
 #define RSCH_SIZE                1344
 
+/* Ethereum & Base Engine API v3/v4 JSON-RPC 2.0 client codec & PayloadStatusV1 parser. */
+#define EAPI_STATUS_VALID            1
+#define EAPI_STATUS_INVALID          2
+#define EAPI_STATUS_SYNCING          3
+#define EAPI_STATUS_ACCEPTED         4
+#define EAPI_STATUS_INVALID_BLK_HASH 5
+
+#define EAPI_VER_V3                  3
+#define EAPI_VER_V4                  4
+
+#define EAPI_ERR_UNKNOWN_PAYLOAD     -38001
+#define EAPI_ERR_INVALID_FC_STATE    -38002
+#define EAPI_ERR_INVALID_PAYLOAD_ATR -38003
+#define EAPI_ERR_TOO_LARGE_REQUEST   -38004
+#define EAPI_ERR_UNSUPPORTED_FORK    -38005
+
+#define EAPI_PS_FLAG_HAS_LVH         1
+#define EAPI_PS_FLAG_HAS_VAL_ERR     2
+#define EAPI_FCU_FLAG_HAS_PID        1
+
+#define EAPI_ATTR_NO_TX_POOL         1
+#define EAPI_ATTR_HAS_GAS_LIMIT      2
+#define EAPI_ATTR_HAS_EIP1559        4
+#define EAPI_ATTR_HAS_MIN_BASE_FEE   8
+
+#define EAPI_MAX_HOST_LEN            256
+#define EAPI_MAX_BLOB_HASHES         64
+#define EAPI_MAX_QUOTED_HEX_BYTES    64
+
+/* MakoEapiFcuState: 96 bytes (head, safe, finalized 32B block hashes). */
+#define EAPI_FCS_HEAD                0
+#define EAPI_FCS_SAFE                32
+#define EAPI_FCS_FINALIZED           64
+#define EAPI_FCS_SIZE                96
+
+/* MakoEapiAttrsV3: 128 bytes (Cancun/Base PayloadAttributesV3). */
+#define EAPI_ATTR_TIMESTAMP          0
+#define EAPI_ATTR_PREV_RANDAO        8
+#define EAPI_ATTR_FEE_RECIP          40      /* 20B address + 4B pad */
+#define EAPI_ATTR_PARENT_BEACON      64
+#define EAPI_ATTR_GAS_LIMIT          96
+#define EAPI_ATTR_EIP1559            104     /* 8B eip1559Params */
+#define EAPI_ATTR_MIN_BASE_FEE       112
+#define EAPI_ATTR_FLAGS              120
+#define EAPI_ATTR_SIZE               128
+
+/* MakoEapiNewPayloadReq: 64 bytes (engine_newPayloadV3 / engine_newPayloadV4 params). */
+#define EAPI_NP_VER                  0
+#define EAPI_NP_PAYLOAD_PTR          8
+#define EAPI_NP_PAYLOAD_LEN          16
+#define EAPI_NP_BLOBS_PTR            24
+#define EAPI_NP_BLOBS_CNT            32
+#define EAPI_NP_PARENT_BEACON        40
+#define EAPI_NP_REQS_PTR             48
+#define EAPI_NP_REQS_LEN             56
+#define EAPI_NP_SIZE                 64
+
+/* MakoEapiPayloadStatus: 64 bytes (Engine API PayloadStatusV1). */
+#define EAPI_PS_STATUS               0
+#define EAPI_PS_FLAGS                8
+#define EAPI_PS_LVH                  16      /* 32B latestValidHash */
+#define EAPI_PS_ERR_OFF              48
+#define EAPI_PS_ERR_LEN              56
+#define EAPI_PS_SIZE                 64
+
+/* MakoEapiFcuResp: 80 bytes (Engine API ForkchoiceUpdatedResponse). */
+#define EAPI_FCUR_STATUS             0       /* 64B MakoEapiPayloadStatus */
+#define EAPI_FCUR_FLAGS              64
+#define EAPI_FCUR_PID                72      /* 8B payloadId */
+#define EAPI_FCUR_SIZE               80
+
+/* MakoEapiClientCfg: 64 bytes (Engine API HTTP+JWT client endpoint config & stats). */
+#define EAPI_CFG_HOST_PTR            0
+#define EAPI_CFG_HOST_LEN            8
+#define EAPI_CFG_SECRET_PTR          16
+#define EAPI_CFG_NEXT_ID             24
+#define EAPI_CFG_SENT_CNT            32
+#define EAPI_CFG_ERR_CNT             40
+#define EAPI_CFG_LAST_HTTP           48
+#define EAPI_CFG_LAST_RPC_ERR        56
+#define EAPI_CFG_SIZE                64
+
 #endif /* MAKO_RPC_DEFS_INC */
