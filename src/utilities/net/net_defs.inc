@@ -169,4 +169,37 @@
 #define MA_HOST               120
 #define MA_SIZE               384
 
+/* Ethereum Discovery v5.1 (discv5) UDP packet framing & masking constants. */
+#define DISCV5_IV_LEN           16
+#define DISCV5_STATIC_HDR_LEN   23
+#define DISCV5_NONCE_LEN        12
+#define DISCV5_TAG_LEN          16
+#define DISCV5_NODE_ID_LEN      32
+#define DISCV5_ID_NONCE_LEN     16
+#define DISCV5_ORD_AUTH_LEN     32
+#define DISCV5_WAY_AUTH_LEN     24
+#define DISCV5_HS_AUTH_MIN      34
+#define DISCV5_MIN_PKT_LEN      63      /* 16 + 23 + 24 (WHOAREYOU) */
+#define DISCV5_MAX_PKT_LEN      1280
+#define DISCV5_MAX_AUTHDATA     1241    /* 1280 - 16 - 23 */
+#define DISCV5_ORD_AAD_LEN      71      /* 16 + 23 + 32 */
+#define DISCV5_ORD_OVERHEAD     87      /* 16 + 23 + 32 + 16 */
+#define DISCV5_VERSION          1
+#define DISCV5_FLAG_ORDINARY    0
+#define DISCV5_FLAG_WHOAREYOU   1
+#define DISCV5_FLAG_HANDSHAKE   2
+
+/* MakoDiscv5Hdr layout: 128 bytes (decoded unmasked header metadata). */
+#define D5_FLAG                 0       /* u64: 0=ORDINARY, 1=WHOAREYOU, 2=HANDSHAKE */
+#define D5_AUTHDATA_LEN         8       /* u64: byte length of authdata */
+#define D5_MSG_OFF              16      /* u64: offset of message in packet (39+auth) */
+#define D5_MSG_LEN              24      /* u64: byte length of message (incl. 16B tag) */
+#define D5_ENR_SEQ              32      /* u64: WHOAREYOU enr-seq (or 0) */
+#define D5_SIG_SIZE             40      /* u64: HANDSHAKE sig-size (or 0) */
+#define D5_EPH_SIZE             48      /* u64: HANDSHAKE eph-key-size (or 0) */
+#define D5_NONCE                56      /* u8[12]: 12-byte GCM nonce (+ 4B pad) */
+#define D5_ID_NONCE             72      /* u8[16]: WHOAREYOU 16B id-nonce */
+#define D5_SRC_ID               88      /* u8[32]: ORDINARY/HANDSHAKE 32B src-id */
+#define D5_HDR_SIZE             128
+
 #endif /* MAKO_NET_DEFS_INC */
