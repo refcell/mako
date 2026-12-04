@@ -110,4 +110,21 @@
 #define HSVC_MAX_HINT_DATA        2048
 #define HSVC_HINT_TYPE_COUNT      13
 
+/* Fault-proof JSON-RPC witness & prover codecs (base-proof-rpc / base-prover-service parity). */
+#define WRPC_ERR_TRANSPORT        1
+#define WRPC_ERR_TIMEOUT          2
+#define WRPC_ERR_CONNECTION       3
+#define WRPC_ERR_BLOCK_NOT_FOUND  4
+#define WRPC_ERR_HEADER_NOT_FOUND 5
+#define WRPC_ERR_PROOF_NOT_FOUND  6
+#define WRPC_ERR_WITNESS_NF       7
+#define WRPC_ERR_INVALID_RESP     8
+#define WRPC_ERR_SERIALIZATION    9
+#define WRPC_ERR_HEADER_INVALID   10
+
+#define WRPC_MAX_ERR_LEN          500
+#define WRPC_TRUNC_SUFFIX_LEN     15   /* "... (truncated)" */
+#define WRPC_MAX_ARRAY_ITEMS      256
+#define WRPC_MAX_STATUS           4
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
