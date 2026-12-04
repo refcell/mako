@@ -305,6 +305,17 @@ def _ch_unpack_auto(
         olen = z3.BitVec(f"uadc_l_{st.steps}", 64)
         st.path_conds.append(z3.ULE(olen, ocap))
         st.regs[0] = z3.If(ok, olen, bv64(-1))
+    elif target == "mako_brotli_channel_decompress_huff":
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"ua_hs_0x{pc:x}", "scratch")
+        _chk(st, st.regs[2], st.regs[3], True, obs, f"ua_hd_0x{pc:x}", "out")
+        _chk(st, st.regs[4], bv64(16384), True, obs, f"ua_hw_0x{pc:x}", "scratch")
+        ocap = st.regs[3]
+        _havoc_heap_keep_frame(st, 96)
+        clobber_caller_saved(st, f"uahd_{st.steps}")
+        ok = z3.Bool(f"uahd_ok_{st.steps}")
+        olen = z3.BitVec(f"uahd_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(olen, ocap))
+        st.regs[0] = z3.If(ok, olen, bv64(-1))
     else:
         raise AssertionError(f"unexpected call {target}")
 
@@ -322,4 +333,59 @@ register_spec(ProofSpec(
     precond=_pre_unpack,
     call_handler=_ch_unpack_auto,
     postcond=_post_unpack,
+))
+
+
+def _ch_pack_bhuff(
+    st: SymState, target: str, obs: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    pc = st.pc
+    if target == "mako_brotli_channel_compress_huff":
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"pbh_r_0x{pc:x}", "raw")
+        _chk(st, st.regs[2], st.regs[3], True, obs, f"pbh_c_0x{pc:x}", "scratch")
+        _chk(st, st.regs[4], bv64(16384), True, obs, f"pbh_w_0x{pc:x}", "scratch")
+        cap = st.regs[3]
+        _havoc_heap_keep_frame(st, 80)
+        clobber_caller_saved(st, f"pbhc_{st.steps}")
+        ok = z3.Bool(f"pbhc_ok_{st.steps}")
+        clen = z3.BitVec(f"pbhc_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(clen, cap))
+        st.regs[0] = z3.If(ok, clen, bv64(-14))
+    else:
+        _ch_pack(st, target, obs)
+
+
+def _ch_pack_zdyn(
+    st: SymState, target: str, obs: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    pc = st.pc
+    if target == "mako_zlib_compress_dyn":
+        _chk(st, st.regs[0], st.regs[1], False, obs, f"pzd_r_0x{pc:x}", "raw")
+        _chk(st, st.regs[2], st.regs[3], True, obs, f"pzd_c_0x{pc:x}", "scratch")
+        _chk(st, st.regs[4], bv64(65536), True, obs, f"pzd_h_0x{pc:x}", "scratch")
+        _chk(st, st.regs[5], bv64(11008), True, obs, f"pzd_w_0x{pc:x}", "scratch")
+        cap = st.regs[3]
+        _havoc_heap_keep_frame(st, 80)
+        clobber_caller_saved(st, f"pzdc_{st.steps}")
+        ok = z3.Bool(f"pzdc_ok_{st.steps}")
+        clen = z3.BitVec(f"pzdc_l_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(clen, cap))
+        st.regs[0] = z3.If(ok, clen, bv64(-14))
+    else:
+        _ch_pack(st, target, obs)
+
+
+register_spec(ProofSpec(
+    name="mako_devnet_pack_brotli_huff_blob",
+    setup=_setup_pack,
+    precond=_pre_pack,
+    call_handler=_ch_pack_bhuff,
+    postcond=_post_pack,
+))
+register_spec(ProofSpec(
+    name="mako_devnet_pack_zlib_dyn_blob",
+    setup=_setup_pack,
+    precond=_pre_pack,
+    call_handler=_ch_pack_zdyn,
+    postcond=_post_pack,
 ))

@@ -20,10 +20,27 @@ from typing import Any, Dict, List, Optional
 
 BLOB_BYTES = 131072
 PACK_SCRATCH = 262144
-UNPACK_SCRATCH = 131072
+UNPACK_SCRATCH = 147456
 ZLIB_PACK_SCRATCH = 327680
+BH_PACK_SCRATCH = 327680
+ZDYN_PACK_SCRATCH = 393216
+BHUFF_WS_BYTES = 16384
 HT_BYTES = 65536
 DYNENC_WS_BYTES = 11008
+BMET_SIZE = 1024
+BCFG_SIZE = 256
+PMON_SIZE = 128
+BSNP_SIZE = 96
+PCO_SIZE = 32
+BSYC_SIZE = 128
+BMET_REASON_SOFT_TARGET = 0
+BMET_REASON_FLUSH = 3
+BMET_RESET_SOURCE_REORG = 0
+BMET_RESET_ADMIN_STOP = 5
+BMET_OUTCOME_SUBMITTED = 0
+BMET_OUTCOME_CONFIRMED = 1
+BMET_DA_BLOB = 0
+BATCHER_ADDR_HEX = "3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 DRV_SIZE = 256
 CM_TOTAL_SIZE = 1408
 SUB_SIZE = 1648
@@ -118,6 +135,74 @@ class MakoAsm:
 
         self.lib.mako_zlib_compress_dyn.argtypes = [u8p, u64, u8p, u64, u8p, u8p]
         self.lib.mako_zlib_compress_dyn.restype = i64
+
+        self.lib.mako_devnet_pack_brotli_huff_blob.argtypes = [u8p, u8p, u64, u8p, u8p, u64]
+        self.lib.mako_devnet_pack_brotli_huff_blob.restype = i64
+
+        self.lib.mako_devnet_pack_zlib_dyn_blob.argtypes = [u8p, u8p, u64, u8p, u8p, u64]
+        self.lib.mako_devnet_pack_zlib_dyn_blob.restype = i64
+
+        self.lib.mako_brotli_channel_compress_huff.argtypes = [u8p, u64, u8p, u64, u8p]
+        self.lib.mako_brotli_channel_compress_huff.restype = i64
+
+        self.lib.mako_brotli_channel_decompress_huff.argtypes = [u8p, u64, u8p, u64, u8p]
+        self.lib.mako_brotli_channel_decompress_huff.restype = i64
+
+        self.lib.mako_bmet_init.argtypes = [u8p]
+        self.lib.mako_bmet_init.restype = None
+
+        self.lib.mako_bmet_record_channel_opened.argtypes = [u8p]
+        self.lib.mako_bmet_record_channel_opened.restype = None
+
+        self.lib.mako_bmet_record_channel_closed.argtypes = [u8p, u64, u64, u64, u64]
+        self.lib.mako_bmet_record_channel_closed.restype = i64
+
+        self.lib.mako_bmet_record_reset.argtypes = [u8p, u64]
+        self.lib.mako_bmet_record_reset.restype = i64
+
+        self.lib.mako_bmet_record_submission.argtypes = [u8p, u64, u64, u64, u64, u64]
+        self.lib.mako_bmet_record_submission.restype = i64
+
+        self.lib.mako_bmet_record_channel_io.argtypes = [u8p, u64, u64, u64, u64]
+        self.lib.mako_bmet_record_channel_io.restype = None
+
+        self.lib.mako_bmet_set_gauges.argtypes = [u8p, i64, i64, i64, u64]
+        self.lib.mako_bmet_set_gauges.restype = None
+
+        self.lib.mako_bmet_set_balance.argtypes = [u8p, i64]
+        self.lib.mako_bmet_set_balance.restype = None
+
+        self.lib.mako_bmet_export_prom.argtypes = [u8p, u8p, u64, ctypes.POINTER(u64)]
+        self.lib.mako_bmet_export_prom.restype = i64
+
+        self.lib.mako_bcfg_default.argtypes = [u8p]
+        self.lib.mako_bcfg_default.restype = None
+
+        self.lib.mako_bcfg_validate.argtypes = [u8p]
+        self.lib.mako_bcfg_validate.restype = i64
+
+        self.lib.mako_bsyc_encode_batcher_hash_call.argtypes = [u8p]
+        self.lib.mako_bsyc_encode_batcher_hash_call.restype = u64
+
+        self.lib.mako_bsyc_init.argtypes = [u8p, u8p, u64, u64, u64]
+        self.lib.mako_bsyc_init.restype = i64
+
+        self.lib.mako_bsyc_apply_batcher_hash.argtypes = [u8p, u8p, u64]
+        self.lib.mako_bsyc_apply_batcher_hash.restype = i64
+
+        self.lib.mako_bpar_init.argtypes = [u8p, u64, u64]
+        self.lib.mako_bpar_init.restype = i64
+
+        self.lib.mako_bpar_plan_tick.argtypes = [
+            u8p, u64, u64, u64, u64, ctypes.POINTER(u64), ctypes.POINTER(u64)
+        ]
+        self.lib.mako_bpar_plan_tick.restype = u64
+
+        self.lib.mako_bpar_compare_snaps.argtypes = [u8p, u8p, u64, u8p]
+        self.lib.mako_bpar_compare_snaps.restype = u64
+
+        self.lib.mako_bpar_record_result.argtypes = [u8p, u8p]
+        self.lib.mako_bpar_record_result.restype = u64
 
         self.lib.mako_cm_init.argtypes = [u8p, u8p, u8p, u8p]
         self.lib.mako_cm_init.restype = i64
@@ -331,6 +416,159 @@ class MakoAsm:
             raise RuntimeError(f"mako_zlib_compress_dyn failed rc={rc}")
         return bytes(out[:rc])
 
+    def pack_brotli_huff_blob(self, channel_id: bytes, raw: bytes) -> bytes:
+        blob = (ctypes.c_uint8 * BLOB_BYTES)()
+        scratch = (ctypes.c_uint8 * BH_PACK_SCRATCH)()
+        rc = self.lib.mako_devnet_pack_brotli_huff_blob(
+            self._buf(channel_id[:16]), self._buf(raw), len(raw), blob, scratch, BH_PACK_SCRATCH
+        )
+        if rc != BLOB_BYTES:
+            raise RuntimeError(f"mako_devnet_pack_brotli_huff_blob failed rc={rc}")
+        return bytes(blob)
+
+    def pack_zlib_dyn_blob(self, channel_id: bytes, raw: bytes) -> bytes:
+        blob = (ctypes.c_uint8 * BLOB_BYTES)()
+        scratch = (ctypes.c_uint8 * ZDYN_PACK_SCRATCH)()
+        rc = self.lib.mako_devnet_pack_zlib_dyn_blob(
+            self._buf(channel_id[:16]), self._buf(raw), len(raw), blob, scratch, ZDYN_PACK_SCRATCH
+        )
+        if rc != BLOB_BYTES:
+            raise RuntimeError(f"mako_devnet_pack_zlib_dyn_blob failed rc={rc}")
+        return bytes(blob)
+
+    def brotli_channel_compress_huff(self, data: bytes) -> bytes:
+        cap = len(data) + 1024
+        out = (ctypes.c_uint8 * cap)()
+        ws = (ctypes.c_uint8 * BHUFF_WS_BYTES)()
+        rc = self.lib.mako_brotli_channel_compress_huff(self._buf(data), len(data), out, cap, ws)
+        if rc < 0:
+            raise RuntimeError(f"mako_brotli_channel_compress_huff failed rc={rc}")
+        return bytes(out[:rc])
+
+    def brotli_channel_decompress_huff(self, data: bytes, cap: int) -> bytes:
+        out = (ctypes.c_uint8 * max(1, cap))()
+        ws = (ctypes.c_uint8 * BHUFF_WS_BYTES)()
+        rc = self.lib.mako_brotli_channel_decompress_huff(
+            self._buf(data), len(data), out, cap, ws
+        )
+        if rc < 0:
+            raise RuntimeError(f"mako_brotli_channel_decompress_huff failed rc={rc}")
+        return bytes(out[:rc])
+
+    def validate_default_batcher_config(self) -> bool:
+        cfg = (ctypes.c_uint8 * BCFG_SIZE)()
+        self.lib.mako_bcfg_default(cfg)
+        return self.lib.mako_bcfg_validate(cfg) == 0
+
+    def encode_batcher_hash_call(self) -> bytes:
+        out4 = (ctypes.c_uint8 * 4)()
+        n = self.lib.mako_bsyc_encode_batcher_hash_call(out4)
+        if n != 4:
+            raise RuntimeError(f"mako_bsyc_encode_batcher_hash_call failed n={n}")
+        return bytes(out4)
+
+    def check_system_config_batcher(self, signer20: bytes, word32: bytes, l1_epoch: int) -> int:
+        cfg = (ctypes.c_uint8 * BSYC_SIZE)()
+        rc = self.lib.mako_bsyc_init(cfg, self._buf(signer20[:20]), 30_000_000, 130_000, 1_500_000)
+        if rc != 0:
+            raise RuntimeError(f"mako_bsyc_init failed rc={rc}")
+        return int(self.lib.mako_bsyc_apply_batcher_hash(cfg, self._buf(word32[:32]), l1_epoch))
+
+    def _pack_l2_snap(self, blk: Dict[str, Any]) -> tuple[Any, Any]:
+        tx_hashes = bytearray()
+        for tx in blk.get("txs", []):
+            h = str(tx.get("hash", ""))
+            if h.startswith("0x") and len(h) == 66:
+                tx_hashes.extend(bytes.fromhex(h[2:]))
+            else:
+                tx_hashes.extend(self.keccak256(json.dumps(tx, sort_keys=True).encode()))
+        tx_buf = self._buf(bytes(tx_hashes)) if tx_hashes else (ctypes.c_uint8 * 32)()
+        tx_cnt = len(blk.get("txs", []))
+        snap = bytearray(BSNP_SIZE)
+        struct.pack_into(
+            "<QQQQ",
+            snap,
+            0,
+            int(blk["number"]),
+            int(blk["timestampMs"]) // 1000,
+            ctypes.addressof(tx_buf),
+            tx_cnt,
+        )
+        snap[32:64] = bytes.fromhex(blk["hash"][2:])
+        snap[64:96] = bytes.fromhex(blk["parentHash"][2:])
+        return self._buf(bytes(snap)), tx_buf
+
+    def run_l2_parity_monitor(
+        self, seq_blocks: List[Dict[str, Any]], ver_blocks: List[Dict[str, Any]]
+    ) -> tuple[int, int, int, int]:
+        """Run pure-ASM L2BlockParity monitor over seq/ver blocks -> (matches,mism,div,flags)."""
+        mon = (ctypes.c_uint8 * PMON_SIZE)()
+        n = min(len(seq_blocks), len(ver_blocks))
+        if n == 0:
+            return 0, 0, 0, 0
+        rc = self.lib.mako_bpar_init(mon, 0, max(1, n))
+        if rc != 0:
+            raise RuntimeError(f"mako_bpar_init failed rc={rc}")
+        first_out = ctypes.c_uint64(0)
+        last_out = ctypes.c_uint64(0)
+        cnt = self.lib.mako_bpar_plan_tick(
+            mon, n - 1, n - 1, n - 1, n - 1, ctypes.byref(first_out), ctypes.byref(last_out)
+        )
+        last_flags = 0
+        out = (ctypes.c_uint8 * PCO_SIZE)()
+        for idx in range(int(first_out.value), int(first_out.value) + int(cnt)):
+            s_snap, _s_tx = self._pack_l2_snap(seq_blocks[idx])
+            v_snap, _v_tx = self._pack_l2_snap(ver_blocks[idx])
+            self.lib.mako_bpar_compare_snaps(s_snap, v_snap, idx, out)
+            flags = struct.unpack_from("<Q", bytes(out), 8)[0]
+            if flags:
+                last_flags = int(flags)
+            self.lib.mako_bpar_record_result(mon, out)
+        matches, mism, _miss, div = struct.unpack_from("<4Q", bytes(mon), 64)
+        return int(matches), int(mism), int(div), last_flags
+
+
+class MakoBatcherMetrics:
+    """Zero-heap pure-ASM BatcherMetrics telemetry & Prometheus 0.0.4 exporter."""
+
+    def __init__(self, asm: MakoAsm) -> None:
+        self.asm = asm
+        self.buf = (ctypes.c_uint8 * BMET_SIZE)()
+        asm.lib.mako_bmet_init(self.buf)
+
+    def set_balance(self, gwei: int) -> None:
+        self.asm.lib.mako_bmet_set_balance(self.buf, gwei)
+
+    def set_gauges(self, pending_frames: int, pending_blocks: int, in_flight: int, ws: int) -> None:
+        self.asm.lib.mako_bmet_set_gauges(self.buf, pending_frames, pending_blocks, in_flight, ws)
+
+    def record_reset(self, reason: int) -> None:
+        self.asm.lib.mako_bmet_record_reset(self.buf, reason)
+
+    def record_blob_batch(
+        self, raw_len: int, l2_blocks: int, reason: int = BMET_REASON_SOFT_TARGET
+    ) -> None:
+        comp_est = max(1, min(raw_len, 130020))
+        comp_bps = min(10000, max(1, (comp_est * 10000) // max(1, raw_len)))
+        fill_bps = min(10000, max(1, (comp_est * 10000) // 130044))
+        self.asm.lib.mako_bmet_record_channel_opened(self.buf)
+        self.asm.lib.mako_bmet_record_channel_io(self.buf, raw_len, comp_est, 1, 0)
+        self.asm.lib.mako_bmet_record_channel_closed(self.buf, reason, comp_bps, 1, l2_blocks)
+        self.asm.lib.mako_bmet_record_submission(
+            self.buf, BMET_OUTCOME_SUBMITTED, BMET_DA_BLOB, BLOB_BYTES, 1, fill_bps
+        )
+        self.asm.lib.mako_bmet_record_submission(
+            self.buf, BMET_OUTCOME_CONFIRMED, BMET_DA_BLOB, 0, 0, 0
+        )
+
+    def export_prometheus(self) -> bytes:
+        out = (ctypes.c_uint8 * 16384)()
+        out_len = ctypes.c_uint64(0)
+        rc = self.asm.lib.mako_bmet_export_prom(self.buf, out, 16384, ctypes.byref(out_len))
+        if rc != 0:
+            raise RuntimeError(f"mako_bmet_export_prom failed rc={rc}")
+        return bytes(out[: int(out_len.value)])
+
 
 class MakoBatcherDriver:
     """Zero-heap pure-ASM BatchDriver + Admin JSON-RPC 2.0 state backed by libmako_devnet."""
@@ -462,7 +700,7 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def serve_rpc(
-    host: str, port: int, handler_fn, auth_fn=None, raw_handler_fn=None
+    host: str, port: int, handler_fn, auth_fn=None, raw_handler_fn=None, get_handler_fn=None
 ) -> ThreadedHTTPServer:
     orig_handler = handler_fn
 
@@ -476,6 +714,18 @@ def serve_rpc(
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             pass
+
+        def do_GET(self) -> None:
+            if get_handler_fn is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            status, ctype, payload = get_handler_fn(self.path)
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
         def do_POST(self) -> None:
             if auth_fn is not None and not auth_fn(self.headers.get("Authorization")):
@@ -612,6 +862,12 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
                 }
             if method == "eth_getTransactionReceipt":
                 return receipts.get(params[0])
+            if method == "eth_call":
+                call_obj = params[0] if params and isinstance(params[0], dict) else {}
+                data_hex = str(call_obj.get("data", "")).lower()
+                if data_hex.startswith("0xe81b2c6d"):
+                    return "0x" + ("00" * 12) + BATCHER_ADDR_HEX
+                return "0x" + ("00" * 32)
             if method == "dev_status":
                 return {
                     "service": "l1-node",
@@ -826,16 +1082,26 @@ def run_batcher(
     jwt_secret = bytes.fromhex(jwt_path.read_text().strip())
     lock = threading.Lock()
     driver = MakoBatcherDriver(asm)
+    metrics = MakoBatcherMetrics(asm)
+    metrics.set_balance(10_000_000_000)
+    batcher_cfg_ok = asm.validate_default_batcher_config()
+    signer20 = bytes.fromhex(BATCHER_ADDR_HEX)
+    syscfg_selector_hex = "0x" + asm.encode_batcher_hash_call().hex()
     flush_event = threading.Event()
     state = {
         "nextL2": 1,
         "submittedBlobs": 0,
         "brotliBlobs": 0,
+        "brotliHuffBlobs": 0,
         "zlibBlobs": 0,
+        "zlibDynBlobs": 0,
         "safeL2": 0,
         "reorgEpoch": 0,
         "reorgsRecovered": 0,
         "lastTxHash": "",
+        "batcherConfigValid": batcher_cfg_ok,
+        "systemConfigAuthorized": False,
+        "pendingFlushMetric": False,
     }
 
     def loop() -> None:
@@ -848,6 +1114,12 @@ def run_batcher(
                 l1_epoch = int(l1_resp["reorgEpoch"])
                 l1_num = int(rpc_call(l1_url, "eth_blockNumber", []), 0)
                 seq_num = int(rpc_call(seq_url, "eth_blockNumber", []), 0)
+                if not state["systemConfigAuthorized"]:
+                    bh_hex = rpc_call(l1_url, "eth_call", [{"data": syscfg_selector_hex}, "latest"])
+                    word32 = bytes.fromhex(str(bh_hex).removeprefix("0x"))
+                    auth_ok = asm.check_system_config_batcher(signer20, word32, l1_num) == 1
+                    with lock:
+                        state["systemConfigAuthorized"] = auth_ok
                 if l1_epoch != state["reorgEpoch"]:
                     surviving = l1_resp["blobs"]
                     new_safe = int(surviving[-1]["l2End"]) if surviving else 0
@@ -857,6 +1129,7 @@ def run_batcher(
                         state["nextL2"] = new_safe + 1
                         state["reorgsRecovered"] += 1
                         driver.sync_heads(new_safe, seq_num, l1_num)
+                        metrics.record_reset(BMET_RESET_SOURCE_REORG)
                     tok = make_jwt(asm, jwt_secret)
                     rpc_call(
                         engine_url,
@@ -880,11 +1153,15 @@ def run_batcher(
                 raw = json.dumps(batch, sort_keys=True, separators=(",", ":")).encode("utf-8")
                 tag = f"mako-ch-{reorg_ep}-{sub_idx}".encode()
                 chan_id = hashlib.sha256(tag).digest()[:16]
-                use_zlib = (sub_idx % 2) == 1
-                if use_zlib:
-                    blob = asm.pack_zlib_blob(chan_id, raw)
-                else:
+                codec_mode = sub_idx % 4
+                if codec_mode == 0:
+                    blob = asm.pack_brotli_huff_blob(chan_id, raw)
+                elif codec_mode == 1:
+                    blob = asm.pack_zlib_dyn_blob(chan_id, raw)
+                elif codec_mode == 2:
                     blob = asm.pack_blob_batch(chan_id, raw)
+                else:
+                    blob = asm.pack_zlib_blob(chan_id, raw)
                 l2_end = int(batch[-1]["number"])
                 res = rpc_call(
                     l1_url,
@@ -901,10 +1178,24 @@ def run_batcher(
                 with lock:
                     state["nextL2"] = l2_end + 1
                     state["submittedBlobs"] += 1
-                    if use_zlib:
-                        state["zlibBlobs"] += 1
-                    else:
+                    if codec_mode == 0:
                         state["brotliBlobs"] += 1
+                        state["brotliHuffBlobs"] += 1
+                    elif codec_mode == 1:
+                        state["zlibBlobs"] += 1
+                        state["zlibDynBlobs"] += 1
+                    elif codec_mode == 2:
+                        state["brotliBlobs"] += 1
+                    else:
+                        state["zlibBlobs"] += 1
+                    reason = (
+                        BMET_REASON_FLUSH
+                        if state["pendingFlushMetric"]
+                        else BMET_REASON_SOFT_TARGET
+                    )
+                    state["pendingFlushMetric"] = False
+                    metrics.record_blob_batch(len(raw), len(batch), reason=reason)
+                    metrics.set_gauges(0, max(0, seq_num - l2_end), 0, 1)
                     state["safeL2"] = l2_end
                     state["lastTxHash"] = res["txHash"]
                     driver.sync_heads(l2_end, max(seq_num, l2_end), l1_num)
@@ -921,6 +1212,9 @@ def run_batcher(
             resp = driver.handle_admin_rpc(raw_req)
             if method == "admin_flushBatcher" and b'"error"' not in resp:
                 flush_event.set()
+                state["pendingFlushMetric"] = True
+            if method == "admin_stopBatcher" and b'"error"' not in resp:
+                metrics.record_reset(BMET_RESET_ADMIN_STOP)
             return resp
 
     def handle(method: str, params: list) -> Any:
@@ -934,7 +1228,16 @@ def run_batcher(
                 }
             raise ValueError(f"unknown method {method}")
 
-    serve_rpc("127.0.0.1", port, handle, raw_handler_fn=handle_raw).serve_forever()
+    def handle_get(path: str) -> tuple[int, str, bytes]:
+        if path.split("?")[0] == "/metrics":
+            with lock:
+                body = metrics.export_prometheus()
+            return 200, "text/plain; version=0.0.4; charset=utf-8", body
+        return 404, "text/plain; charset=utf-8", b"not found\n"
+
+    serve_rpc(
+        "127.0.0.1", port, handle, raw_handler_fn=handle_raw, get_handler_fn=handle_get
+    ).serve_forever()
 
 
 # ---------------------------------------------------------------------------

@@ -14,18 +14,19 @@ backed directly by the compiled, 100% formally verified AArch64 assembly library
   `mako_slot_index` and `mako_seal_deadline`): builds a real EIP-2718 `0x7e` Jovian L1BlockInfo
   system deposit transaction (`mako_l1info_build_deposit_tx`) and drives full regular L2 blocks
   every 200 ms with **zero flashblocks**.
-- **mako Batcher** (`127.0.0.1:19560` status & pure-ASM `mako_badmin_handle_rpc` admin JSON-RPC):
-  alternates pure-ASM RFC 7932 Brotli (`0x01` channel framing via `mako_devnet_pack_blob_batch`)
-  and 32 KiB hash-table RFC 1950 zlib (`mako_devnet_pack_zlib_blob`), splits OP Stack frames with
-  `DerivationVersion0` (`0x00`), encodes 131,072-byte EIP-4844 blobs, submits to L1, and serves
-  `admin_startBatcher`, `admin_stopBatcher`, `admin_flushBatcher`, `admin_getBatcherStatus`,
-  `admin_getThrottleController`, `admin_setThrottleController`, and `admin_setDaType` directly via
-  compiled `BatchDriver` + `mako_badmin_handle_rpc`.
+- **mako Batcher** (`127.0.0.1:19560` JSON-RPC + `GET /metrics` Prometheus 0.0.4 exposition):
+  validates its config via `mako_bcfg_validate`, verifies `SystemConfig.batcherHash()` (`0xe81b2c6d`)
+  authorization via `mako_bsyc_*`, rotates across all four pure-ASM codecs (RFC 7932 Brotli Huffman
+  `mako_devnet_pack_brotli_huff_blob`, RFC 1951 Dynamic Huffman `BTYPE=2` zlib
+  `mako_devnet_pack_zlib_dyn_blob`, static Brotli `mako_devnet_pack_blob_batch`, and 32 KiB HT zlib
+  `mako_devnet_pack_zlib_blob`), encodes 131,072-byte EIP-4844 blobs, serves `admin_*` RPC via
+  `mako_badmin_handle_rpc`, and exports live `BatcherMetrics` on `GET /metrics` via
+  `mako_bmet_export_prom`.
 - **L2 Verifier EL/CL** (`127.0.0.1:19645`, Chain ID `901`): watches **only** L1, decodes blobs
   via the consensus lane's `mako_blob_decode` + `mako_frame_parse_v0` + auto-detecting
-  `mako_devnet_unpack_channel_auto` (handling both Brotli `0x01` and RFC 1950 zlib including
-  `BTYPE=2` Dynamic Huffman), replays genesis + deposits + user transactions, and derives
-  independent safe L2 block hashes and state roots.
+  `mako_devnet_unpack_channel_auto` (handling full RFC 7932 Brotli Huffman + static Brotli `0x01`
+  and RFC 1950 zlib including `BTYPE=2` Dynamic Huffman), replays genesis + deposits + user
+  transactions, and derives independent safe L2 block hashes and state roots.
 
 ## Quickstart
 
@@ -76,14 +77,18 @@ git-ignored `.devnet/jwt.hex` file (`chmod 600`) on every startup.
 7. A live L1 reorg (`dev_reorg`) orphans submitted blobs; the Batcher detects the reorg and
    requeues/resubmits on the new canonical L1 chain, and the Verifier re-derives identical safe
    MPT roots and block hashes post-reorg.
-8. External RFC 1950/1951 (`zlib.decompress`) and RFC 7932 (`brotli -d`) interoperability on
-   pure-ASM Fixed, 32 KiB HT (`mako_zlib_compress_ht`), and Dynamic Huffman `BTYPE=2`
-   (`mako_zlib_compress_dyn`) encoders, plus `mako_devnet_pack_zlib_blob` and
-   `mako_devnet_unpack_channel_auto` round-trips.
+8. External RFC 1950/1951 (`zlib.decompress`) and bidirectional RFC 7932 (`brotli -d` & `brotli -q 0..3`)
+   interoperability across Fixed, 32 KiB HT, Dynamic Huffman `BTYPE=2`, static Brotli, and Brotli
+   Huffman encoders/decoders, plus all 4 blob packers through `mako_devnet_unpack_channel_auto`.
 9. 180 KB multi-blob EIP-4844 packing across 2 blobs (8,192 field elements `< BLS12-381 r`) and
    consensus `mako_blob_decode` unpacking round-trip.
 10. Live pure-ASM Batcher Admin JSON-RPC control plane (`mako_badmin_handle_rpc` on `:19560`):
     `admin_getBatcherStatus`, `admin_stopBatcher` (pauses L1 blob submission), `admin_flushBatcher`
     while stopped (`-32002`), `admin_setThrottleController`/`admin_getThrottleController`,
     `admin_setDaType`, `admin_setLogLevel` (`-32601`), `admin_startBatcher` + `admin_flushBatcher`
-    resume with live mixed Brotli + zlib blob verification and 100% MPT parity.
+    resume with all 4 live codecs (Brotli Huffman, Dynamic Huffman zlib, static Brotli, HT zlib).
+11. Live Prometheus 0.0.4 `GET http://127.0.0.1:19560/metrics` exposition generated directly by
+    pure-ASM `mako_bmet_export_prom` with verified live counter, gauge, and histogram samples.
+12. Live `SystemConfig.batcherHash()` (`0xe81b2c6d`) authorization via `mako_bsyc_*` (authorized
+    signer accepted, rotated signer detected) and pure-ASM `L2BlockParity` monitor (`mako_bpar_*`)
+    full-chain check plus mutated-hash divergence latch verification.

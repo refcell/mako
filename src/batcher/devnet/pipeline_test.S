@@ -18,8 +18,9 @@ L_dn_batch_end:
 SECTION_BSS
 .p2align 4
 L_dn_blob:    .space 131072
-L_dn_scratch: .space 262144
-L_dn_out:     .space 1024
+L_dn_scratch: .space 393216
+L_dn_out:     .space 2048
+L_dn_skew:    .space 1024
 L_dn_trie_b:  .space TRIE_BLD_SIZE
 L_dn_l1info:  .space L1INFO_SIZE
 L_dn_deptx:   .space 512
@@ -279,3 +280,160 @@ FN_BEGIN mako_test_devnet_mpt_and_l1info
     ldp     x29, x30, [sp], #224
     ret
 FN_END mako_test_devnet_mpt_and_l1info
+
+/* Test RFC 7932 Brotli Huffman + RFC 1951 Dynamic Huffman (BTYPE=2) EIP-4844 blob packing
+ * and unified auto-unpacking (including BLS12-381 FE < r & scap bounds checks). */
+FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    /* 1. Build 1024B skewed 4-symbol payload in L_dn_skew */
+    ADR_PAGE(x19, L_dn_skew)
+    ADD_PAGEOFF(x19, L_dn_skew)
+    mov     x0, #0
+.Ldhb_gen:
+    cmp     x0, #1024
+    b.hs    .Ldhb_gen_done
+    mov     x1, #37
+    mul     x1, x0, x1
+    add     x1, x1, x0, lsr #3
+    and     x1, x1, #3
+    add     x1, x1, #0x41
+    strb    w1, [x19, x0]
+    add     x0, x0, #1
+    b       .Ldhb_gen
+.Ldhb_gen_done:
+    ADR_PAGE(x20, L_dn_blob)
+    ADD_PAGEOFF(x20, L_dn_blob)
+    ADR_PAGE(x21, L_dn_scratch)
+    ADD_PAGEOFF(x21, L_dn_scratch)
+    ADR_PAGE(x22, L_dn_out)
+    ADD_PAGEOFF(x22, L_dn_out)
+    /* 2. Reject undersized scratch for both new pack functions */
+    ADR_PAGE(x0, L_dn_chan_id)
+    ADD_PAGEOFF(x0, L_dn_chan_id)
+    mov     x1, x19
+    mov     x2, #1024
+    mov     x3, x20
+    mov     x4, x21
+    movz    x5, #0x0004, lsl #16        /* 262144 < 327680 */
+    bl      SYM(mako_devnet_pack_brotli_huff_blob)
+    cmp     x0, #MAKO_ERR_FULL
+    b.ne    .Ldhb_fail
+    ADR_PAGE(x0, L_dn_chan_id)
+    ADD_PAGEOFF(x0, L_dn_chan_id)
+    mov     x1, x19
+    mov     x2, #1024
+    mov     x3, x20
+    mov     x4, x21
+    movz    x5, #0x0005, lsl #16        /* 327680 < 393216 */
+    bl      SYM(mako_devnet_pack_zlib_dyn_blob)
+    cmp     x0, #MAKO_ERR_FULL
+    b.ne    .Ldhb_fail
+    /* 3. Pack Brotli Huffman blob -> verify FEs < r -> auto-unpack (scap=147456) -> eq */
+    ADR_PAGE(x0, L_dn_chan_id)
+    ADD_PAGEOFF(x0, L_dn_chan_id)
+    mov     x1, x19
+    mov     x2, #1024
+    mov     x3, x20
+    mov     x4, x21
+    movz    x5, #0x0005, lsl #16        /* 327680 */
+    bl      SYM(mako_devnet_pack_brotli_huff_blob)
+    movz    x6, #0x0002, lsl #16
+    cmp     x0, x6
+    b.ne    .Ldhb_fail
+    mov     x0, x20
+    mov     x1, x22
+    mov     x2, #2048
+    mov     x3, x21
+    movz    x4, #0x4000
+    movk    x4, #0x0002, lsl #16        /* 147456 */
+    bl      SYM(mako_devnet_unpack_channel_auto)
+    cmp     x0, #1024
+    b.ne    .Ldhb_fail
+    mov     x0, #0
+.Ldhb_cmp1:
+    cmp     x0, #1024
+    b.hs    .Ldhb_zdyn
+    ldrb    w1, [x19, x0]
+    ldrb    w2, [x22, x0]
+    cmp     w1, w2
+    b.ne    .Ldhb_fail
+    add     x0, x0, #1
+    b       .Ldhb_cmp1
+.Ldhb_zdyn:
+    /* 4. Pack Dynamic Huffman zlib blob -> auto-unpack (scap=147456) -> eq */
+    ADR_PAGE(x0, L_dn_chan_id)
+    ADD_PAGEOFF(x0, L_dn_chan_id)
+    mov     x1, x19
+    mov     x2, #1024
+    mov     x3, x20
+    mov     x4, x21
+    movz    x5, #0x0006, lsl #16        /* 393216 */
+    bl      SYM(mako_devnet_pack_zlib_dyn_blob)
+    movz    x6, #0x0002, lsl #16
+    cmp     x0, x6
+    b.ne    .Ldhb_fail
+    mov     x0, x20
+    mov     x1, x22
+    mov     x2, #2048
+    mov     x3, x21
+    movz    x4, #0x4000
+    movk    x4, #0x0002, lsl #16        /* 147456 */
+    bl      SYM(mako_devnet_unpack_channel_auto)
+    cmp     x0, #1024
+    b.ne    .Ldhb_fail
+    mov     x0, #0
+.Ldhb_cmp2:
+    cmp     x0, #1024
+    b.hs    .Ldhb_static
+    ldrb    w1, [x19, x0]
+    ldrb    w2, [x22, x0]
+    cmp     w1, w2
+    b.ne    .Ldhb_fail
+    add     x0, x0, #1
+    b       .Ldhb_cmp2
+.Ldhb_static:
+    /* 5. Verify upgraded auto-unpack (scap=147456) also decodes static Brotli blob */
+    ADR_PAGE(x0, L_dn_chan_id)
+    ADD_PAGEOFF(x0, L_dn_chan_id)
+    mov     x1, x19
+    mov     x2, #1024
+    mov     x3, x20
+    mov     x4, x21
+    movz    x5, #0x0004, lsl #16        /* 262144 */
+    bl      SYM(mako_devnet_pack_blob_batch)
+    movz    x6, #0x0002, lsl #16
+    cmp     x0, x6
+    b.ne    .Ldhb_fail
+    mov     x0, x20
+    mov     x1, x22
+    mov     x2, #2048
+    mov     x3, x21
+    movz    x4, #0x4000
+    movk    x4, #0x0002, lsl #16        /* 147456 */
+    bl      SYM(mako_devnet_unpack_channel_auto)
+    cmp     x0, #1024
+    b.ne    .Ldhb_fail
+    mov     x0, #0
+.Ldhb_cmp3:
+    cmp     x0, #1024
+    b.hs    .Ldhb_ok
+    ldrb    w1, [x19, x0]
+    ldrb    w2, [x22, x0]
+    cmp     w1, w2
+    b.ne    .Ldhb_fail
+    add     x0, x0, #1
+    b       .Ldhb_cmp3
+.Ldhb_ok:
+    mov     x0, #0
+    b       .Ldhb_end
+.Ldhb_fail:
+    mov     x0, #1
+.Ldhb_end:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_test_devnet_huff_and_dyn_blobs
