@@ -1069,6 +1069,12 @@ _FAST_DISPATCH_TARGETS = {
     "mako_evm_fast_mem_op",
     "mako_evm_fast_jump_op",
     "mako_evm_fast_calldataload_op",
+    "mako_evm_fast_mul_op",
+    "mako_evm_fast_sar_op",
+    "mako_evm_fast_mstore8_op",
+    "mako_evm_fast_push17_32_op",
+    "mako_evm_fast_info_lo_op",
+    "mako_evm_fast_info_hi_op",
 }
 
 
