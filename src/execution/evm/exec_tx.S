@@ -1239,21 +1239,12 @@ FN_BEGIN mako_evm_tx_dispatch_top
     bl      SYM(mako_evm_u256_copy)
     ldp     x4, x5, [x20, #EVM_TXR_DATA_PTR]
     stp     x4, x5, [sp, #(64 + EVM_CR_INIT_PTR)]
+    ldr     x4, [x20, #EVM_TXR_SPEC_ID]
+    str     x4, [sp, #(64 + EVM_CR_SPEC_ID)]
     mov     x0, x19
     add     x1, sp, #64
     mov     x2, x22
     bl      SYM(mako_evm_host_create)
-    cbnz    x0, .Ldt_done
-    /* On reverted top-level CREATE, re-apply sender nonce increment rolled back by checkpoint. */
-    ldr     x3, [x22, #EVM_CRES_STATUS]
-    cmp     x3, #EVM_STATUS_REVERT
-    b.lo    .Ldt_ok
-    ldr     x0, [x19, #EVM_H_STATE_PTR]
-    add     x1, x20, #EVM_TXR_CALLER
-    bl      SYM(mako_evm_state_bump_nonce_raw)
-    b       .Ldt_done
-.Ldt_ok:
-    mov     x0, #MAKO_OK
 .Ldt_done:
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]

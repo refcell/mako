@@ -148,14 +148,16 @@
 #define EVM_CALL_KIND_DELEGATE    2
 #define EVM_CALL_KIND_STATIC      3
 
-/* EvmCreateParams layout: 96 bytes. */
-#define EVM_CREATE_PARAMS_SIZE    96
+/* EvmCreateParams layout: 112 bytes. */
+#define EVM_CREATE_PARAMS_SIZE    112
 #define EVM_CR_IS_CREATE2         0
 #define EVM_CR_GAS                8
 #define EVM_CR_VALUE              16
 #define EVM_CR_SALT               48
 #define EVM_CR_INIT_PTR           80
 #define EVM_CR_INIT_LEN           88
+#define EVM_CR_DEPTH              96
+#define EVM_CR_SPEC_ID            104
 
 /* EvmCallResult layout: 64 bytes. */
 #define EVM_CALL_RESULT_SIZE      64

@@ -381,7 +381,7 @@ def _etx_call_handler(
         return
     if target == "mako_evm_host_create":
         check_mem_access(st, st.regs[0], EVM_HOST_SIZE, True, obligations, f"hr_h_0x{st.pc:x}")
-        check_mem_access(st, st.regs[1], 96, False, obligations, f"hr_p_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 112, False, obligations, f"hr_p_0x{st.pc:x}")
         check_mem_access(st, st.regs[2], EVM_CRES_SIZE, True, obligations, f"hr_r_0x{st.pc:x}")
         clobber_caller_saved(st, tag)
         return

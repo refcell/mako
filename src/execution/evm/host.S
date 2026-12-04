@@ -168,72 +168,172 @@ FN_BEGIN mako_evm_host_resolve_code
     ret
 FN_END mako_evm_host_resolve_code
 
-/* i64 mako_evm_state_bump_nonce(EvmState *st, const u8 addr[20], u64 *old_nonce_out). */
-FN_BEGIN mako_evm_state_bump_nonce
+/* u64 mako_evm_state_has_nonzero_storage(const EvmState *st, const u8 addr[20]) -> 0 or 1.
+ * EIP-7610: returns 1 iff addr has any storage slot with non-zero current value. */
+FN_BEGIN mako_evm_state_has_nonzero_storage
     stp     x29, x30, [sp, #-64]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
-    mov     x19, x0                          // st
-    mov     x20, x2                          // old_nonce_out
-    add     x2, sp, #48
-    bl      SYM(mako_evm_state_get_acct)
-    cbnz    x0, .Lsbn_done
-    ldr     x21, [sp, #48]
-    ldr     x3, [x19, #EVM_ST_ACCTS_PTR]
-    add     x0, x3, x21, lsl #7
-    bl      SYM(mako_evm_acct_bump_nonce)
-    mov     x22, x0                          // old_nonce
-    mov     x0, x19
-    mov     x1, #EVM_JK_NONCE
-    mov     x2, x21
-    mov     x3, x22
-    mov     x4, #0
-    bl      SYM(mako_evm_journal_push_u64)
-    cbnz    x0, .Lsbn_done
-    mov     x1, x22
-    mov     x2, x20
+    str     x23, [sp, #48]
+    ldr     x19, [x0, #EVM_ST_SLOTS_PTR]
+    ldr     x20, [x0, #EVM_ST_SLOTS_LEN]
+    mov     x21, x1                          // addr
+    mov     x22, #0                          // i
+    mov     x23, #0                          // found
+.Lhnz_loop:
+    cmp     x22, x20
+    b.hs    .Lhnz_done
+    add     x0, x19, x22, lsl #7
+    mov     x1, x21
+    bl      SYM(mako_addr_eq)
+    cbz     x0, .Lhnz_next
+    add     x0, x19, x22, lsl #7
+    add     x0, x0, #EVM_SE_CURRENT
+    bl      SYM(mako_u256_is_zero)
+    cbnz    x0, .Lhnz_next
+    mov     x23, #1
+    b       .Lhnz_done
+.Lhnz_next:
+    add     x22, x22, #1
+    b       .Lhnz_loop
+.Lhnz_done:
+    mov     x0, x23
+    ldr     x23, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_evm_state_has_nonzero_storage
+
+/* i64 mako_evm_acct_can_create(const EvmAcctEntry *ae, u64 *old_flags_out) -> OK | INVALID. */
+FN_BEGIN mako_evm_acct_can_create
+    ldr     x2, [x0, #EVM_AE_NONCE]
+    ldr     x3, [x0, #EVM_AE_CODE_LEN]
+    orr     x2, x2, x3
+    cbnz    x2, .Lacc_collide
+    ldr     x4, [x0, #EVM_AE_FLAGS]
+    str     x4, [x1]
+    mov     x0, #MAKO_OK
+    ret
+.Lacc_collide:
+    mov     x0, #MAKO_ERR_INVALID
+    ret
+FN_END mako_evm_acct_can_create
+
+/* i64 mako_evm_state_prepare_create(
+ *     EvmState *st, const u8 caller[20], const U256 *val, u64 *old_nonce_out).
+ * Yellow Paper CREATE pre-check: verifies nonce < UINT64_MAX & balance >= val, then bumps
+ * caller nonce (journaled) and returns old_nonce. */
+FN_BEGIN mako_evm_state_prepare_create
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    str     x23, [sp, #48]
+    mov     x19, x0                          // st
+    mov     x20, x2                          // val
+    mov     x21, x3                          // old_nonce_out
+    add     x2, sp, #56
+    bl      SYM(mako_evm_state_get_acct)
+    cbnz    x0, .Lspc_done
+    ldr     x22, [sp, #56]
+    ldr     x3, [x19, #EVM_ST_ACCTS_PTR]
+    add     x4, x3, x22, lsl #7
+    ldr     x23, [x4, #EVM_AE_NONCE]
+    cmp     x23, #-1
+    b.eq    .Lspc_inv
+    add     x0, x4, #EVM_AE_BALANCE
+    mov     x1, x20
+    bl      SYM(mako_u256_cmp)
+    cmp     x0, #0
+    b.lt    .Lspc_inv
+    mov     x0, x19
+    mov     x1, #EVM_JK_NONCE
+    mov     x2, x22
+    mov     x3, x23
+    mov     x4, #0
+    bl      SYM(mako_evm_journal_push_u64)
+    cbnz    x0, .Lspc_done
+    ldr     x3, [x19, #EVM_ST_ACCTS_PTR]
+    add     x0, x3, x22, lsl #7
+    bl      SYM(mako_evm_acct_bump_nonce)
+    mov     x1, x23
+    mov     x2, x21
+    ldr     x23, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
     str     x1, [x2]
     mov     x0, #MAKO_OK
     ret
-.Lsbn_done:
+.Lspc_inv:
+    mov     x0, #MAKO_ERR_INVALID
+.Lspc_done:
+    ldr     x23, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ldp     x29, x30, [sp], #80
     ret
-FN_END mako_evm_state_bump_nonce
+FN_END mako_evm_state_prepare_create
 
-/* i64 mako_evm_state_claim_created(EvmState *st, const u8 addr[20], u64 *idx_out). */
+/* i64 mako_evm_state_claim_created(EvmState *st, const u8 addr[20], u64 *idx_out).
+ * Enforces EIP-684 (nonce/code) + EIP-7610 (non-empty storage) collision, journals
+ * old nonce & flags before mutating ae so REVERT restores pre-existing accounts. */
 FN_BEGIN mako_evm_state_claim_created
-    stp     x29, x30, [sp, #-64]!
+    stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
-    stp     x21, xzr, [sp, #32]
+    stp     x21, x22, [sp, #32]
     mov     x19, x0                          // st
     mov     x20, x2                          // idx_out
+    mov     x22, x1                          // addr
+    /* [sp,#48]=idx, [sp,#56]=old_flags. */
+    bl      SYM(mako_evm_state_has_nonzero_storage)
+    cbnz    x0, .Lscc_collide
+    mov     x0, x19
+    mov     x1, x22
     add     x2, sp, #48
     bl      SYM(mako_evm_state_get_acct)
     cbnz    x0, .Lscc_done
     ldr     x21, [sp, #48]
+    ldr     x3, [x19, #EVM_ST_ACCTS_PTR]
+    add     x0, x3, x21, lsl #7
+    add     x1, sp, #56
+    bl      SYM(mako_evm_acct_can_create)
+    cbnz    x0, .Lscc_done
+    mov     x0, x19
+    mov     x1, #EVM_JK_NONCE
+    mov     x2, x21
+    mov     x3, #0
+    mov     x4, #0
+    bl      SYM(mako_evm_journal_push_u64)
+    cbnz    x0, .Lscc_done
+    mov     x0, x19
+    mov     x1, #EVM_JK_ACCT_FLAGS
+    mov     x2, x21
+    ldr     x3, [sp, #56]
+    mov     x4, #0
+    bl      SYM(mako_evm_journal_push_u64)
+    cbnz    x0, .Lscc_done
     ldr     x3, [x19, #EVM_ST_ACCTS_PTR]
     add     x0, x3, x21, lsl #7
     bl      SYM(mako_evm_acct_init_created)
     cbnz    x0, .Lscc_done
     mov     x1, x21
     mov     x2, x20
-    ldp     x21, xzr, [sp, #32]
+    ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ldp     x29, x30, [sp], #80
     str     x1, [x2]
     mov     x0, #MAKO_OK
     ret
+.Lscc_collide:
+    mov     x0, #MAKO_ERR_INVALID
 .Lscc_done:
-    ldp     x21, xzr, [sp, #32]
+    ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ldp     x29, x30, [sp], #80
     ret
 FN_END mako_evm_state_claim_created
 
@@ -1205,6 +1305,13 @@ FN_BEGIN mako_evm_host_create_finish_deploy
     mov     x1, x22
     mov     x2, #ADDR_SIZE
     bl      SYM(mako_bytes_copy)
+    ldr     x0, [x19, #EVM_H_STATE_PTR]
+    mov     x1, #EVM_JK_ACCT_CODE
+    mov     x2, x21
+    mov     x3, #0
+    mov     x4, #0
+    bl      SYM(mako_evm_journal_push_u64)
+    cbnz    x0, .Lcfd_oog
     ldr     x1, [sp, #64]                    // deployed_len
     ldr     x7, [sp, #72]                    // updated gas_used
     ldr     x2, [x19, #EVM_H_STATE_PTR]
@@ -1262,9 +1369,9 @@ FN_BEGIN mako_evm_host_create_build_spec
     add     x4, x4, x5
     sub     x6, x6, x5
     ldr     x7, [x20, #EVM_CR_GAS]
-    mov     x8, #1
+    ldr     x8, [x20, #EVM_CR_DEPTH]
     mov     x9, #EVM_FLAG_CREATE
-    mov     x10, #EVM_SPEC_AZUL
+    ldr     x10, [x20, #EVM_CR_SPEC_ID]
     mov     x0, x22
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
@@ -1289,15 +1396,19 @@ FN_BEGIN mako_evm_host_create
     mov     x21, x2                          // res_out
     /* cs=[sp,#64..223], new_addr=[sp,#224..243], idx=[sp,#256], cp=[sp,#264] */
     ldr     x22, [x19, #EVM_H_STATE_PTR]
+    ldr     x24, [x19, #EVM_H_CUR_ADDR]
+    mov     x0, x22
+    mov     x1, x24
+    add     x2, x20, #EVM_CR_VALUE
+    add     x3, sp, #256                     // old_nonce
+    bl      SYM(mako_evm_state_prepare_create)
+    cmp     x0, #MAKO_ERR_INVALID
+    b.eq    .Lhcr_prefail
+    cbnz    x0, .Lhcr_done
     mov     x0, x22
     bl      SYM(mako_evm_journal_checkpoint)
     str     x0, [sp, #264]
-    mov     x0, x22
-    ldr     x1, [x19, #EVM_H_CUR_ADDR]
-    add     x2, sp, #256                     // old_nonce
-    bl      SYM(mako_evm_state_bump_nonce)
-    cbnz    x0, .Lhcr_done
-    ldr     x0, [x19, #EVM_H_CUR_ADDR]
+    mov     x0, x24
     mov     x1, x20
     ldr     x2, [sp, #256]
     add     x3, sp, #224
@@ -1309,7 +1420,7 @@ FN_BEGIN mako_evm_host_create
     cbnz    x0, .Lhcr_revert_oog
     ldr     x23, [sp, #256]
     mov     x0, x19
-    ldr     x1, [x19, #EVM_H_CUR_ADDR]
+    mov     x1, x24
     add     x2, sp, #224
     add     x3, x20, #EVM_CR_VALUE
     bl      SYM(mako_evm_host_transfer)
@@ -1349,6 +1460,13 @@ FN_BEGIN mako_evm_host_create
     mov     x0, x22
     ldr     x1, [sp, #264]
     bl      SYM(mako_evm_journal_revert)
+    mov     x0, #MAKO_OK
+    b       .Lhcr_done
+.Lhcr_prefail:
+    mov     x0, x21
+    mov     x1, #EVM_STATUS_REVERT
+    mov     x2, #0
+    bl      SYM(mako_evm_call_res_fail)
     mov     x0, #MAKO_OK
 .Lhcr_done:
     ldp     x23, x24, [sp, #48]

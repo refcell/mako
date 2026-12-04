@@ -424,13 +424,13 @@ register_spec(ProofSpec(
     name="mako_evm_create_pop_args",
     setup=lambda st: st.regions.extend([
         MemRegion("frame", st.regs[0], bv64(EVM_FRAME_SIZE), writable=True),
-        MemRegion("params", st.regs[2], bv64(96), writable=True),
+        MemRegion("params", st.regs[2], bv64(112), writable=True),
         MemRegion("slice", st.regs[3], bv64(16), writable=True),
     ]),
     precond=lambda st: z3.And(
-        _disjoint(st.regs[0], EVM_FRAME_SIZE, st.regs[2], 96),
+        _disjoint(st.regs[0], EVM_FRAME_SIZE, st.regs[2], 112),
         _disjoint(st.regs[0], EVM_FRAME_SIZE, st.regs[3], 16),
-        _disjoint(st.regs[2], 96, st.regs[3], 16),
+        _disjoint(st.regs[2], 112, st.regs[3], 16),
     ),
     call_handler=_call_ops_handler,
     postcond=_post_call_ret,

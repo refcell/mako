@@ -702,7 +702,7 @@ FN_BEGIN mako_evm_op_create
     mov     x0, x19
     mov     x1, x20
     add     x2, sp, #48
-    add     x3, sp, #208
+    add     x3, sp, #224
     bl      SYM(mako_evm_create_pop_args)
     cbnz    x0, .Lcr_done
     ldr     x2, [x19, #EVM_F_DEPTH]
@@ -718,18 +718,22 @@ FN_BEGIN mako_evm_op_create
     str     x20, [sp, #(48 + EVM_CR_IS_CREATE2)]
     str     x22, [sp, #(48 + EVM_CR_GAS)]
     ldr     x2, [x19, #EVM_F_MEM_PTR]
-    ldp     x3, x21, [sp, #208]
+    ldp     x3, x21, [sp, #224]
     add     x2, x2, x3
     stp     x2, x21, [sp, #(48 + EVM_CR_INIT_PTR)]
+    ldr     x2, [x19, #EVM_F_DEPTH]
+    add     x2, x2, #1
+    ldr     x3, [x19, #EVM_F_SPEC_ID]
+    stp     x2, x3, [sp, #(48 + EVM_CR_DEPTH)]
     ldr     x9, [x19, #EVM_F_HOST_VT]
     ldr     x0, [x19, #EVM_F_HOST_CTX]
     add     x1, sp, #48
-    add     x2, sp, #144
+    add     x2, sp, #160
     ldr     x10, [x9, #EVM_HVT_CREATE]
     blr     x10
     cbnz    x0, .Lcr_done
     mov     x0, x19
-    add     x1, sp, #144
+    add     x1, sp, #160
     mov     x2, x22
     bl      SYM(mako_evm_create_finish)
     b       .Lcr_done

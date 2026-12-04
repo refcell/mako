@@ -4,7 +4,7 @@ from typing import List, Tuple
 import z3
 
 from aarch64_sem import MemRegion, SymState, bv64, check_mem_access
-from spec_api import ProofSpec, clobber_caller_saved, register_spec
+from spec_api import LoopInvariant, ProofSpec, clobber_caller_saved, register_spec
 
 EVM_HOST_SIZE = 128
 EVM_HVT_SIZE = 128
@@ -14,7 +14,7 @@ EVM_AE_SIZE = 128
 EVM_ACCT_INFO_SIZE = 80
 EVM_SD_INFO_SIZE = 32
 EVM_CALL_PARAMS_SIZE = 128
-EVM_CREATE_PARAMS_SIZE = 96
+EVM_CREATE_PARAMS_SIZE = 112
 EVM_CALL_RESULT_SIZE = 64
 EVM_CS_TOTAL_SIZE = 160
 EVM_CHILD_ARENA_STRIDE = 49664
@@ -29,6 +29,9 @@ EVM_H_CUR_ADDR = 88
 EVM_ST_ACCTS_PTR = 0
 EVM_ST_ACCTS_LEN = 8
 EVM_ST_ACCTS_CAP = 16
+EVM_ST_SLOTS_PTR = 24
+EVM_ST_SLOTS_LEN = 32
+EVM_SE_SIZE = 128
 EVM_ST_LOGS_PTR = 96
 EVM_ST_LOGS_LEN = 104
 EVM_ST_LOGS_CAP = 112
@@ -46,6 +49,17 @@ def _disjoint(
     p1: z3.BitVecRef, sz1: z3.BitVecRef, p2: z3.BitVecRef, sz2: z3.BitVecRef,
 ) -> z3.BoolRef:
     return z3.Or(z3.ULE(p1 + sz1, p2), z3.ULE(p2 + sz2, p1))
+
+
+def _saved_frame(e: SymState, st: SymState, frame: int, regs: Tuple[int, ...]) -> z3.BoolRef:
+    conds = [
+        st.sp == e.sp - bv64(frame),
+        st.mem.load(st.sp, 8) == e.regs[29],
+        st.mem.load(st.sp + bv64(8), 8) == e.regs[30],
+    ]
+    for i, r in enumerate(regs):
+        conds.append(st.mem.load(st.sp + bv64(16 + 8 * i), 8) == e.regs[r])
+    return z3.And(*conds)
 
 
 # --- 1..4. Leaf / simple host helpers ---
@@ -170,7 +184,7 @@ def _host_call_handler(
         return
     if target in (
         "mako_evm_host_resolve_code",
-        "mako_evm_state_bump_nonce",
+        "mako_evm_state_prepare_create",
         "mako_evm_state_claim_created",
         "mako_evm_state_mark_selfdestruct",
     ):
@@ -183,6 +197,7 @@ def _host_call_handler(
         return
     if target in (
         "mako_evm_acct_init_created",
+        "mako_evm_acct_can_create",
         "mako_evm_host_create_finish_deploy",
     ):
         clobber_caller_saved(st, f"hchk_{st.steps}")
@@ -211,7 +226,10 @@ def _host_call_handler(
     if target == "mako_evm_journal_revert":
         clobber_caller_saved(st, f"jr_{st.steps}")
         return
-    if target in ("mako_u256_is_zero", "mako_evm_eip7702_parse"):
+    if target in (
+        "mako_u256_is_zero", "mako_addr_eq", "mako_evm_eip7702_parse",
+        "mako_evm_state_has_nonzero_storage",
+    ):
         clobber_caller_saved(st, f"bool_{st.steps}")
         b = z3.BitVec(f"bool_r_{st.steps}", 64)
         st.path_conds.append(z3.Or(b == bv64(0), b == bv64(1)))
@@ -548,23 +566,67 @@ register_spec(ProofSpec(
 ))
 
 register_spec(ProofSpec(
-    name="mako_evm_state_bump_nonce",
+    name="mako_evm_state_has_nonzero_storage",
+    setup=lambda st: st.regions.extend([
+        MemRegion("st", st.regs[0], bv64(EVM_STATE_SIZE), writable=False),
+        MemRegion("addr", st.regs[1], bv64(20), writable=False),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], bv64(EVM_STATE_SIZE), st.regs[1], bv64(20)),
+    call_handler=_host_call_handler,
+    loops=(
+        LoopInvariant(
+            label=".Lhnz_loop",
+            invariant=lambda e, st: z3.And(
+                _saved_frame(e, st, 64, (19, 20, 21, 22, 23)),
+                st.regs[21] == e.regs[1],
+                z3.ULE(st.regs[22], st.regs[20]),
+                st.regs[23] == bv64(0),
+            ),
+            variant=lambda e, st: st.regs[20] - st.regs[22],
+            havoc_regs=(0, 1, 2, 19, 20, 21, 22, 23, 29),
+            havoc_mem=True,
+            havoc_sp=True,
+        ),
+    ),
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(1)),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_acct_can_create",
+    setup=lambda st: st.regions.extend([
+        MemRegion("ae", st.regs[0], bv64(EVM_AE_SIZE), writable=False),
+        MemRegion("flags_out", st.regs[1], bv64(8), writable=True),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], bv64(EVM_AE_SIZE), st.regs[1], bv64(8)),
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_INVALID)),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_state_prepare_create",
     setup=lambda st: (
-        st.sym_addrs.update({"ap": z3.BitVec("bn_ap", 64), "ac": z3.BitVec("bn_ac", 64)}),
+        st.sym_addrs.update({"ap": z3.BitVec("pc_ap", 64), "ac": z3.BitVec("pc_ac", 64)}),
         setattr(st, "mem", st.mem.store(st.regs[0], st.sym_addrs["ap"], 8)),
         st.regions.extend([
             MemRegion("st", st.regs[0], bv64(EVM_STATE_SIZE), writable=True),
+            MemRegion("caller", st.regs[1], bv64(20), writable=False),
+            MemRegion("val", st.regs[2], bv64(32), writable=False),
+            MemRegion("out", st.regs[3], bv64(8), writable=True),
             MemRegion("accts", st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7), writable=True),
-            MemRegion("out", st.regs[2], bv64(8), writable=True),
         ]),
     ) and None,
     precond=lambda st: z3.And(
         z3.ULE(st.sym_addrs["ac"], bv64(1 << 20)),
         _disjoint(
-            st.regs[0], bv64(EVM_STATE_SIZE), st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7)
-        ),
+            st.regs[0], bv64(EVM_STATE_SIZE), st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7)),
+        _disjoint(st.regs[0], bv64(EVM_STATE_SIZE), st.regs[3], bv64(8)),
+        _disjoint(st.sym_addrs["ap"], st.sym_addrs["ac"] << bv64(7), st.regs[3], bv64(8)),
     ),
     call_handler=_host_call_handler,
+    postcond=lambda e, r: z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_FULL),
+    ),
 ))
 
 register_spec(ProofSpec(
