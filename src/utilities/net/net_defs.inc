@@ -393,4 +393,40 @@
 #define GSUB_SC_ENTRIES         16      /* 64 * 32B entries */
 #define GSUB_SC_SIZE            2064
 
+/* libp2p Identify v1.0.0 (/ipfs/id/1.0.0) protobuf codec & capability matcher. */
+#define IDENT_KT_RSA            0
+#define IDENT_KT_ED25519        1
+#define IDENT_KT_SECP256K1      2
+#define IDENT_KT_ECDSA          3
+#define IDENT_ED25519_KEY_LEN   32
+#define IDENT_SECP256K1_KEY_LEN 33
+#define IDENT_PEER_ID_INLINE    42      /* max pb_pk len for identity multihash */
+#define IDENT_MAX_PK_LEN        512
+#define IDENT_MAX_STR_LEN       128     /* max proto/agent/maddr byte len */
+#define IDENT_MAX_MSG_LEN       8192    /* max Identify protobuf message bytes */
+#define IDENT_MAX_ADDRS         4
+#define IDENT_MAX_PROTOS        8
+
+#define IDENT_CAP_IDENTIFY      1       /* /ipfs/id/1.0.0 */
+#define IDENT_CAP_GOSSIPSUB_11  2       /* /meshsub/1.1.0 */
+#define IDENT_CAP_PING          4       /* /ipfs/ping/1.0.0 */
+#define IDENT_CAP_OP_BLOCKS     8       /* /opstack/req/blocks/1/ssz_snappy */
+
+/* MakoIdentify: 288 bytes (18 x 16B slice/header pairs). */
+#define IDENT_PK_PTR            0
+#define IDENT_PK_LEN            8
+#define IDENT_OBS_PTR           16
+#define IDENT_OBS_LEN           24
+#define IDENT_PVER_PTR          32
+#define IDENT_PVER_LEN          40
+#define IDENT_AVER_PTR          48
+#define IDENT_AVER_LEN          56
+#define IDENT_SPR_PTR           64
+#define IDENT_SPR_LEN           72
+#define IDENT_NUM_ADDRS         80
+#define IDENT_NUM_PROTOS        88
+#define IDENT_ADDRS_OFF         96      /* 4 x 16B { ptr, len } */
+#define IDENT_PROTOS_OFF        160     /* 8 x 16B { ptr, len } */
+#define IDENT_SIZE              288
+
 #endif /* MAKO_NET_DEFS_INC */
