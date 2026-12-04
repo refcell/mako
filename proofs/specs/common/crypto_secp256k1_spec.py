@@ -588,31 +588,24 @@ def _setup_shamir(st: SymState) -> None:
     ])
 
 
-def _shamir_inv(e: SymState, st: SymState) -> z3.BoolRef:
-    return z3.And(
-        _saved_frame(e, st, 512, (19, 20, 21, 22)),
-        st.regs[19] == e.regs[0],
-        z3.ULE(st.regs[20], bv64(256)),
-    )
+def _shamir_tail_handler(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]],
+) -> None:
+    if target == "mako_secp_glv_shamir_mul":
+        check_mem_access(st, st.regs[0], 96, True, obligations, f"sh_d_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, False, obligations, f"sh_u1_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 96, False, obligations, f"sh_p1_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 32, False, obligations, f"sh_u2_0x{st.pc:x}")
+        check_mem_access(st, st.regs[4], 96, False, obligations, f"sh_p2_0x{st.pc:x}")
+        clobber_caller_saved(st, f"sh_glv_{st.steps}")
+        return
+    raise AssertionError(f"unexpected call target {target} in shamir_mul")
 
 
 register_spec(ProofSpec(
     name="mako_secp_shamir_mul",
-    stack_limit=640,
     setup=_setup_shamir,
-    call_handler=_smul_call_handler,
-    loops=(
-        LoopInvariant(
-            label=".Lsecp_sh_loop",
-            invariant=_shamir_inv,
-            variant=lambda e, st: st.regs[20],
-            havoc_regs=(
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20,
-            ),
-            havoc_mem=True,
-            havoc_sp=True,
-        ),
-    ),
+    call_handler=_shamir_tail_handler,
 ))
 
 
@@ -767,6 +760,13 @@ def _ec_flow_call_handler(
         check_mem_access(st, st.regs[3], 32, False, obligations, f"ef_shu2_0x{st.pc:x}")
         check_mem_access(st, st.regs[4], 96, False, obligations, f"ef_shp2_0x{st.pc:x}")
         clobber_caller_saved(st, f"ef_sh_{st.steps}")
+        return
+    if target == "mako_secp_glv_shamir_g":
+        check_mem_access(st, st.regs[0], 96, True, obligations, f"ef_shgd_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, False, obligations, f"ef_shgu1_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 32, False, obligations, f"ef_shgu2_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 96, False, obligations, f"ef_shgp2_0x{st.pc:x}")
+        clobber_caller_saved(st, f"ef_shg_{st.steps}")
         return
     if target == "mako_secp_jac_add":
         check_mem_access(st, st.regs[0], 96, True, obligations, f"ef_jad_0x{st.pc:x}")

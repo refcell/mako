@@ -527,80 +527,7 @@ FN_END mako_secp_scalar_mul_g
  *                           const U256 *u2, const SecpJac *p2).
  * Shamir's simultaneous double-scalar multiplication [u1]P1 + [u2]P2 for public verification. */
 FN_BEGIN mako_secp_shamir_mul
-    sub     sp, sp, #512
-    stp     x29, x30, [sp, #0]
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    /* acc=#64(96), tbl[3]=#160(288: p1,p2,p1+p2), u1_cp=#448(32), u2_cp=#480(32) */
-    mov     x19, x0
-    mov     x20, x2
-    mov     x21, x4
-    ldp     x5, x6, [x1, #U256_W0]
-    ldp     x7, x8, [x1, #U256_W2]
-    stp     x5, x6, [sp, #448]
-    stp     x7, x8, [sp, #464]
-    ldp     x5, x6, [x3, #U256_W0]
-    ldp     x7, x8, [x3, #U256_W2]
-    stp     x5, x6, [sp, #480]
-    stp     x7, x8, [sp, #496]
-
-    add     x0, sp, #160
-    mov     x1, x20
-    mov     x2, #1
-    bl      SYM(mako_secp_jac_cmov)
-    add     x0, sp, #256
-    mov     x1, x21
-    mov     x2, #1
-    bl      SYM(mako_secp_jac_cmov)
-    add     x0, sp, #352
-    add     x1, sp, #160
-    add     x2, sp, #256
-    bl      SYM(mako_secp_jac_add)
-    add     x0, sp, #64
-    ADR_PAGE(x1, SYM(mako_secp_inf_jac))
-    ADD_PAGEOFF(x1, SYM(mako_secp_inf_jac))
-    mov     x2, #1
-    bl      SYM(mako_secp_jac_cmov)
-
-    mov     x20, #256
-.Lsecp_sh_loop:
-    cbz     x20, .Lsecp_sh_done
-    sub     x20, x20, #1
-    add     x0, sp, #64
-    add     x1, sp, #64
-    bl      SYM(mako_secp_jac_double)
-    lsr     x3, x20, #6
-    and     x4, x20, #63
-    add     x5, sp, #448
-    ldr     x6, [x5, x3, lsl #3]
-    lsr     x6, x6, x4
-    and     x6, x6, #1
-    add     x5, sp, #480
-    ldr     x7, [x5, x3, lsl #3]
-    lsr     x7, x7, x4
-    and     x7, x7, #1
-    orr     x6, x6, x7, lsl #1
-    cbz     x6, .Lsecp_sh_loop
-    sub     x6, x6, #1
-    add     x6, x6, x6, lsl #1
-    add     x2, sp, #160
-    add     x2, x2, x6, lsl #5
-    add     x0, sp, #64
-    add     x1, sp, #64
-    bl      SYM(mako_secp_jac_add)
-    b       .Lsecp_sh_loop
-
-.Lsecp_sh_done:
-    mov     x0, x19
-    add     x1, sp, #64
-    mov     x2, #1
-    bl      SYM(mako_secp_jac_cmov)
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp, #0]
-    add     sp, sp, #512
-    ret
+    b       SYM(mako_secp_glv_shamir_mul)
 FN_END mako_secp_shamir_mul
 
 /* u64 mako_secp_recover_r(SecpJac *out_r, const U256 *rx, u64 y_parity) -> 1 if on curve. */
@@ -803,11 +730,9 @@ FN_BEGIN mako_secp_ecrecover_raw
 
     add     x0, sp, #320
     add     x1, sp, #160
-    ADR_PAGE(x2, SYM(mako_secp_g_jac))
-    ADD_PAGEOFF(x2, SYM(mako_secp_g_jac))
-    add     x3, sp, #192
-    add     x4, sp, #224
-    bl      SYM(mako_secp_shamir_mul)      /* P1 = [u1]G + [u2]R */
+    add     x2, sp, #192
+    add     x3, sp, #224
+    bl      SYM(mako_secp_glv_shamir_g)    /* P1 = [u1]G + [u2]R */
 
     add     x0, sp, #512
     add     x1, sp, #320
