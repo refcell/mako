@@ -362,4 +362,52 @@
 #define PW_RESTARTS               48
 #define PW_FLAGS                  56
 
+/* --- Phase 11: AWS Nitro Enclave Vsock Protocol & Host Enclave Pool --- */
+#define NITRO_MAX_WRITE_CHUNK     28672     /* 28 KiB linear-SKB vsock cap */
+#define NITRO_MAX_USER_DATA       512       /* NSM attestation user_data cap */
+#define NITRO_MAX_NONCE           512       /* NSM attestation nonce cap */
+#define NITRO_MAX_FRAME_PAYLOAD   1048576   /* 1 MiB bounded frame payload */
+#define NITRO_MAX_ENCLAVES        16
+
+#define NITRO_REQ_PROVE           0
+#define NITRO_REQ_SIGNER_PUBKEY   1
+#define NITRO_REQ_SIGNER_ATTEST   2
+
+#define NITRO_RESP_PROVE          0
+#define NITRO_RESP_SIGNER_PUBKEY  1
+#define NITRO_RESP_SIGNER_ATTEST  2
+#define NITRO_RESP_ERROR          3
+#define NITRO_RESP_FAILURE        4
+
+/* MakoNitroEnclave (128 bytes = 1 << 7): one Nitro enclave slot in host pool.
+ *  [0..19]   signer[20]          [24..31]  enclave_id (u64)
+ *  [32..63]  image_hash[32]      [64]      is_valid_onchain (u64: 0|1)
+ *  [72]      in_flight (u64:0|1) [80]      consec_failures (u64)
+ *  [88]      cooldown_until(u64) [96]      rpc_err (u64: 0|1)
+ *  [104]     total_proved (u64)  [112]     last_lease_l2 (u64)
+ *  [120]     flags (u64) */
+#define NENC_SIZE                 128
+#define NENC_SIGNER               0
+#define NENC_ENCLAVE_ID           24
+#define NENC_IMAGE_HASH           32
+#define NENC_IS_VALID             64
+#define NENC_IN_FLIGHT            72
+#define NENC_CONSEC_FAIL          80
+#define NENC_COOLDOWN_UNTIL       88
+#define NENC_RPC_ERR              96
+#define NENC_TOTAL_PROVED         104
+#define NENC_LAST_LEASE_L2        112
+#define NENC_FLAGS                120
+
+/* MakoNitroPool (64 bytes = 1 << 6): host-side multi-enclave pool & health latch.
+ *  [0]       enclaves (MakoNitroEnclave *)   [8]  count (u64: 1..16)
+ *  [16]      health_latched (u64: 0|1)       [24] has_pending_hash (u64: 0|1)
+ *  [32..63]  pending_image_hash[32] */
+#define NPOOL_SIZE                64
+#define NPOOL_ENCLAVES            0
+#define NPOOL_COUNT               8
+#define NPOOL_HEALTH_LATCHED      16
+#define NPOOL_HAS_PENDING         24
+#define NPOOL_PENDING_HASH        32
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
