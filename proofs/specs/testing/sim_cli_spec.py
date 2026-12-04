@@ -95,7 +95,7 @@ def _cli_call(
         "mako_sim_run_swarm", "mako_sim_minimize_seed",
         "mako_sim_reorg_swarm", "mako_sim_partition_swarm",
         "mako_sim_challenge_swarm", "mako_sim_equivocation_swarm",
-        "mako_sim_e2e_swarm",
+        "mako_sim_e2e_swarm", "mako_sim_zkworker_swarm",
     ):
         check_mem_access(st, st.regs[2], 8, True, obligations, f"sw_o_0x{st.pc:x}")
         clobber_caller_saved(st, f"sw_{st.steps}")
@@ -204,7 +204,7 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_sim_parse_mode",
     setup=lambda st: st.regions.append(MemRegion("out_def", st.regs[1], bv64(8), writable=True)),
-    postcond=lambda e, r: z3.ULE(r.regs[0], bv64(8)),
+    postcond=lambda e, r: z3.ULE(r.regs[0], bv64(9)),
 ))
 
 register_spec(ProofSpec(

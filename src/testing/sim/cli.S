@@ -19,6 +19,7 @@ L_sc_part:  .ascii "mako-sim: partition first="
 L_sc_chal:  .ascii "mako-sim: challenge first="
 L_sc_equiv: .ascii "mako-sim: equivocation first="
 L_sc_e2e:   .ascii "mako-sim: e2e first="
+L_sc_zkw:   .ascii "mako-sim: zkworker first="
 
 /* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
 FN_BEGIN mako_sim_parse_u64_cstr
@@ -238,12 +239,18 @@ FN_BEGIN mako_sim_parse_mode
     b       .Lspm_done
 .Lspm_e:
     cmp     x0, #101                           /* 'e' -> equivocation or e2e */
-    b.ne    .Lspm_done
+    b.ne    .Lspm_z
     mov     x2, #8
     cmp     x4, #50                            /* '2' -> e2e (mode 8) */
     mov     x3, #7
     mov     x5, #8
     csel    x3, x5, x3, eq
+    b       .Lspm_done
+.Lspm_z:
+    cmp     x0, #122                           /* 'z' -> zkworker (mode 9) */
+    b.ne    .Lspm_done
+    mov     x2, #8
+    mov     x3, #9
 .Lspm_done:
     str     x2, [x1]
     mov     x0, x3
@@ -272,6 +279,8 @@ FN_BEGIN mako_sim_print_banner
     b.eq    .Lspb_eq
     cmp     x3, #8
     b.eq    .Lspb_e2e
+    cmp     x3, #9
+    b.eq    .Lspb_zkw
     ADR_PAGE(x1, L_sc_seed)
     ADD_PAGEOFF(x1, L_sc_seed)
     mov     x2, #15
@@ -315,6 +324,11 @@ FN_BEGIN mako_sim_print_banner
     ADR_PAGE(x1, L_sc_e2e)
     ADD_PAGEOFF(x1, L_sc_e2e)
     mov     x2, #20
+    b       .Lspb_wr
+.Lspb_zkw:
+    ADR_PAGE(x1, L_sc_zkw)
+    ADD_PAGEOFF(x1, L_sc_zkw)
+    mov     x2, #25
 .Lspb_wr:
     bl      SYM(mako_os_write)
     ldp     x29, x30, [sp], #16
@@ -346,6 +360,8 @@ FN_BEGIN mako_sim_dispatch_pair
     b.eq    .Lsdp_eq
     cmp     x4, #8
     b.eq    .Lsdp_e2e
+    cmp     x4, #9
+    b.eq    .Lsdp_zkw
     bl      SYM(mako_sim_run_swarm)
     b       .Lsdp_ret
 .Lsdp_min:
@@ -371,6 +387,9 @@ FN_BEGIN mako_sim_dispatch_pair
     b       .Lsdp_ret
 .Lsdp_e2e:
     bl      SYM(mako_sim_e2e_swarm)
+    b       .Lsdp_ret
+.Lsdp_zkw:
+    bl      SYM(mako_sim_zkworker_swarm)
 .Lsdp_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32

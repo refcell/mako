@@ -145,4 +145,30 @@
 #define E2E_BAD_FINAL       88
 #define E2E_DIGEST          96
 
+/* MakoZkPoolState (128 bytes = 1 << 7): multi-worker TEE+ZK prover pool + fee-bump DST.
+ *  [0]   seed            (u64)
+ *  [8]   jobs_run        (u64)
+ *  [16]  jobs_ok         (u64)
+ *  [24]  worker_crashes  (u64)
+ *  [32]  timeout_retries (u64)
+ *  [40]  fee_bumps       (u64)
+ *  [48]  rev_advance     (u64)
+ *  [56]  bad_receipts    (u64)
+ *  [64]  bonds_settled   (u64)
+ *  [72]  bad_accepted    (u64 — safety invariant: MUST stay 0)
+ *  [80]  digest          (u64)
+ *  [88..127] reserved */
+#define ZKP_SIZE            128
+#define ZKP_SEED            0
+#define ZKP_JOBS_RUN        8
+#define ZKP_JOBS_OK         16
+#define ZKP_CRASHES         24
+#define ZKP_TIMEOUTS        32
+#define ZKP_FEE_BUMPS       40
+#define ZKP_REV_ADV         48
+#define ZKP_BAD_RCPT        56
+#define ZKP_BONDS           64
+#define ZKP_BAD_ACC         72
+#define ZKP_DIGEST          80
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */

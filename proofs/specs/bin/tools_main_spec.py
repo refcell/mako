@@ -67,7 +67,7 @@ def _tools_call_handler(
         check_mem_access(st, st.regs[1], 8, True, obligations, f"spm_o_0x{st.pc:x}")
         clobber_caller_saved(st, f"spm_{st.steps}")
         res = z3.BitVec(f"spm_r_{st.steps}", 64)
-        st.path_conds.append(z3.ULE(res, bv64(8)))
+        st.path_conds.append(z3.ULE(res, bv64(9)))
         st.regs[0] = res
         return
     if target in (
