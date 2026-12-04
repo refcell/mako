@@ -1329,4 +1329,88 @@
 #define TXSIM_CALL_PHASES               88        /* u64 */
 #define TXSIM_SIZE                      96
 
+/* ============================================================================
+ * Base EVM / TxBase Execution Accounting, MeteredGas & L1BlockInfo (btx_exec.S)
+ * ============================================================================ */
+
+/* TxBase execution & pool search constants (base-ref common/evm/src/base_tx.rs) */
+#define MAKO_BTXE_MAX_REFUND_QUOTIENT   5         /* EIP-3529: gross_used / 5 */
+#define MAKO_BTXE_POOL_SEARCH_MAX_ITERS 16        /* bisection hard backstop */
+#define MAKO_BTXE_POOL_TOL_PER_MILLE    15        /* 1.5% early-exit tolerance */
+#define MAKO_BTXE_K1_AUTH_COST          5100      /* AUTH_EXEC_K1(3000) + COLD_SLOAD(2100) */
+#define MAKO_BTXE_COLD_ACCT_COST        2600      /* EIP-2929 COLD_ACCOUNT_ACCESS_COST */
+#define MAKO_BTXE_WARM_ACCT_COST        100       /* EIP-2929 WARM_STORAGE_READ_COST */
+#define MAKO_BTXE_NEW_ACCOUNT_COST      25000     /* TxBaseGasSchedule::NEW_ACCOUNT_COST */
+#define MAKO_BTXE_SYS_STUB_BYTE         0xEF      /* Everest EIP-3541 1B system stub */
+
+/* FeeCheck validation error codes (execution/base-tx/src/fee.rs) */
+#define MAKO_BTXE_FEE_OK                0
+#define MAKO_BTXE_FEE_TIP_ABOVE_CAP     1
+#define MAKO_BTXE_FEE_CAP_BELOW_BASE    2
+#define MAKO_BTXE_FEE_INSUFF_PAYER      3
+#define MAKO_BTXE_FEE_INSUFF_SENDER     4
+
+/* Pool search step return & stage codes */
+#define MAKO_BTXE_POOL_DONE             0
+#define MAKO_BTXE_POOL_PROBE            1
+#define MAKO_BTXE_PS_DONE               0
+#define MAKO_BTXE_PS_FAST_SPENT         1
+#define MAKO_BTXE_PS_SEED               2
+#define MAKO_BTXE_PS_BISECT             3
+
+/* L1BlockInfo storage slot numbers & big-endian byte offsets (common/evm/src/l1block.rs) */
+#define MAKO_BTXE_L1B_SLOT_BASE_FEE     1
+#define MAKO_BTXE_L1B_SLOT_ECOTONE_SCAL 3
+#define MAKO_BTXE_L1B_SLOT_OVERHEAD     5
+#define MAKO_BTXE_L1B_SLOT_SCALAR       6
+#define MAKO_BTXE_L1B_SLOT_BLOB_FEE     7
+#define MAKO_BTXE_L1B_SLOT_OP_SCALARS   8
+#define MAKO_BTXE_L1B_OFF_BASE_SCAL     16        /* 4B BE u32 in slot 3 */
+#define MAKO_BTXE_L1B_OFF_BLOB_SCAL     20        /* 4B BE u32 in slot 3 */
+#define MAKO_BTXE_L1B_OFF_DA_SCAL       18        /* 2B BE u16 in slot 8 */
+#define MAKO_BTXE_L1B_OFF_OP_SCAL       20        /* 4B BE u32 in slot 8 */
+#define MAKO_BTXE_L1B_OFF_OP_CONST      24        /* 8B BE u64 in slot 8 */
+
+/* MakoBtxOutcome (64 bytes): pre-call accounting summary for TxBase settlement */
+#define BTXE_OUT_GAS_LIMIT              0         /* u64 */
+#define BTXE_OUT_SENDER_INTR            8         /* u64 */
+#define BTXE_OUT_SENDER_FLOOR           16        /* u64 */
+#define BTXE_OUT_PAYER_AUTH             24        /* u64 */
+#define BTXE_OUT_EXEC_AVAIL             32        /* u64 */
+#define BTXE_OUT_EFF_PRICE              40        /* u64 */
+#define BTXE_OUT_BASE_FEE               48        /* u64 */
+#define BTXE_OUT_BUMP_NONCE             56        /* u64: 0 or 1 */
+#define BTXE_OUT_SIZE                   64
+
+/* MakoBtxPhaseState (40 bytes): TxBase phased-call state machine & refund counter */
+#define BTXE_PH_POOL                    0         /* u64: initial call gas pool */
+#define BTXE_PH_REMAINING               8         /* u64: remaining pool */
+#define BTXE_PH_REFUND                  16        /* i64: signed tx-level refund counter */
+#define BTXE_PH_COMMITTED               24        /* u64: committed phase count */
+#define BTXE_PH_REVERTED                32        /* u64: 0=ok, 1=reverted */
+#define BTXE_PH_SIZE                    40
+
+/* MakoBtxMetered (32 bytes): MeteredGas single-consumption handoff slot */
+#define BTXE_MG_PRESENT                 0         /* u64: 0=None, 1=Some */
+#define BTXE_MG_GAS_USED                8         /* u64 */
+#define BTXE_MG_HAS_PAYER_AUTH          16        /* u64: 0=None, 1=Some */
+#define BTXE_MG_PAYER_AUTH_RES          24        /* u64: payer_auth_gas_reserved */
+#define BTXE_MG_SIZE                    32
+
+/* MakoBtxPoolSearch (40 bytes): bisection state for search_estimate_pool */
+#define BTXE_PS_LOWEST                  0         /* u64 */
+#define BTXE_PS_HIGHEST                 8         /* u64 */
+#define BTXE_PS_ITERS                   16        /* u64 */
+#define BTXE_PS_CANDIDATE               24        /* u64 */
+#define BTXE_PS_STAGE                   32        /* u64: MAKO_BTXE_PS_* */
+#define BTXE_PS_SIZE                    40
+
+/* MakoBtxSettle (40 bytes): checked fee split (billable, base, priority, total, refund) */
+#define BTXE_SET_BILLABLE_GAS           0         /* u64 */
+#define BTXE_SET_BASE_AMT               8         /* u64 */
+#define BTXE_SET_PRIO_AMT               16        /* u64 */
+#define BTXE_SET_TOTAL_COST             24        /* u64 */
+#define BTXE_SET_PAYER_REFUND           32        /* u64 */
+#define BTXE_SET_SIZE                   40
+
 #endif /* MAKO_LAYOUT_INC */
