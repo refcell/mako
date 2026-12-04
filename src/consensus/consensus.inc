@@ -968,4 +968,34 @@
 #define PMON_BANS                                80
 #define PMON_SIZE                                1104
 
+/* Base canonical chain IDs, OP Stack SyncStatus, FromBlockError, and timing constants. */
+#define MAKO_CHAIN_BASE_MAINNET                  8453
+#define MAKO_CHAIN_BASE_SEPOLIA                  84532
+#define MAKO_CHAIN_BASE_DEVNET                   84538453
+#define MAKO_L2_SLOT_PRE_DENIM_MS                2000
+#define MAKO_L2_SLOT_DENIM_MS                    200
+#define MAKO_DEFAULT_SEAL_OFFSET_MS              150
+#define MAKO_NS_PER_MS                           1000000
+
+/* L2BlockInfo::from_block_and_genesis / to_system_config error codes. */
+#define MAKO_FBE_OK                              0
+#define MAKO_FBE_INVALID_GENESIS_HASH            -101
+#define MAKO_FBE_MISSING_L1_DEPOSIT              -102
+#define MAKO_FBE_FIRST_TX_NON_DEPOSIT            -103
+#define MAKO_FBE_DEPOSIT_RLP_INVALID             -104
+#define MAKO_FBE_L1INFO_DECODE_ERR               -105
+#define MAKO_FBE_EXTRA_DATA_INVALID              -106
+
+/* OP Stack SyncStatus (912 bytes, 16-byte aligned; 5 BlockInfo + 4 L2BlockInfo). */
+#define SYNC_CURRENT_L1                          0
+#define SYNC_CURRENT_L1_FIN                      80
+#define SYNC_HEAD_L1                             160
+#define SYNC_SAFE_L1                             240
+#define SYNC_FINALIZED_L1                        320
+#define SYNC_UNSAFE_L2                           400
+#define SYNC_SAFE_L2                             528
+#define SYNC_FINALIZED_L2                        656
+#define SYNC_LOCAL_SAFE_L2                       784
+#define SYNC_SIZE                                912
+
 #endif /* MAKO_CONSENSUS_INC */

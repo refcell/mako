@@ -1,0 +1,162 @@
+/* Canonical Base Mainnet (8453), Base Sepolia (84532), and Base Devnet (84538453)
+ * RollupConfig (320B), genesis SystemConfig (160B), and unsafe_block_signer (20B) presets.
+ * Data-only object (zero executable code) so chainspec.S has zero .rodata for fast Z3 proofs. */
+#include "mako/abi.inc"
+
+SECTION_RODATA
+
+/* =========================================================================
+ * Base Mainnet (L2 chain_id = 8453, L1 chain_id = 1) RollupConfig (320B)
+ * ========================================================================= */
+.p2align 3
+.globl SYM(mako_base_mainnet_rollup_cfg)
+SYM(mako_base_mainnet_rollup_cfg):
+    /* RCFG_GENESIS_L1_HASH (0..32) */
+    .byte 0x5c, 0x13, 0xd3, 0x07, 0x62, 0x3a, 0x92, 0x6c
+    .byte 0xd3, 0x14, 0x15, 0x03, 0x6c, 0x8b, 0x7f, 0xa1
+    .byte 0x45, 0x72, 0xf9, 0xda, 0xc6, 0x45, 0x28, 0xe8
+    .byte 0x57, 0xa4, 0x70, 0x51, 0x1f, 0xc3, 0x07, 0x71
+    /* RCFG_GENESIS_L1_NUM (32..40) */
+    .quad 17481768
+    /* RCFG_GENESIS_L2_HASH (40..72) */
+    .byte 0xf7, 0x12, 0xaa, 0x92, 0x41, 0xcc, 0x24, 0x36
+    .byte 0x9b, 0x14, 0x3c, 0xf6, 0xdc, 0xe8, 0x5f, 0x09
+    .byte 0x02, 0xa9, 0x73, 0x1e, 0x70, 0xd6, 0x68, 0x18
+    .byte 0xa3, 0xa5, 0x84, 0x5b, 0x29, 0x6c, 0x73, 0xdd
+    /* RCFG_GENESIS_L2_NUM..RCFG_L2_CHAIN_ID (72..144) */
+    .quad 0, 1686789347, 2, 600, 3600, 300, 50, 1, 8453
+    /* RCFG_REGOLITH_TIME..RCFG_DENIM_TIME (144..224) */
+    .quad 1686789347, 1704992401, 1708560000, 1710374401, 1720627201
+    .quad 1726070401, 1736445601, 1746806401, 1764691201, 1793901600
+    /* RCFG_BATCH_INBOX_ADDR (224..244) */
+    .byte 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    .byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x84, 0x53
+    /* RCFG_DEPOSIT_CONTRACT_ADDR (244..264) */
+    .byte 0x49, 0x04, 0x80, 0x44, 0xd5, 0x7e, 0x1c, 0x92, 0xa7, 0x7f
+    .byte 0x79, 0x98, 0x8d, 0x21, 0xfa, 0x8f, 0xaf, 0x74, 0xe9, 0x7e
+    /* RCFG_L1_SYS_CONFIG_ADDR (264..284) */
+    .byte 0x73, 0xa7, 0x9f, 0xab, 0x69, 0x14, 0x34, 0x98, 0xed, 0x37
+    .byte 0x12, 0xe5, 0x19, 0xa8, 0x8a, 0x91, 0x8e, 0x1f, 0x40, 0x72
+    /* RCFG_PROTO_VERSIONS_ADDR (284..304) */
+    .byte 0x80, 0x62, 0xab, 0xc2, 0x86, 0xf5, 0xe7, 0xd9, 0x42, 0x8a
+    .byte 0x0c, 0xcb, 0x9a, 0xbd, 0x71, 0xe5, 0x0d, 0x93, 0xb9, 0x35
+    /* RCFG_EIP1559_ELASTIC, DENOM, DENOM_CANYON, PAD (304..320) */
+    .long 6, 50, 250, 0
+
+/* =========================================================================
+ * Base Sepolia (L2 chain_id = 84532, L1 chain_id = 11155111) RollupConfig
+ * ========================================================================= */
+.p2align 3
+.globl SYM(mako_base_sepolia_rollup_cfg)
+SYM(mako_base_sepolia_rollup_cfg):
+    /* RCFG_GENESIS_L1_HASH (0..32) */
+    .byte 0xca, 0xc9, 0xa8, 0x32, 0x91, 0xd4, 0xde, 0xc1
+    .byte 0x46, 0xd6, 0xf7, 0xf6, 0x9a, 0xb2, 0x30, 0x4f
+    .byte 0x23, 0xf5, 0xbe, 0x87, 0xb1, 0x78, 0x91, 0x19
+    .byte 0xa0, 0xc5, 0xb1, 0xe4, 0x48, 0x24, 0x44, 0xed
+    /* RCFG_GENESIS_L1_NUM (32..40) */
+    .quad 4370868
+    /* RCFG_GENESIS_L2_HASH (40..72) */
+    .byte 0x0d, 0xcc, 0x9e, 0x08, 0x9e, 0x30, 0xb9, 0x0d
+    .byte 0xdf, 0xc5, 0x5b, 0xe9, 0xa3, 0x7d, 0xd1, 0x5b
+    .byte 0xc5, 0x51, 0xae, 0xee, 0x99, 0x9d, 0x2e, 0x2b
+    .byte 0x51, 0x41, 0x4c, 0x54, 0xea, 0xf9, 0x34, 0xe4
+    /* RCFG_GENESIS_L2_NUM..RCFG_L2_CHAIN_ID (72..144) */
+    .quad 0, 1695768288, 2, 600, 3600, 300, 50, 11155111, 84532
+    /* RCFG_REGOLITH_TIME..RCFG_DENIM_TIME (144..224) */
+    .quad 1695768288, 1699981200, 1703203200, 1708534800, 1716998400
+    .quad 1723478400, 1732633200, 1744905600, 1763568001, 1792605600
+    /* RCFG_BATCH_INBOX_ADDR (224..244) */
+    .byte 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    .byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x45, 0x32
+    /* RCFG_DEPOSIT_CONTRACT_ADDR (244..264) */
+    .byte 0x49, 0xf5, 0x3e, 0x41, 0x45, 0x2c, 0x74, 0x58, 0x9e, 0x85
+    .byte 0xca, 0x16, 0x77, 0x42, 0x6b, 0xa4, 0x26, 0x45, 0x9e, 0x85
+    /* RCFG_L1_SYS_CONFIG_ADDR (264..284) */
+    .byte 0xf2, 0x72, 0x67, 0x0e, 0xb5, 0x5e, 0x89, 0x55, 0x84, 0x50
+    .byte 0x1d, 0x56, 0x4a, 0xfe, 0xb0, 0x48, 0xbe, 0xd2, 0x61, 0x94
+    /* RCFG_PROTO_VERSIONS_ADDR (284..304) */
+    .byte 0x79, 0xad, 0xd5, 0x71, 0x3b, 0x38, 0x3d, 0xaa, 0x0a, 0x13
+    .byte 0x8d, 0x3c, 0x47, 0x80, 0xc7, 0xa1, 0x80, 0x4a, 0x80, 0x90
+    /* RCFG_EIP1559_ELASTIC, DENOM, DENOM_CANYON, PAD (304..320) */
+    .long 10, 50, 250, 0
+
+/* =========================================================================
+ * Base Devnet (L2 chain_id = 84538453, L1 chain_id = 1337) RollupConfig
+ * ========================================================================= */
+.p2align 3
+.globl SYM(mako_base_devnet_rollup_cfg)
+SYM(mako_base_devnet_rollup_cfg):
+    /* RCFG_GENESIS_L1_HASH (0..32) + NUM (32..40) + L2_HASH (40..72) */
+    .space 72, 0
+    /* RCFG_GENESIS_L2_NUM..RCFG_L2_CHAIN_ID (72..144) */
+    .quad 0, 0, 2, 600, 3600, 300, 50, 1337, 84538453
+    /* RCFG_REGOLITH_TIME..RCFG_JOVIAN_TIME = 0, RCFG_DENIM_TIME = -1 (144..224) */
+    .quad 0, 0, 0, 0, 0, 0, 0, 0, 0, -1
+    /* Four zero L1 addresses (224..304) */
+    .space 80, 0
+    /* RCFG_EIP1559_ELASTIC, DENOM, DENOM_CANYON, PAD (304..320) */
+    .long 6, 50, 250, 0
+
+/* =========================================================================
+ * Genesis SystemConfig presets (160B each)
+ * ========================================================================= */
+.p2align 3
+.globl SYM(mako_base_mainnet_syscfg)
+SYM(mako_base_mainnet_syscfg):
+    /* SYSCFG_OVERHEAD = 0xbc (BE U256, 0..32) */
+    .space 31, 0
+    .byte 0xbc
+    /* SYSCFG_SCALAR = 0xa6fe0 (BE U256, 32..64) */
+    .space 29, 0
+    .byte 0x0a, 0x6f, 0xe0
+    /* SYSCFG_BATCHER_ADDR (64..84) + FLAGS=0 (84..88) */
+    .byte 0x50, 0x50, 0xf6, 0x9a, 0x97, 0x86, 0xf0, 0x81, 0x50, 0x92
+    .byte 0x34, 0xf1, 0xa7, 0xf4, 0x68, 0x4b, 0x5e, 0x5b, 0x76, 0xc9
+    .long 0
+    /* SYSCFG_GAS_LIMIT = 30_000_000 (88..96) + remaining zeros (96..160) */
+    .quad 30000000
+    .space 64, 0
+
+.p2align 3
+.globl SYM(mako_base_sepolia_syscfg)
+SYM(mako_base_sepolia_syscfg):
+    /* SYSCFG_OVERHEAD = 0x834 (BE U256, 0..32) */
+    .space 30, 0
+    .byte 0x08, 0x34
+    /* SYSCFG_SCALAR = 0xf4240 (BE U256, 32..64) */
+    .space 29, 0
+    .byte 0x0f, 0x42, 0x40
+    /* SYSCFG_BATCHER_ADDR (64..84) + FLAGS=0 (84..88) */
+    .byte 0x6c, 0xde, 0xbe, 0x94, 0x0b, 0xc0, 0xf2, 0x68, 0x50, 0x28
+    .byte 0x5c, 0xac, 0xa0, 0x97, 0xc1, 0x1c, 0x33, 0x10, 0x3e, 0x47
+    .long 0
+    /* SYSCFG_GAS_LIMIT = 25_000_000 (88..96) + remaining zeros (96..160) */
+    .quad 25000000
+    .space 64, 0
+
+.p2align 3
+.globl SYM(mako_base_devnet_syscfg)
+SYM(mako_base_devnet_syscfg):
+    /* SYSCFG_OVERHEAD=0, SCALAR=0, BATCHER=0, FLAGS=0 (0..88) */
+    .space 88, 0
+    /* SYSCFG_GAS_LIMIT = 30_000_000 (88..96) + remaining zeros (96..160) */
+    .quad 30000000
+    .space 64, 0
+
+/* =========================================================================
+ * Canonical P2P unsafe_block_signer addresses (20B + 4B pad each)
+ * ========================================================================= */
+.p2align 3
+.globl SYM(mako_base_mainnet_unsafe_signer)
+SYM(mako_base_mainnet_unsafe_signer):
+    .byte 0xaf, 0x6e, 0x19, 0xbe, 0x0f, 0x9c, 0xe7, 0xf8, 0xaf, 0xd4
+    .byte 0x9a, 0x18, 0x24, 0x85, 0x10, 0x23, 0xa8, 0x24, 0x9e, 0x8a
+    .long 0
+
+.p2align 3
+.globl SYM(mako_base_sepolia_unsafe_signer)
+SYM(mako_base_sepolia_unsafe_signer):
+    .byte 0xb8, 0x30, 0xb9, 0x9c, 0x95, 0xea, 0x32, 0x30, 0x00, 0x39
+    .byte 0x62, 0x4c, 0xb5, 0x67, 0xd3, 0x24, 0xd4, 0xb1, 0xd8, 0x3c
+    .long 0
