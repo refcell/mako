@@ -539,6 +539,9 @@
 #define MAKO_ATTR_HAS_GAS_LIMIT      8
 #define MAKO_ATTR_HAS_EIP1559        16
 #define MAKO_ATTR_HAS_MIN_BASE_FEE   32
+#define MAKO_ATTR_HAS_WITHDRAWALS    64
+#define MAKO_ATTR_HAS_BEACON_ROOT    128
+#define MAKO_ATTR_BASE_FLAGS         15
 
 /* EnginePayloadAttrs (144 bytes, 8-byte aligned; OP Stack BasePayloadAttributes). */
 #define ENGATTR_TIMESTAMP            0
@@ -731,5 +734,27 @@
 #define BSIDE_PROOF                  64
 #define BSIDE_SIZE                   112
 
+
+/* Stateful AttributesBuilder (320 bytes, 16-byte aligned; static, zero heap). */
+#define MAKO_DENIM_GAS_SCALE         10
+#define MAKO_BASETIME_TX_LEN         122
+#define MAKO_ATTRB_MAX_RECEIPTS      4096
+#define MAKO_ATTRB_MAX_LOGS          4096
+#define ATTRB_CFG                    0
+#define ATTRB_SYSCFG                 8
+#define ATTRB_HAS_CACHE              168
+#define ATTRB_PARENT                 176
+#define ATTRB_PRAGUE_TIME            304
+#define ATTRB_OSAKA_TIME             312
+#define ATTRB_SIZE                   320
+
+/* Caller-owned static output arena for AttributesBuilder transactions (48 bytes). */
+#define ATRA_TXS                     0
+#define ATRA_TX_COUNT                8
+#define ATRA_TX_CAP                  16
+#define ATRA_BUF                     24
+#define ATRA_USED                    32
+#define ATRA_CAP                     40
+#define ATRA_SIZE                    48
 
 #endif /* MAKO_CONSENSUS_INC */
