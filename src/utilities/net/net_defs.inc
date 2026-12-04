@@ -284,4 +284,36 @@
 #define YMX_STREAMS             64
 #define YMX_SESS_SIZE           704
 
+/* libp2p multistream-select v1.0.0 (/multistream/1.0.0) protocol negotiator. */
+#define MSEL_MAX_MSG            1024    /* max protocol string length (excl. '\n') */
+#define MSEL_MAX_PROTOS         16      /* max entries in supported protocol table */
+#define MSEL_MAX_STEPS          32      /* max negotiation messages (anti-loop DoS) */
+#define MSEL_HDR_STR_LEN        18      /* len("/multistream/1.0.0") */
+#define MSEL_HDR_WIRE_LEN       20      /* 1B varint(19) + 18B + '\n' */
+#define MSEL_NA_WIRE_LEN        4       /* 1B varint(3) + "na\n" */
+
+#define MSEL_ROLE_INITIATOR     0
+#define MSEL_ROLE_RESPONDER     1
+
+#define MSEL_ST_WAIT_HDR        0
+#define MSEL_ST_NEGOTIATE       1
+#define MSEL_ST_SELECTED        2
+#define MSEL_ST_FAILED          3
+
+/* MakoMselEntry: 16 bytes { const u8 *ptr; u64 len; }. */
+#define MSEL_ENT_PTR            0
+#define MSEL_ENT_LEN            8
+#define MSEL_ENT_SIZE           16
+
+/* MakoMselState: 64 bytes. */
+#define MSEL_ROLE               0
+#define MSEL_STAGE              8
+#define MSEL_PROPOSED           16
+#define MSEL_SELECTED           24
+#define MSEL_STEPS              32
+#define MSEL_NUM_PROTOS         40
+#define MSEL_HDR_SENT           48
+#define MSEL_RESERVED           56
+#define MSEL_SIZE               64
+
 #endif /* MAKO_NET_DEFS_INC */
