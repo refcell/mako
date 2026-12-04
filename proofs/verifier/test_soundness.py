@@ -984,6 +984,96 @@ def run_soundness_suite(td: Path | None = None) -> int:
         raise AssertionError("soundness failure: AUFBV Skolem fastpath proved overlapping Store")
     n += 1
 
+    # 57. LoopInvariant must reject string or out-of-range havoc_regs/havoc_vregs at construction.
+    for bad_kw in ({"havoc_regs": ("x0",)}, {"havoc_regs": (31,)}, {"havoc_vregs": ("v0",)}):
+        try:
+            LoopInvariant(
+                label=".Lbad",
+                invariant=lambda e, s: z3.BoolVal(True),
+                variant=lambda e, s: bv64(0),
+                **bad_kw,
+            )
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"soundness failure: LoopInvariant accepted {bad_kw!r}")
+    n += 1
+
+    # 58. verify_function itself must fail closed on vacuous entry or vacuous LoopInvariant.
+    vac_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_vac_loop\n"
+        "    cbz     x0, .Lvac_leaf\n"
+        "    stp     x29, x30, [sp, #-16]!\n"
+        ".Lvac_lp:\n"
+        "    cbz     x0, .Lvac_done\n"
+        "    sub     x0, x0, #1\n"
+        "    b       .Lvac_lp\n"
+        ".Lvac_done:\n"
+        "    ldp     x29, x30, [sp], #16\n"
+        ".Lvac_leaf:\n"
+        "    mov     x0, #0\n"
+        "    ret\n"
+        "FN_END snd_vac_loop\n"
+    )
+    vac_s = td / "snd_vac_loop.S"
+    vac_o = td / "snd_vac_loop.o"
+    vac_s.write_text(vac_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(vac_s), "-o", str(vac_o)],
+        check=True,
+    )
+    vac_fn = load_object(vac_o)["snd_vac_loop"]
+    _expect_fail(
+        "vacuous_loop_havoc_sp_false_must_fail_in_verify",
+        lambda: verify_function(
+            vac_fn,
+            ProofSpec(
+                name="snd_vac_loop_bad",
+                loops=(LoopInvariant(
+                    label=".Lvac_lp",
+                    invariant=lambda e, s: s.sp == e.sp - bv64(16),
+                    variant=lambda e, s: s.regs[0],
+                    havoc_regs=(0,),
+                    havoc_sp=False,
+                ),),
+                postcond=lambda e, r: r.regs[0] == bv64(0),
+            ),
+        ),
+    )
+    _expect_fail(
+        "vacuous_entry_precond_must_fail_in_verify",
+        lambda: verify_function(
+            vac_fn,
+            ProofSpec(
+                name="snd_vac_entry_bad",
+                precond=lambda st: z3.And(st.regs[0] == bv64(1), st.regs[0] == bv64(2)),
+                postcond=lambda e, r: r.regs[0] == bv64(99),
+            ),
+        ),
+    )
+    n += 1
+
+    # 59. check_vacuity._strip_rodata_ites must prove SAT soundly and never claim SAT on UNSAT.
+    from check_vacuity import _check_sat_with_core
+    ro_b = z3.BitVec("robase_1", 64)
+    ro_a = z3.BitVec("ro_test_addr", 64)
+    ro_m = z3.Array("ro_test_mem", z3.BitVecSort(64), z3.BitVecSort(8))
+    ro_g = z3.And(z3.UGE(ro_a, ro_b), z3.ULE(bv64(1), bv64(8)), z3.ULE(ro_a - ro_b, bv64(7)))
+    ro_ite = z3.If(ro_g, z3.BitVecVal(0x42, 8), z3.Select(ro_m, ro_a))
+    st_sat, _ = _check_sat_with_core(
+        [("c0", ro_ite == z3.BitVecVal(0x11, 8)), ("c1", z3.ULT(ro_b, bv64(0x1000)))], 1000
+    )
+    if st_sat != "sat":
+        raise AssertionError(f"soundness failure: rodata SAT witness returned {st_sat}")
+    st_unsat, core_u = _check_sat_with_core(
+        [("c0", ro_g), ("c1", ro_ite == z3.BitVecVal(0x11, 8))], 1000
+    )
+    if st_unsat != "unsat" or not core_u:
+        raise AssertionError(f"soundness failure: rodata UNSAT misclassified as {st_unsat}")
+    n += 1
+
     return n
 
 

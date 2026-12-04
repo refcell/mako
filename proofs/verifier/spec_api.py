@@ -256,6 +256,20 @@ class LoopInvariant:
     havoc_sp: bool = False
     havoc_vregs: Tuple[int, ...] = ()
 
+    def __post_init__(self) -> None:
+        for r in self.havoc_regs:
+            if type(r) is not int or r < 0 or r > 30:
+                raise ValueError(
+                    f"LoopInvariant({self.label!r}): invalid havoc_regs entry {r!r} "
+                    f"(expected int 0..30)"
+                )
+        for r in self.havoc_vregs:
+            if type(r) is not int or r < 0 or r > 31:
+                raise ValueError(
+                    f"LoopInvariant({self.label!r}): invalid havoc_vregs entry {r!r} "
+                    f"(expected int 0..31)"
+                )
+
 
 @dataclasses.dataclass
 class ProofSpec:
@@ -1204,12 +1218,11 @@ def _prove_obligation(
 def check_smt2_file(path: Path) -> Tuple[str, str]:
     """Independently re-verify one SMT-LIB2 certificate with Z3 proof-object construction."""
     txt = path.read_text()
-    if "(set-logic AUFBV)" in txt:
-        logic = "AUFBV"
-    elif "(set-logic QF_BV)" in txt:
-        logic = "QF_BV"
-    else:
-        logic = "QF_AUFBV"
+    logic = "QF_AUFBV"
+    for cand in ("AUFBVFP", "QF_AUFBVFP", "QF_BVFP", "AUFBV", "QF_BV", "QF_AUFBV"):
+        if f"(set-logic {cand})" in txt:
+            logic = cand
+            break
     ctx = z3.Context("proof", True)
     s = z3.SolverFor(logic, ctx=ctx)
     if logic == "AUFBV":
@@ -1421,6 +1434,15 @@ def verify_function(
         cur_len = len(st.path_conds)
         if cur_len != checked_len:
             if not _is_sat(st.path_conds):
+                if st.steps == 0:
+                    if origin_loop is None:
+                        raise AssertionError(
+                            f"[{func.name}] vacuous entry assumptions (precond/regions UNSAT)"
+                        )
+                    lbl = loop_map[origin_loop][1].label
+                    raise AssertionError(
+                        f"[{func.name}] vacuous LoopInvariant '{lbl}' (invariant UNSAT under entry)"
+                    )
                 continue
             checked_len = cur_len
         if st.steps > spec.max_steps:

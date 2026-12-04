@@ -689,8 +689,9 @@ register_spec(ProofSpec(
             st.regs[24] == e.sym_addrs["recs"] + st.regs[26] * bv64(EVM_TXO_SIZE),
         ),
         variant=lambda e, st: e.sym_addrs["cnt"] - st.regs[26],
-        havoc_regs=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 26),
+        havoc_regs=tuple(range(0, 27)) + (29, 30),
         havoc_mem=True,
+        havoc_sp=True,
     ),),
     postcond=lambda e, r: z3_true(),
 ))

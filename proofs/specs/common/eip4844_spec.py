@@ -366,9 +366,9 @@ register_spec(
                 label=".Lfe_loop",
                 invariant=_fe_inv,
                 variant=_fe_var,
-                havoc_regs=list(range(0, 19)) + [23],
+                havoc_regs=list(range(0, 24)) + [29, 30],
                 havoc_mem=True,
-                havoc_sp=False,
+                havoc_sp=True,
             )
         ],
         postcond=_fe_post,

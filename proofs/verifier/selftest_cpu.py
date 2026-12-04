@@ -985,8 +985,14 @@ def _test_linux_elf_cross_verify(td: Path) -> int:
     m_funcs = load_object(mako_elf)
     verify_function(
         m_funcs["main"],
-        ProofSpec(name="mako_elf::main", postcond=lambda e, r: r.regs[0] == bv64(0)),
-        contracts={"mako_os_write": lambda st, obs: contract_return(st, "ewr")},
+        ProofSpec(
+            name="mako_elf::main",
+            postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(1)),
+        ),
+        contracts={
+            "mako_io_vtable_init_os": lambda st, obs: contract_return(st, "eio"),
+            "mako_cli_run": lambda st, obs: contract_return(st, "ecli", x0=bv64(0)),
+        },
     )
     checks += 1
 

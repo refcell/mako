@@ -72,32 +72,69 @@ class SpecVacuityResult:
     elapsed_ms: float = 0.0
 
 
-class _SolverPool:
-    """Reuses one Z3 solver per logic via push/pop to avoid repeated context setup."""
-
-    def __init__(self) -> None:
-        self._solvers: Dict[str, z3.Solver] = {}
-
-    def check(
-        self, logic: str, conds: Sequence[z3.BoolRef], timeout_ms: int
-    ) -> z3.CheckSatResult:
-        s = self._solvers.get(logic)
-        if s is None:
-            s = z3.SolverFor(logic) if logic else z3.Solver()
-            self._solvers[logic] = s
-        s.set("timeout", timeout_ms)
-        s.push()
-        for c in conds:
-            s.add(c)
-        res = s.check()
-        s.pop()
-        if res == z3.unknown:
-            # Drop potentially polluted solver state after timeout.
-            self._solvers.pop(logic, None)
-        return res
+def _z3_check_fresh(
+    logic: str,
+    conds: Sequence[z3.BoolRef],
+    timeout_ms: int,
+    rlimit: int = 0,
+) -> z3.CheckSatResult:
+    """Run one non-incremental Z3 SAT check (avoids push/pop incremental slowdown)."""
+    s = z3.SolverFor(logic) if logic else z3.Solver()
+    s.set("timeout", timeout_ms)
+    if rlimit > 0:
+        s.set("rlimit", rlimit)
+    s.add(*conds)
+    return s.check()
 
 
-_POOL = _SolverPool()
+def _is_rodata_guard(expr: z3.ExprRef) -> bool:
+    """Detect SymMem.load's rodata range guard: And(UGE(addr, robase_*), ULE(...), ULE(...))."""
+    if not z3.is_and(expr):
+        return False
+    ch = expr.children()
+    if len(ch) != 3 or ch[0].decl().kind() != z3.Z3_OP_UGEQ:
+        return False
+    rhs = ch[0].children()[1]
+    return z3.is_const(rhs) and rhs.decl().name().startswith("robase_")
+
+
+def _strip_rodata_ites(exprs: Sequence[z3.BoolRef]) -> Tuple[List[z3.BoolRef], bool]:
+    """Sound SAT under-approximation: replace rodata If(c, big_ite, els) with els and add Not(c).
+
+    Since ``(Not(c) & P[els/If(c,t,els)]) => P``, SAT of the rewritten list proves SAT of ``exprs``.
+    """
+    extra: List[z3.BoolRef] = []
+    memo: Dict[int, Tuple[z3.ExprRef, z3.ExprRef]] = {}
+    changed = False
+
+    def _walk(node: z3.ExprRef) -> z3.ExprRef:
+        nonlocal changed
+        nid = node.get_id()
+        hit = memo.get(nid)
+        if hit is not None:
+            return hit[1]
+        if z3.is_app(node):
+            if node.decl().kind() == z3.Z3_OP_ITE:
+                c, _, f_br = node.children()
+                if _is_rodata_guard(c):
+                    nc = _walk(c)
+                    nf = _walk(f_br)
+                    extra.append(z3.Not(nc))
+                    changed = True
+                    memo[nid] = (node, nf)
+                    return nf
+            ch = node.children()
+            if ch:
+                nch = [_walk(x) for x in ch]
+                if any(not a.eq(b) for a, b in zip(ch, nch)):
+                    ne = node.decl()(*nch)
+                    memo[nid] = (node, ne)
+                    return ne
+        memo[nid] = (node, node)
+        return node
+
+    out = [_walk(e) for e in exprs]
+    return out + extra, changed
 
 
 def _flatten_conjuncts(expr: z3.BoolRef) -> List[z3.BoolRef]:
@@ -140,17 +177,24 @@ def _pick_logic(conds: Sequence[z3.BoolRef]) -> str:
 def _check_sat_with_core(
     labeled: Sequence[Tuple[str, z3.BoolRef]],
     timeout_ms: int,
+    try_rodata_strip: bool = True,
 ) -> Tuple[str, List[str]]:
     """Return ('sat'|'unsat'|'unknown', unsat_core_labels)."""
     conds = [e for _, e in labeled]
     if not conds:
         return ("sat", [])
+    if try_rodata_strip:
+        stripped, stripped_any = _strip_rodata_ites(conds)
+        if stripped_any:
+            s_logic = _pick_logic(stripped)
+            if _z3_check_fresh(s_logic, stripped, min(timeout_ms, 1000)) == z3.sat:
+                return ("sat", [])
     logic = _pick_logic(conds)
-    res = _POOL.check(logic, conds, timeout_ms)
+    res = _z3_check_fresh(logic, conds, timeout_ms)
     if res == z3.sat:
         return ("sat", [])
     if res == z3.unknown:
-        res2 = _POOL.check("", conds, timeout_ms * 2)
+        res2 = _z3_check_fresh("", conds, timeout_ms * 2)
         if res2 == z3.sat:
             return ("sat", [])
         if res2 == z3.unknown:
@@ -178,7 +222,10 @@ def _build_labeled_entry(
     labeled: List[Tuple[str, z3.BoolRef]] = [
         (f"stack_init_{i}", c) for i, c in enumerate(entry.path_conds)
     ]
+    n_after_stack = len(entry.path_conds)
     ro_regions = mount_rodata(entry, func)
+    for i, c in enumerate(entry.path_conds[n_after_stack:]):
+        labeled.append((f"rodata_init_{i}", c))
     n_before_setup = len(entry.path_conds)
     if spec.setup is not None:
         spec.setup(entry)
@@ -232,6 +279,66 @@ def _build_labeled_entry(
     return entry, labeled
 
 
+def _expr_uses_any_id(expr: z3.ExprRef, target_ids: set[int]) -> bool:
+    seen: set[int] = set()
+    stack: List[z3.ExprRef] = [expr]
+    keep: List[z3.ExprRef] = []
+    while stack:
+        cur = stack.pop()
+        cid = cur.get_id()
+        if cid in target_ids:
+            return True
+        if cid in seen:
+            continue
+        seen.add(cid)
+        keep.append(cur)
+        if z3.is_app(cur):
+            stack.extend(cur.children())
+        elif z3.is_quantifier(cur):
+            stack.append(cur.body())
+    return False
+
+
+def _is_pure_ret_mem_read(expr: z3.ExprRef, mem_id: int) -> bool:
+    """Return True if expr is Select(ret_mem, a) or Concat of such Selects (a free of ret_mem)."""
+    stack = [expr]
+    saw_sel = False
+    while stack:
+        cur = stack.pop()
+        if z3.is_select(cur):
+            arr, idx = cur.children()
+            if arr.get_id() != mem_id or _expr_uses_any_id(idx, {mem_id}):
+                return False
+            saw_sel = True
+        elif z3.is_app(cur) and cur.decl().kind() == z3.Z3_OP_CONCAT:
+            stack.extend(cur.children())
+        else:
+            return False
+    return saw_sel
+
+
+def _is_obviously_falsifiable(
+    post: z3.BoolRef, ret_var_ids: set[int], ret_mem_id: int
+) -> bool:
+    """Sound fast-path proving ``entry_conds & Not(post)`` is SAT without calling Z3."""
+    for c in _flatten_conjuncts(post):
+        if not z3.is_eq(c):
+            continue
+        lhs, rhs = c.children()
+        for a, b in ((lhs, rhs), (rhs, lhs)):
+            aid = a.get_id()
+            if aid in ret_var_ids and not _expr_uses_any_id(b, {aid}):
+                return True
+            if z3.is_app(a) and a.decl().kind() == z3.Z3_OP_EXTRACT:
+                inner = a.children()[0]
+                iid = inner.get_id()
+                if iid in ret_var_ids and not _expr_uses_any_id(b, {iid}):
+                    return True
+            if _is_pure_ret_mem_read(a, ret_mem_id) and not _expr_uses_any_id(b, {ret_mem_id}):
+                return True
+    return False
+
+
 def _classify_postcond(
     func: FuncImage, entry: SymState, spec: ProofSpec, timeout_ms: int
 ) -> str:
@@ -242,26 +349,45 @@ def _classify_postcond(
     for _, reloc in func.insns.values():
         if reloc is not None and reloc.target:
             ret.sym_addrs.setdefault(reloc.target, z3.BitVec(f"sym_{reloc.target}", 64))
+    ret_vars: List[z3.ExprRef] = []
     for r in CALLER_CLOBBERED:
-        ret.regs[r] = z3.BitVec(f"vac_ret_x{r}", 64)
+        v = z3.BitVec(f"vac_ret_x{r}", 64)
+        ret.regs[r] = v
+        ret_vars.append(v)
     for r in SIMD_CALLER_CLOBBERED:
-        ret.vregs[r] = z3.BitVec(f"vac_ret_v{r}", 128)
+        v = z3.BitVec(f"vac_ret_v{r}", 128)
+        ret.vregs[r] = v
+        ret_vars.append(v)
     for r in SIMD_CALLEE_SAVED:
         hi = z3.BitVec(f"vac_ret_v{r}_hi", 64)
         ret.vregs[r] = z3.Concat(hi, z3.Extract(63, 0, entry.vregs[r]))
+        ret_vars.append(hi)
     ret.n = z3.Bool("vac_ret_n")
     ret.z = z3.Bool("vac_ret_z")
     ret.c = z3.Bool("vac_ret_c")
     ret.v = z3.Bool("vac_ret_v")
-    ret.mem = SymMem(z3.Array("vac_ret_mem", BV64, BV8), rodata=entry.mem.rodata)
+    ret_vars.extend([ret.n, ret.z, ret.c, ret.v])
+    ret_arr = z3.Array("vac_ret_mem", BV64, BV8)
+    ret.mem = SymMem(ret_arr, rodata=entry.mem.rodata)
     try:
         post = spec.postcond(entry, ret)
     except KeyError:
         return "functional"
     if z3.is_true(post):
         return "tautology"
+    if z3.is_false(post):
+        return "functional"
+    ret_var_ids = {v.get_id() for v in ret_vars}
+    if _is_obviously_falsifiable(post, ret_var_ids, ret_arr.get_id()):
+        return "functional"
     conds = list(entry.path_conds) + [z3.Not(post)]
-    res = _POOL.check(_pick_logic(conds), conds, min(timeout_ms, 250))
+    if entry.mem.rodata:
+        stripped, stripped_any = _strip_rodata_ites(conds)
+        if stripped_any and _z3_check_fresh(
+            _pick_logic(stripped), stripped, min(timeout_ms, 250), rlimit=400000
+        ) == z3.sat:
+            return "functional"
+    res = _z3_check_fresh(_pick_logic(conds), conds, min(timeout_ms, 250), rlimit=400000)
     if res == z3.sat:
         return "functional"
     if res == z3.unsat:
@@ -289,7 +415,8 @@ def check_spec_vacuity(
         )
 
     entry, labeled = _build_labeled_entry(func, spec)
-    entry_status, core = _check_sat_with_core(labeled, timeout_ms)
+    has_rodata = bool(entry.mem.rodata)
+    entry_status, core = _check_sat_with_core(labeled, timeout_ms, has_rodata)
     issues: List[VacuityIssue] = []
     if entry_status == "unsat":
         issues.append(
@@ -331,7 +458,7 @@ def check_spec_vacuity(
             lp_labeled = list(labeled)
             for j, flat in enumerate(_flatten_conjuncts(inv)):
                 lp_labeled.append((f"loop_inv:{lp.label}:{j}", flat))
-            lp_status, lp_core = _check_sat_with_core(lp_labeled, timeout_ms)
+            lp_status, lp_core = _check_sat_with_core(lp_labeled, timeout_ms, has_rodata)
             loop_statuses.append((lp.label, lp_status))
             if lp_status == "unsat":
                 issues.append(
@@ -355,7 +482,16 @@ def check_spec_vacuity(
                 )
             else:
                 pos_conds = [e for _, e in lp_labeled] + [z3.UGT(v0, bv64(0))]
-                if _POOL.check(_pick_logic(pos_conds), pos_conds, min(timeout_ms, 250)) == z3.unsat:
+                pos_stripped, pos_ch = (
+                    _strip_rodata_ites(pos_conds) if has_rodata else (pos_conds, False)
+                )
+                if pos_ch and _z3_check_fresh(
+                    _pick_logic(pos_stripped), pos_stripped, min(timeout_ms, 250), rlimit=400000
+                ) == z3.sat:
+                    pass
+                elif _z3_check_fresh(
+                    _pick_logic(pos_conds), pos_conds, min(timeout_ms, 250), rlimit=400000
+                ) == z3.unsat:
                     zero_trip.append(lp.label)
 
     post_kind = (
@@ -493,38 +629,49 @@ def check_all_vacuity(
         for i, name in enumerate(selected):
             chunks[i % n_workers].append(name)
         script = str(Path(__file__).resolve())
-        procs = []
-        for ch in chunks:
-            if not ch:
-                continue
-            cmd = [
-                sys.executable,
-                script,
-                "--worker-batch",
-                f"--timeout-ms={timeout_ms}",
-            ]
-            if not check_postcond:
-                cmd.append("--skip-postcond")
-            p = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-            )
-            assert p.stdin is not None
-            p.stdin.write(json.dumps(ch) + "\n")
-            p.stdin.close()
-            procs.append(p)
-        for p in procs:
-            assert p.stdout is not None and p.stderr is not None
-            out = p.stdout.read()
-            err = p.stderr.read()
-            p.wait()
-            if p.returncode != 0:
-                raise RuntimeError(f"vacuity worker failed ({p.returncode}): {err.strip()}")
-            rows.extend(json.loads(out))
+        procs: List[subprocess.Popen[str]] = []
+        try:
+            for ch in chunks:
+                if not ch:
+                    continue
+                cmd = [
+                    sys.executable,
+                    script,
+                    "--worker-batch",
+                    f"--timeout-ms={timeout_ms}",
+                ]
+                if not check_postcond:
+                    cmd.append("--skip-postcond")
+                p = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                )
+                assert p.stdin is not None
+                p.stdin.write(json.dumps(ch) + "\n")
+                p.stdin.close()
+                procs.append(p)
+            for p in procs:
+                assert p.stdout is not None and p.stderr is not None
+                out = p.stdout.read()
+                err = p.stderr.read()
+                p.wait()
+                if p.returncode != 0:
+                    raise RuntimeError(f"vacuity worker failed ({p.returncode}): {err.strip()}")
+                rows.extend(json.loads(out))
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.terminate()
+            for p in procs:
+                if p.poll() is None:
+                    try:
+                        p.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
     return _aggregate_results(rows, time.monotonic() - t0)
 
 
