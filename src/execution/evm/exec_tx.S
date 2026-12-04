@@ -977,10 +977,12 @@ FN_BEGIN mako_evm_tx_calc_gas_cost
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
+    stp     x23, xzr, [sp, #112]
     mov     x19, x2                          // extra_val (nullable)
     mov     x20, x3                          // l1_fee
     mov     x21, x4                          // op_fee
     mov     x22, x5                          // out
+    mov     x23, #0                          // overflow carry accumulator
     /* a=[sp,#48..79], b=[sp,#80..111]. */
     stp     x0, xzr, [sp, #48]
     stp     xzr, xzr, [sp, #64]
@@ -995,17 +997,21 @@ FN_BEGIN mako_evm_tx_calc_gas_cost
     mov     x1, x22
     mov     x2, x19
     bl      SYM(mako_u256_add)
+    orr     x23, x23, x0
 .Lcgc_l1:
     mov     x0, x22
     mov     x1, x22
     mov     x2, x20
     bl      SYM(mako_u256_add)
+    orr     x23, x23, x0
     stp     x21, xzr, [sp, #80]
     stp     xzr, xzr, [sp, #96]
     mov     x0, x22
     mov     x1, x22
     add     x2, sp, #80
     bl      SYM(mako_u256_add)
+    orr     x0, x23, x0
+    ldp     x23, xzr, [sp, #112]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #144
@@ -1046,6 +1052,7 @@ FN_BEGIN mako_evm_tx_check_sender
     ldr     x4, [x21, #EVM_TXP_OP_FEE_LIM]
     add     x5, sp, #48
     bl      SYM(mako_evm_tx_calc_gas_cost)
+    cbnz    x0, .Lcs_udf                     // u256 upfront cost overflow -> insufficient funds
     add     x0, x19, #EVM_AE_BALANCE
     add     x1, sp, #48
     bl      SYM(mako_u256_cmp)
@@ -1099,6 +1106,7 @@ FN_BEGIN mako_evm_tx_debit_caller
     ldr     x4, [x21, #EVM_TXP_OP_FEE_LIM]
     add     x5, sp, #48
     bl      SYM(mako_evm_tx_calc_gas_cost)
+    cbnz    x0, .Ldc_udf
     mov     x0, x19
     add     x1, x20, #EVM_TXR_CALLER
     add     x2, sp, #48
@@ -1120,6 +1128,9 @@ FN_BEGIN mako_evm_tx_debit_caller
     b       .Ldc_done
 .Ldc_ok:
     mov     x0, #MAKO_OK
+    b       .Ldc_done
+.Ldc_udf:
+    mov     x0, #MAKO_ERR_UNDERFLOW
 .Ldc_done:
     ldp     x21, xzr, [sp, #32]
     ldp     x19, x20, [sp, #16]
@@ -1146,12 +1157,17 @@ FN_BEGIN mako_evm_tx_warm_targets
     add     x2, sp, #48
     bl      SYM(mako_evm_state_warm_acct)
     cbnz    x0, .Lwt_done
+    /* EIP-3651 (Shanghai / Base Canyon+): pre-warm COINBASE only when spec >= CANYON. */
+    ldr     x3, [x20, #EVM_TXR_SPEC_ID]
+    cmp     x3, #EVM_SPEC_CANYON
+    b.lo    .Lwt_to
     ldr     x1, [x19, #EVM_H_ENV_PTR]
     add     x1, x1, #EVM_ENV_COINBASE
     mov     x0, x21
     add     x2, sp, #48
     bl      SYM(mako_evm_state_warm_acct)
     cbnz    x0, .Lwt_done
+.Lwt_to:
     ldr     x3, [x20, #EVM_TXR_IS_CREATE]
     cbnz    x3, .Lwt_pc
     mov     x0, x21
@@ -1232,6 +1248,65 @@ FN_BEGIN mako_evm_tx_setup_ctx
     ret
 FN_END mako_evm_tx_setup_ctx
 
+/* i64 mako_evm_tx_deposit_preflight(
+ *     EvmState *st, const EvmTxExecReq *req, u64 exec_gas, EvmCallResult *cres_out).
+ * OP-Stack FailedDeposit preflight: if caller.balance < req->value (or CREATE nonce == MAX),
+ * bumps nonce (for CREATE when < MAX), fills OOG cres_out consuming all exec_gas, returns 1. */
+FN_BEGIN mako_evm_tx_deposit_preflight
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    mov     x19, x0                          // st
+    mov     x20, x1                          // req
+    mov     x21, x2                          // exec_gas
+    mov     x22, x3                          // cres_out
+    add     x1, x20, #EVM_TXR_CALLER
+    bl      SYM(mako_evm_state_find_acct)
+    cmp     x0, #0
+    b.lt    .Ldp_done
+    ldr     x3, [x19, #EVM_ST_ACCTS_PTR]
+    add     x23, x3, x0, lsl #7              // ae
+    add     x0, x23, #EVM_AE_BALANCE
+    add     x1, x20, #EVM_TXR_VALUE
+    bl      SYM(mako_u256_cmp)
+    ldr     x24, [x23, #EVM_AE_NONCE]
+    cmp     x0, #0
+    b.lt    .Ldp_fail
+    ldr     x3, [x20, #EVM_TXR_IS_CREATE]
+    cbz     x3, .Ldp_ok
+    cmp     x24, #-1
+    b.eq    .Ldp_fail
+.Ldp_ok:
+    mov     x0, #0
+    b       .Ldp_done
+.Ldp_fail:
+    mov     x0, x22
+    mov     x1, #EVM_CALL_RESULT_SIZE
+    bl      SYM(mako_bytes_zero)
+    ldr     x3, [x20, #EVM_TXR_IS_CREATE]
+    cbz     x3, .Ldp_set_res
+    cmp     x24, #-1
+    b.eq    .Ldp_set_res
+    mov     x0, x19
+    add     x1, x20, #EVM_TXR_CALLER
+    bl      SYM(mako_evm_state_bump_nonce_raw)
+    cbnz    x0, .Ldp_done
+.Ldp_set_res:
+    mov     x0, x22
+    mov     x1, #EVM_STATUS_OUT_OF_GAS
+    mov     x2, x21
+    bl      SYM(mako_evm_call_res_fail)
+    mov     x0, #1
+.Ldp_done:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_evm_tx_deposit_preflight
+
 /* i64 mako_evm_tx_dispatch_top(
  *     EvmHost *host, const EvmTxExecReq *req, u64 exec_gas, EvmCallResult *cres_out).
  * Executes the top-level CREATE or CALL frame via EvmHost and preserves sender nonce on failed
@@ -1245,6 +1320,18 @@ FN_BEGIN mako_evm_tx_dispatch_top
     mov     x20, x1                          // req
     mov     x21, x2                          // exec_gas
     mov     x22, x3                          // cres_out
+    ldr     x3, [x20, #EVM_TXR_TX_TYPE]
+    cmp     x3, #EVM_TX_TYPE_DEPOSIT
+    b.ne    .Ldt_run
+    ldr     x0, [x19, #EVM_H_STATE_PTR]
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x22
+    bl      SYM(mako_evm_tx_deposit_preflight)
+    cmp     x0, #0
+    b.lt    .Ldt_done
+    cbnz    x0, .Ldt_ok
+.Ldt_run:
     /* params(128B) at [sp,#64..191]. */
     add     x0, sp, #64
     mov     x1, #EVM_CALL_PARAMS_SIZE
@@ -1287,6 +1374,8 @@ FN_BEGIN mako_evm_tx_dispatch_top
     add     x1, sp, #64
     mov     x2, x22
     bl      SYM(mako_evm_host_create)
+.Ldt_ok:
+    mov     x0, #MAKO_OK
 .Ldt_done:
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]

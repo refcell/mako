@@ -59,7 +59,11 @@ FN_BEGIN mako_evm_jovian_da_footprint
     movz    x2, #0x4240
     movk    x2, #0x000F, lsl #16             // 1_000_000
     udiv    x0, x0, x2
-    mul     x0, x0, x19
+    mul     x3, x0, x19
+    umulh   x4, x0, x19
+    mov     x5, #-1
+    cmp     x4, #0
+    csel    x0, x5, x3, ne                   // saturating_mul(est_size, da_scalar)
     b       .Ljdf_done
 .Ljdf_zero:
     mov     x0, #0
@@ -69,8 +73,30 @@ FN_BEGIN mako_evm_jovian_da_footprint
     ret
 FN_END mako_evm_jovian_da_footprint
 
+/* u64 mako_evm_u128_div_1e6(u64 lo, u64 hi) -> floor((hi*2^64 + lo) / 1_000_000).
+ * Caller ensures hi < 1_000_000 so quotient fits in u64. */
+FN_BEGIN mako_evm_u128_div_1e6
+    stp     x29, x30, [sp, #-144]!
+    mov     x29, sp
+    /* a=[sp,#16..47], b=[sp,#48..79], q=[sp,#80..111], r=[sp,#112..143] */
+    stp     x0, x1, [sp, #16]
+    stp     xzr, xzr, [sp, #32]
+    movz    x2, #0x4240
+    movk    x2, #0x000F, lsl #16             // 1_000_000
+    stp     x2, xzr, [sp, #48]
+    stp     xzr, xzr, [sp, #64]
+    add     x0, sp, #80
+    add     x1, sp, #112
+    add     x2, sp, #16
+    add     x3, sp, #48
+    bl      SYM(mako_evm_u256_divmod)
+    ldr     x0, [sp, #80]
+    ldp     x29, x30, [sp], #144
+    ret
+FN_END mako_evm_u128_div_1e6
+
 /* u64 mako_evm_operator_fee(const EvmL1FeeParams *p, u64 gas, u64 spec_id) -> wei.
- * Pre-Isthmus: 0; Isthmus: (gas * scalar) / 1e6 + const; Jovian+: gas * scalar * 100 + const. */
+ * Pre-Isthmus: 0; Isthmus: sat((gas*scalar)/1e6 + const); Jovian+: sat(gas*scalar*100 + const). */
 FN_BEGIN mako_evm_operator_fee
     cmp     x2, #EVM_SPEC_ISTHMUS
     b.lo    .Lof_zero
@@ -78,22 +104,44 @@ FN_BEGIN mako_evm_operator_fee
     ldr     x4, [x0, #EVM_L1F_OP_CONST]
     cmp     x2, #EVM_SPEC_JOVIAN
     b.hs    .Lof_jovian
-    /* Isthmus: (gas * scalar) / 1_000_000 + const (using 128-bit safe div via U256 or u64). */
+    /* Isthmus: exact 128-bit (gas * scalar) / 1_000_000 + const, saturating to UINT64_MAX. */
     mul     x5, x1, x3
+    umulh   x7, x1, x3
     movz    x6, #0x4240
     movk    x6, #0x000F, lsl #16             // 1_000_000
+    cbnz    x7, .Lof_isthmus_hi
     udiv    x5, x5, x6
     adds    x0, x5, x4
-    mov     x7, #-1
-    csel    x0, x7, x0, cs
+    b.cs    .Lof_sat
+    ret
+.Lof_isthmus_hi:
+    cmp     x7, x6
+    b.hs    .Lof_sat
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    str     x4, [sp, #16]
+    mov     x0, x5
+    mov     x1, x7
+    bl      SYM(mako_evm_u128_div_1e6)
+    ldr     x4, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    adds    x0, x0, x4
+    b.cs    .Lof_sat
     ret
 .Lof_jovian:
+    /* Jovian+: exact saturating gas * scalar * 100 + const. */
     mul     x5, x1, x3
+    umulh   x6, x1, x3
+    cbnz    x6, .Lof_sat
     mov     x6, #100
-    mul     x5, x5, x6
-    adds    x0, x5, x4
-    mov     x7, #-1
-    csel    x0, x7, x0, cs
+    mul     x7, x5, x6
+    umulh   x8, x5, x6
+    cbnz    x8, .Lof_sat
+    adds    x0, x7, x4
+    b.cs    .Lof_sat
+    ret
+.Lof_sat:
+    mov     x0, #-1
     ret
 .Lof_zero:
     mov     x0, #0
@@ -110,9 +158,10 @@ FN_BEGIN mako_evm_l1_fee_scaled_ecotone
     mov     x20, x1                          // out
     /* a=[sp,#32], b=[sp,#64], prod1=[sp,#96], prod2=[sp,#128]? Wait: use 160B! */
     ldr     x2, [x19, #EVM_L1F_BASE_FEE]
-    lsl     x2, x2, #4                       // base_fee * 16
+    lsr     x4, x2, #60                      // top 4 bits of base_fee * 16
+    lsl     x2, x2, #4                       // low 64 bits of base_fee * 16
     ldr     x3, [x19, #EVM_L1F_BASE_SCALAR]
-    stp     x2, xzr, [sp, #32]
+    stp     x2, x4, [sp, #32]
     stp     xzr, xzr, [sp, #48]
     stp     x3, xzr, [sp, #64]
     stp     xzr, xzr, [sp, #80]
@@ -191,9 +240,10 @@ FN_BEGIN mako_evm_l1_data_fee
 
 .Ll1f_bedrock:
     ldr     x5, [x19, #EVM_L1F_OVERHEAD]
-    add     x5, x21, x5                      // data_gas + overhead
+    adds    x5, x21, x5                      // exact 65-bit data_gas + overhead
+    cset    x7, cs
     ldr     x6, [x19, #EVM_L1F_BASE_FEE]
-    stp     x5, xzr, [sp, #48]
+    stp     x5, x7, [sp, #48]
     stp     xzr, xzr, [sp, #64]
     stp     x6, xzr, [sp, #80]
     stp     xzr, xzr, [sp, #96]

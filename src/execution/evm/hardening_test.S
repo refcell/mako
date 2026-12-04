@@ -147,6 +147,10 @@ ht_code_sstore_tx2:
     .byte 0x60,0x00,0x60,0x02,0x55
     .byte 0x00
 
+/* 5D-1. EIP-3651 COINBASE BALANCE test (4 bytes): COINBASE, BALANCE, POP, STOP. */
+ht_code_coinbase_bal:
+    .byte 0x41,0x31,0x50,0x00
+
 /* 2b-3. Self-calling negative-refund propagator / rollbacker (82 bytes):
  *   cd[0]==0 (root): SSTORE(3,0) (+4800), self-CALL(cd=[1]) (reverts -> discard -4800),
  *     if cd[32]!=0: self-CALL(cd=[2]) (commits -> propagate -4800), STOP.
@@ -2928,3 +2932,338 @@ FN_BEGIN mako_test_evm_phase5c_validation_and_modexp
     ldp     x29, x30, [sp], #320
     ret
 FN_END mako_test_evm_phase5c_validation_and_modexp
+
+/* ============================================================================
+ * Phase 5D Round 3 Consensus Audit E2E Regression Tests
+ *   1. Ecotone l1_base_fee*16 top-4-bit precision + Bedrock data_gas+overhead 65-bit carry
+ *   2. Jovian DA footprint saturating multiply
+ *   3. Isthmus 128-bit operator fee division + saturation & Jovian saturating operator fee
+ *   4. Upfront U256 tx gas+value cost overflow rejection (MAKO_ERR_UNDERFLOW)
+ *   5. EIP-3651 COINBASE warming gated on spec >= CANYON (Regolith cold 2600 vs Canyon warm 100)
+ *   6. OP-Stack FailedDeposit (bal+mint < value) for CALL and CREATE: full gas_limit + nonce bump
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5d_round3_audit
+    stp     x29, x30, [sp, #-256]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+
+    /* --- 1. Ecotone l1_base_fee * 16 exact 68-bit & Bedrock 65-bit data_gas + overhead --- */
+    /* l1p=[sp,#48..135], u256_out=[sp,#144..175] */
+    add     x0, sp, #48
+    mov     x1, #EVM_L1F_SIZE
+    bl      SYM(mako_bytes_zero)
+    movz    x2, #0x1000, lsl #48             // 1 << 60
+    str     x2, [sp, #(48 + EVM_L1F_BASE_FEE)]
+    mov     x2, #1
+    str     x2, [sp, #(48 + EVM_L1F_BASE_SCALAR)]
+    add     x0, sp, #48
+    add     x1, sp, #144
+    bl      SYM(mako_evm_l1_fee_scaled_ecotone)
+    ldp     x0, x1, [sp, #144]
+    cbnz    x0, .L5da_fail
+    cmp     x1, #1                           // exact 1 << 64!
+    b.ne    .L5da_fail
+
+    /* Bedrock: data_gas=(1<<63)+100, overhead=(1<<63), base_fee=1_000_000, scalar=1 -> 2^64+100 */
+    add     x0, sp, #48
+    mov     x1, #EVM_L1F_SIZE
+    bl      SYM(mako_bytes_zero)
+    movz    x2, #0x8000, lsl #48             // 1 << 63
+    str     x2, [sp, #(48 + EVM_L1F_OVERHEAD)]
+    movz    x3, #0x4240
+    movk    x3, #0x000F, lsl #16             // 1_000_000
+    str     x3, [sp, #(48 + EVM_L1F_BASE_FEE)]
+    mov     x3, #1
+    str     x3, [sp, #(48 + EVM_L1F_BASE_SCALAR)]
+    add     x0, sp, #48
+    mov     x1, #EVM_SPEC_BEDROCK
+    add     x2, x2, #100                     // (1 << 63) + 100
+    mov     x3, #0                           // not deposit
+    add     x4, sp, #144
+    bl      SYM(mako_evm_l1_data_fee)
+    ldp     x0, x1, [sp, #144]
+    cmp     x0, #100
+    b.ne    .L5da_fail
+    cmp     x1, #1                           // carry preserved!
+    b.ne    .L5da_fail
+
+    /* --- 2. Jovian DA footprint saturating multiply --- */
+    movz    x0, #0x4240
+    movk    x0, #0x000F, lsl #16             // flz = 1_000_000
+    mov     x1, #-1                          // da_scalar = UINT64_MAX
+    bl      SYM(mako_evm_jovian_da_footprint)
+    cmp     x0, #-1
+    b.ne    .L5da_fail
+
+    /* --- 3. Operator fee: Isthmus 128-bit exact, Isthmus sat, Jovian sat --- */
+    add     x0, sp, #48
+    mov     x1, #EVM_L1F_SIZE
+    bl      SYM(mako_bytes_zero)
+    movz    x2, #0x0010, lsl #32             // 1 << 36
+    str     x2, [sp, #(48 + EVM_L1F_OP_SCALAR)]
+    mov     x3, #7
+    str     x3, [sp, #(48 + EVM_L1F_OP_CONST)]
+    add     x0, sp, #48
+    mov     x1, x2                           // gas = 1 << 36 -> prod = 2^72
+    mov     x2, #EVM_SPEC_ISTHMUS
+    bl      SYM(mako_evm_operator_fee)
+    /* Expected: floor(2^72 / 1_000_000) + 7 = 0x0010C6F7A0B5ED94 */
+    movz    x1, #0xED94, lsl #0
+    movk    x1, #0xA0B5, lsl #16
+    movk    x1, #0xC6F7, lsl #32
+    movk    x1, #0x0010, lsl #48
+    cmp     x0, x1
+    b.ne    .L5da_fail
+
+    /* Isthmus saturation: gas=1<<44, scalar=1<<44 -> hi=2^24 >= 1_000_000 -> UINT64_MAX */
+    movz    x2, #0x1000, lsl #32             // 1 << 44
+    str     x2, [sp, #(48 + EVM_L1F_OP_SCALAR)]
+    add     x0, sp, #48
+    mov     x1, x2
+    mov     x2, #EVM_SPEC_ISTHMUS
+    bl      SYM(mako_evm_operator_fee)
+    cmp     x0, #-1
+    b.ne    .L5da_fail
+
+    /* Jovian saturation: gas=1<<60, scalar=100, const=5 -> UINT64_MAX */
+    mov     x2, #100
+    str     x2, [sp, #(48 + EVM_L1F_OP_SCALAR)]
+    add     x0, sp, #48
+    movz    x1, #0x1000, lsl #48             // 1 << 60
+    mov     x2, #EVM_SPEC_JOVIAN
+    bl      SYM(mako_evm_operator_fee)
+    cmp     x0, #-1
+    b.ne    .L5da_fail
+
+    /* --- 4. Upfront U256 tx cost overflow must reject with MAKO_ERR_UNDERFLOW --- */
+    mov     x0, #1
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x19, ht_req)
+    ADD_PAGEOFF(x19, ht_req)
+    mov     x0, x19
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #2
+    str     x0, [x19, #EVM_TXR_TX_TYPE]
+    mov     x0, #EVM_SPEC_AZUL
+    str     x0, [x19, #EVM_TXR_SPEC_ID]
+    add     x0, x19, #EVM_TXR_CALLER
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    add     x0, x19, #EVM_TXR_TO
+    ADR_PAGE(x1, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x1, ht_addr_eoa_sink)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    mov     x0, #-1
+    stp     x0, x0, [x19, #EVM_TXR_VALUE]
+    stp     x0, x0, [x19, #(EVM_TXR_VALUE + 16)] // value = 2^256 - 1!
+    movz    x0, #21000
+    str     x0, [x19, #EVM_TXR_GAS_LIMIT]
+    mov     x0, #10
+    str     x0, [x19, #EVM_TXR_MAX_FEE]
+    mov     x0, #1
+    str     x0, [x19, #EVM_TXR_MAX_PRIO]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x19
+    ADR_PAGE(x2, ht_res)
+    ADD_PAGEOFF(x2, ht_res)
+    bl      SYM(mako_evm_exec_tx)
+    cmp     x0, #MAKO_ERR_UNDERFLOW
+    b.ne    .L5da_fail
+
+    /* --- 5. EIP-3651 COINBASE warming: Regolith cold (23604) vs Canyon warm (21104) --- */
+    mov     x0, #1
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_code_coinbase_bal)
+    ADD_PAGEOFF(x3, ht_code_coinbase_bal)
+    mov     x4, #4
+    bl      ht_seed_acct
+
+    mov     x0, #EVM_SPEC_REGOLITH
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cbnz    x0, .L5da_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_GAS_USED]
+    movz    x1, #23604                       // 21000 + COINBASE(2) + COLD BALANCE(2600) + POP(2)
+    cmp     x0, x1
+    b.ne    .L5da_fail
+
+    mov     x0, #EVM_SPEC_CANYON
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_contract_a)
+    ADD_PAGEOFF(x2, ht_addr_contract_a)
+    mov     x3, #1
+    mov     x4, #0
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cbnz    x0, .L5da_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_GAS_USED]
+    movz    x1, #21104                       // 21000 + COINBASE(2) + WARM BALANCE(100) + POP(2)
+    cmp     x0, x1
+    b.ne    .L5da_fail
+
+    /* --- 6a. OP-Stack FailedDeposit CALL: bal=50 + mint=100 < value=200 -> full gas_limit! --- */
+    mov     x0, #1
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    mov     x1, #50
+    mov     x2, #7
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    ADR_PAGE(x19, ht_req)
+    ADD_PAGEOFF(x19, ht_req)
+    mov     x0, x19
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #EVM_TX_TYPE_DEPOSIT
+    str     x0, [x19, #EVM_TXR_TX_TYPE]
+    mov     x0, #EVM_SPEC_AZUL
+    str     x0, [x19, #EVM_TXR_SPEC_ID]
+    add     x0, x19, #EVM_TXR_CALLER
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    add     x0, x19, #EVM_TXR_TO
+    ADR_PAGE(x1, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x1, ht_addr_eoa_sink)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    mov     x0, #100
+    str     x0, [x19, #EVM_TXR_MINT]
+    mov     x0, #200
+    str     x0, [x19, #EVM_TXR_VALUE]
+    movz    x0, #60000
+    str     x0, [x19, #EVM_TXR_GAS_LIMIT]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x19
+    ADR_PAGE(x2, ht_res)
+    ADD_PAGEOFF(x2, ht_res)
+    bl      SYM(mako_evm_exec_tx)
+    cbnz    x0, .L5da_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_SUCCESS]
+    cbnz    x0, .L5da_fail                   // must fail!
+    ldr     x0, [x9, #EVM_TXO_GAS_USED]
+    movz    x1, #60000
+    cmp     x0, x1
+    b.ne    .L5da_fail                       // consumes FULL gas_limit!
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    bl      ht_find_acct_ptr
+    ldr     x1, [x0, #EVM_AE_BALANCE]
+    cmp     x1, #150                         // mint retained!
+    b.ne    .L5da_fail
+    ldr     x1, [x0, #EVM_AE_NONCE]
+    cmp     x1, #8                           // nonce bumped 7 -> 8!
+    b.ne    .L5da_fail
+
+    /* --- 6b. OP-Stack FailedDeposit CREATE: bal=50 + mint=20 < value=100 -> nonce bumped! --- */
+    mov     x0, #1
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    mov     x1, #50
+    mov     x2, #11
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    mov     x0, x19
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #EVM_TX_TYPE_DEPOSIT
+    str     x0, [x19, #EVM_TXR_TX_TYPE]
+    mov     x0, #EVM_SPEC_AZUL
+    str     x0, [x19, #EVM_TXR_SPEC_ID]
+    mov     x0, #1
+    str     x0, [x19, #EVM_TXR_IS_CREATE]
+    add     x0, x19, #EVM_TXR_CALLER
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    mov     x2, #20
+    bl      SYM(mako_bytes_copy)
+    mov     x0, #20
+    str     x0, [x19, #EVM_TXR_MINT]
+    mov     x0, #100
+    str     x0, [x19, #EVM_TXR_VALUE]
+    movz    x0, #0x3880, lsl #0              // 80000 = 0x13880
+    movk    x0, #0x0001, lsl #16
+    str     x0, [x19, #EVM_TXR_GAS_LIMIT]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x19
+    ADR_PAGE(x2, ht_res)
+    ADD_PAGEOFF(x2, ht_res)
+    bl      SYM(mako_evm_exec_tx)
+    cbnz    x0, .L5da_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_SUCCESS]
+    cbnz    x0, .L5da_fail
+    ldr     x0, [x9, #EVM_TXO_GAS_USED]
+    movz    x1, #0x3880, lsl #0
+    movk    x1, #0x0001, lsl #16
+    cmp     x0, x1
+    b.ne    .L5da_fail                       // consumes FULL 80000 gas_limit!
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    bl      ht_find_acct_ptr
+    ldr     x1, [x0, #EVM_AE_BALANCE]
+    cmp     x1, #70                          // mint retained!
+    b.ne    .L5da_fail
+    ldr     x1, [x0, #EVM_AE_NONCE]
+    cmp     x1, #12                          // CREATE FailedDeposit still bumps nonce 11 -> 12!
+    b.ne    .L5da_fail
+
+    mov     x0, #MAKO_OK
+    b       .L5da_done
+.L5da_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.L5da_done:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #256
+    ret
+FN_END mako_test_evm_phase5d_round3_audit

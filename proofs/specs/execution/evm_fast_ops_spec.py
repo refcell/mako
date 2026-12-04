@@ -1080,6 +1080,7 @@ _FAST_DISPATCH_TARGETS = {
     "mako_evm_fast_env",
     "mako_evm_fast_mcopy_op",
     "mako_evm_fast_arith_hi",
+    "mako_evm_fast_keccak_op",
 }
 
 

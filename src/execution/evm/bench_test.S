@@ -140,6 +140,23 @@ L_eb_v5_loop:
     .byte 0x5B, 0x50, 0x00                   // 0x37: JUMPDEST (done), POP, STOP
 L_eb_v5_loop_end:
 
+/* Workload 5: 500-iter KECCAK256 (64B + empty) mapping-slot loop ending in in-bounds RETURN. */
+L_eb_v6_loop:
+    .byte 0x60, 0x01                         // 0x00: PUSH1 1 (acc)
+    .byte 0x61, 0x01, 0xF4                   // 0x02: PUSH2 500 (i)
+    .byte 0x5B                               // 0x05: JUMPDEST (loop)
+    .byte 0x80, 0x15, 0x60, 0x25, 0x57       // 0x06: DUP1, ISZERO, PUSH1 0x25, JUMPI
+    .byte 0x80, 0x5F, 0x52                   // 0x0B: DUP1, PUSH0, MSTORE (mem[0..32]=i)
+    .byte 0x81, 0x60, 0x20, 0x52             // 0x0E: DUP2, PUSH1 32, MSTORE (mem[32..64]=acc)
+    .byte 0x60, 0x40, 0x5F, 0x20             // 0x12: PUSH1 64, PUSH0, KECCAK256
+    .byte 0x5F, 0x5F, 0x20, 0x18             // 0x16: PUSH0, PUSH0, KECCAK256, XOR
+    .byte 0x90, 0x91, 0x18, 0x90             // 0x1A: acc ^= mix, keep [acc', i]
+    .byte 0x60, 0x01, 0x90, 0x03             // 0x1E: PUSH1 1, SWAP1, SUB
+    .byte 0x60, 0x05, 0x56                   // 0x22: PUSH1 0x05, JUMP
+    .byte 0x5B, 0x50, 0x5F, 0x52             // 0x25: JUMPDEST (done), POP, PUSH0, MSTORE
+    .byte 0x60, 0x20, 0x5F, 0xF3             // 0x29: PUSH1 32, PUSH0, RETURN
+L_eb_v6_loop_end:
+
     .text
 
 /* Helper: L_eb_init_frame(frame=x0, stack=x1, mem=x2, code=x3, clen=x4, gas=x5) */
@@ -267,8 +284,19 @@ L_eb_run_pair:
     b.ne    .Leb_fail
     ldr     x0, [x23, #EVM_F_STATUS]
     cmp     x0, #EVM_STATUS_STOP
+    b.eq    .Leb_st_ok
+    cmp     x0, #EVM_STATUS_RETURN
     b.ne    .Leb_fail
+.Leb_st_ok:
     ldr     x1, [x24, #EVM_F_STATUS]
+    cmp     x0, x1
+    b.ne    .Leb_fail
+    ldr     x0, [x23, #EVM_F_OUT_OFF]
+    ldr     x1, [x24, #EVM_F_OUT_OFF]
+    cmp     x0, x1
+    b.ne    .Leb_fail
+    ldr     x0, [x23, #EVM_F_OUT_LEN]
+    ldr     x1, [x24, #EVM_F_OUT_LEN]
     cmp     x0, x1
     b.ne    .Leb_fail
     ldr     x0, [x23, #EVM_F_GAS_REM]
@@ -362,6 +390,17 @@ FN_BEGIN mako_test_evm_bench_micro
     ADR_PAGE(x0, L_eb_v5_loop)
     ADD_PAGEOFF(x0, L_eb_v5_loop)
     mov     x1, #(L_eb_v5_loop_end - L_eb_v5_loop)
+    movz    x2, #0x8480
+    movk    x2, #0x001E, lsl #16             // 2,000,000 gas
+    movz    x3, #0x86A0
+    movk    x3, #0x0001, lsl #16
+    bl      L_eb_run_pair
+    cbnz    x0, .Lbm_fail
+
+    /* 5. 500-iter v6 KECCAK256 (64B + empty) mapping-slot hash loop + in-bounds RETURN. */
+    ADR_PAGE(x0, L_eb_v6_loop)
+    ADD_PAGEOFF(x0, L_eb_v6_loop)
+    mov     x1, #(L_eb_v6_loop_end - L_eb_v6_loop)
     movz    x2, #0x8480
     movk    x2, #0x001E, lsl #16             // 2,000,000 gas
     movz    x3, #0x86A0

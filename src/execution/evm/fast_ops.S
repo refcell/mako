@@ -817,6 +817,8 @@ FN_BEGIN mako_evm_fast_lo
     b.hi    .Lflo_miss_leaf
     cmp     x1, #0x30
     b.hs    .Lflo_env_call
+    cmp     x1, #0x20
+    b.eq    .Lflo_keccak
     cmp     x1, #0x1E
     b.hi    .Lflo_miss_leaf
     stp     x29, x30, [sp, #-16]!
@@ -883,6 +885,11 @@ FN_BEGIN mako_evm_fast_lo
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
     bl      SYM(mako_evm_fast_env)
+    b       .Lflo_ret
+.Lflo_keccak:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      SYM(mako_evm_fast_keccak_op)
 .Lflo_ret:
     ldp     x29, x30, [sp], #16
     ret

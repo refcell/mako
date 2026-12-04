@@ -383,15 +383,15 @@ FN_BEGIN mako_evm_run
     sub     x20, x20, #1
     ldr     x3, [x19, #EVM_F_PC]
     cmp     x3, x22
-    b.hs    .Lrun_slow
+    b.hs    .Lrun_stop
     mov     x0, x21
     mov     x1, x3
     bl      SYM(mako_evm_fetch_op)
-    cbz     x0, .Lrun_slow                   // STOP (0x00)
+    cbz     x0, .Lrun_stop                   // STOP (0x00)
     mov     x1, x0
     mov     x0, x19
     cmp     x1, #0xA0
-    b.hs    .Lrun_slow
+    b.hs    .Lrun_tail
     cmp     x1, #0x50
     b.hs    .Lrun_f_hi
     bl      SYM(mako_evm_fast_lo)
@@ -400,6 +400,15 @@ FN_BEGIN mako_evm_run
 .Lrun_f_hi:
     bl      SYM(mako_evm_fast_hi)
     cbnz    x0, .Lrun_loop
+    b       .Lrun_slow
+.Lrun_tail:
+    bl      SYM(mako_evm_fast_halt_mem_op)
+    cbnz    x0, .Lrun_ok
+    b       .Lrun_slow
+.Lrun_stop:
+    mov     x0, x19
+    bl      SYM(mako_evm_fast_stop_op)
+    b       .Lrun_ok
 .Lrun_slow:
     mov     x0, x19
     bl      SYM(mako_evm_step)

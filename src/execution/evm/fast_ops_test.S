@@ -466,6 +466,48 @@ L_fo_v5_blobhash:
     .byte 0x00
 L_fo_v5_blobhash_end:
 
+/* Edge case v6-a: KECCAK256 (empty, huge-off empty, 32B in-bounds, unaligned 20B, OOB expand). */
+L_fo_v6_keccak:
+    .byte 0x5F, 0x5F, 0x20                   // KECCAK256(0, 0) -> pure leaf
+    .byte 0x5F, 0x5F, 0x19, 0x20             // KECCAK256(2^256-1, 0) -> pure leaf
+    .byte 0x67, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x5F, 0x52 // MSTORE(0, ...)
+    .byte 0x60, 0x20, 0x5F, 0x20             // KECCAK256(0, 32) -> in-bounds fast path
+    .byte 0x60, 0x14, 0x60, 0x04, 0x20       // KECCAK256(4, 20) -> unaligned in-bounds fast
+    .byte 0x60, 0x20, 0x60, 0x40, 0x20       // KECCAK256(64, 32) -> OOB expansion fallback
+    .byte 0x00
+L_fo_v6_keccak_end:
+
+/* Edge case v6-b: in-bounds RETURN(0, 32). */
+L_fo_v6_ret_in:
+    .byte 0x63, 0xCA, 0xFE, 0xBA, 0xBE, 0x5F, 0x52
+    .byte 0x60, 0x20, 0x5F, 0xF3
+L_fo_v6_ret_in_end:
+
+/* Edge case v6-c: zero-length RETURN with 256-bit off (off=2^256-1, sz=0 -> 0,0). */
+L_fo_v6_ret_zero:
+    .byte 0x5F, 0x5F, 0x19, 0xF3
+L_fo_v6_ret_zero_end:
+
+/* Edge case v6-d: out-of-bounds RETURN(32, 64) triggering memory expansion fallback. */
+L_fo_v6_ret_exp:
+    .byte 0x60, 0x40, 0x60, 0x20, 0xF3
+L_fo_v6_ret_exp_end:
+
+/* Edge case v6-e: in-bounds REVERT(0, 32) & zero-length REVERT. */
+L_fo_v6_rev_in:
+    .byte 0x61, 0xDE, 0xAD, 0x5F, 0x52
+    .byte 0x60, 0x20, 0x5F, 0xFD
+L_fo_v6_rev_in_end:
+
+L_fo_v6_rev_zero:
+    .byte 0x5F, 0x5F, 0xFD
+L_fo_v6_rev_zero_end:
+
+/* Edge case v6-f: implicit end-of-code STOP (no trailing 0x00 byte). */
+L_fo_v6_imp_stop:
+    .byte 0x60, 0x07, 0x60, 0x09, 0x01
+L_fo_v6_imp_stop_end:
+
     .text
 
 /* Helper: L_fo_init_frame(frame=x0, stack=x1, mem=x2, code=x3, clen=x4, gas=x5, spec=x6) */
@@ -613,6 +655,14 @@ L_fo_diff_run:
     b.ne    .Lfdr_fail
     ldr     x0, [x23, #EVM_F_STATUS]
     ldr     x1, [x24, #EVM_F_STATUS]
+    cmp     x0, x1
+    b.ne    .Lfdr_fail
+    ldr     x0, [x23, #EVM_F_OUT_OFF]
+    ldr     x1, [x24, #EVM_F_OUT_OFF]
+    cmp     x0, x1
+    b.ne    .Lfdr_fail
+    ldr     x0, [x23, #EVM_F_OUT_LEN]
+    ldr     x1, [x24, #EVM_F_OUT_LEN]
     cmp     x0, x1
     b.ne    .Lfdr_fail
     ldr     x0, [x23, #EVM_F_GAS_REM]
@@ -1245,3 +1295,95 @@ FN_BEGIN mako_test_evm_fast_path_v5_ops
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_test_evm_fast_path_v5_ops
+
+/* Test: v6 fast-path differential (STOP, implicit STOP, RETURN, REVERT, KECCAK256). */
+FN_BEGIN mako_test_evm_fast_path_v6_ops
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+
+    /* 1. KECCAK256: full gas + tight OOG boundaries (29 gas, 36 gas). */
+    ADR_PAGE(x0, L_fo_v6_keccak)
+    ADD_PAGEOFF(x0, L_fo_v6_keccak)
+    mov     x1, #(L_fo_v6_keccak_end - L_fo_v6_keccak)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+    ADR_PAGE(x0, L_fo_v6_keccak)
+    ADD_PAGEOFF(x0, L_fo_v6_keccak)
+    mov     x1, #(L_fo_v6_keccak_end - L_fo_v6_keccak)
+    mov     x2, #29
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+    ADR_PAGE(x0, L_fo_v6_keccak)
+    ADD_PAGEOFF(x0, L_fo_v6_keccak)
+    mov     x1, #(L_fo_v6_keccak_end - L_fo_v6_keccak)
+    mov     x2, #115
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+
+    /* 2. RETURN: in-bounds, zero-size huge-off, OOB memory expansion, OOG on expansion. */
+    ADR_PAGE(x0, L_fo_v6_ret_in)
+    ADD_PAGEOFF(x0, L_fo_v6_ret_in)
+    mov     x1, #(L_fo_v6_ret_in_end - L_fo_v6_ret_in)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+    ADR_PAGE(x0, L_fo_v6_ret_zero)
+    ADD_PAGEOFF(x0, L_fo_v6_ret_zero)
+    mov     x1, #(L_fo_v6_ret_zero_end - L_fo_v6_ret_zero)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+    ADR_PAGE(x0, L_fo_v6_ret_exp)
+    ADD_PAGEOFF(x0, L_fo_v6_ret_exp)
+    mov     x1, #(L_fo_v6_ret_exp_end - L_fo_v6_ret_exp)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+    ADR_PAGE(x0, L_fo_v6_ret_exp)
+    ADD_PAGEOFF(x0, L_fo_v6_ret_exp)
+    mov     x1, #(L_fo_v6_ret_exp_end - L_fo_v6_ret_exp)
+    mov     x2, #8
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+
+    /* 3. REVERT: in-bounds and zero-length. */
+    ADR_PAGE(x0, L_fo_v6_rev_in)
+    ADD_PAGEOFF(x0, L_fo_v6_rev_in)
+    mov     x1, #(L_fo_v6_rev_in_end - L_fo_v6_rev_in)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+    ADR_PAGE(x0, L_fo_v6_rev_zero)
+    ADD_PAGEOFF(x0, L_fo_v6_rev_zero)
+    mov     x1, #(L_fo_v6_rev_zero_end - L_fo_v6_rev_zero)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+
+    /* 4. Implicit end-of-code STOP. */
+    ADR_PAGE(x0, L_fo_v6_imp_stop)
+    ADD_PAGEOFF(x0, L_fo_v6_imp_stop)
+    mov     x1, #(L_fo_v6_imp_stop_end - L_fo_v6_imp_stop)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv6_fail
+
+    mov     x0, #0
+    b       .Lfv6_done
+.Lfv6_fail:
+    mov     x0, #1
+.Lfv6_done:
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END mako_test_evm_fast_path_v6_ops

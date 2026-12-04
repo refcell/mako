@@ -398,6 +398,16 @@ def _etx_call_handler(
         check_mem_access(st, st.regs[3], EVM_CRES_SIZE, True, obligations, f"dt_o_0x{st.pc:x}")
         clobber_caller_saved(st, tag)
         return
+    if target == "mako_evm_call_res_fail":
+        check_mem_access(st, st.regs[0], EVM_CRES_SIZE, True, obligations, f"crf_0x{st.pc:x}")
+        clobber_caller_saved(st, tag)
+        return
+    if target == "mako_evm_tx_deposit_preflight":
+        check_mem_access(st, st.regs[0], EVM_STATE_SIZE, True, obligations, f"dp_s_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], EVM_TXR_SIZE, False, obligations, f"dp_r_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], EVM_CRES_SIZE, True, obligations, f"dp_o_0x{st.pc:x}")
+        clobber_caller_saved(st, tag)
+        return
     if target == "mako_evm_log_accrue_bloom":
         check_mem_access(st, st.regs[0], 256, True, obligations, f"lb_b_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], EVM_LE_SIZE, False, obligations, f"lb_l_0x{st.pc:x}")
@@ -1096,6 +1106,36 @@ register_spec(ProofSpec(
         (st.regs[2], bv64(EVM_TXP_SIZE)),
         (st.regs[3], bv64(8)),
     ]),
+    call_handler=_etx_call_handler,
+))
+
+
+def _setup_deposit_preflight(st: SymState) -> None:
+    ap = z3.BitVec("dp_ap", 64)
+    al = z3.BitVec("dp_al", 64)
+    st.sym_addrs.update({"ap": ap, "al": al})
+    st.mem = st.mem.store(st.regs[0] + bv64(EVM_ST_ACCTS_PTR), ap, 8)
+    st.mem = st.mem.store(st.regs[0] + bv64(EVM_ST_ACCTS_LEN), al, 8)
+    st.regions.extend([
+        MemRegion("state", st.regs[0], bv64(EVM_STATE_SIZE), writable=True),
+        MemRegion("accts", ap, al << bv64(7), writable=False),
+        MemRegion("req", st.regs[1], bv64(EVM_TXR_SIZE), writable=False),
+        MemRegion("cres", st.regs[3], bv64(EVM_CRES_SIZE), writable=True),
+    ])
+
+
+register_spec(ProofSpec(
+    name="mako_evm_tx_deposit_preflight",
+    setup=_setup_deposit_preflight,
+    precond=lambda st: z3.And(
+        z3.ULE(st.sym_addrs["al"], bv64(1024)),
+        _pairwise_disjoint([
+            (st.regs[0], bv64(EVM_STATE_SIZE)),
+            (st.sym_addrs["ap"], st.sym_addrs["al"] << bv64(7)),
+            (st.regs[1], bv64(EVM_TXR_SIZE)),
+            (st.regs[3], bv64(EVM_CRES_SIZE)),
+        ]),
+    ),
     call_handler=_etx_call_handler,
 ))
 

@@ -73,26 +73,13 @@ register_spec(ProofSpec(
 ))
 
 
-# --- 3. mako_evm_operator_fee ---
-
-register_spec(ProofSpec(
-    name="mako_evm_operator_fee",
-    setup=lambda st: st.regions.append(
-        MemRegion("p", st.regs[0], bv64(EVM_L1F_SIZE), writable=False)
-    ),
-    postcond=lambda e, r: z3.And(
-        z3.Implies(z3.ULT(e.regs[2], bv64(7)), r.regs[0] == bv64(0)),
-        r.mem.eq_mem(e.mem),
-    ),
-))
-
-
-# --- Shared call handler ---
+# --- 3. mako_evm_u128_div_1e6 & mako_evm_operator_fee ---
 
 def _txe_call_handler(
     st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
 ) -> None:
-    if target in ("mako_evm_fjord_est_size_scaled", "mako_evm_operator_fee"):
+    if target in ("mako_evm_fjord_est_size_scaled", "mako_evm_operator_fee",
+                  "mako_evm_u128_div_1e6"):
         clobber_caller_saved(st, f"fop_{st.steps}")
         return
     if target == "mako_evm_gas_effective_refund":
@@ -125,6 +112,24 @@ def _txe_call_handler(
         clobber_caller_saved(st, f"bl_{st.steps}")
         return
     raise AssertionError(f"unexpected call target {target}")
+
+
+register_spec(ProofSpec(
+    name="mako_evm_u128_div_1e6",
+    call_handler=_txe_call_handler,
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_operator_fee",
+    setup=lambda st: st.regions.append(
+        MemRegion("p", st.regs[0], bv64(EVM_L1F_SIZE), writable=False)
+    ),
+    call_handler=_txe_call_handler,
+    postcond=lambda e, r: z3.Implies(
+        z3.ULT(e.regs[2], bv64(7)),
+        z3.And(r.regs[0] == bv64(0), r.mem.eq_mem(e.mem)),
+    ),
+))
 
 
 # --- 4..8. jovian_da_footprint, l1_fee_scaled_ecotone, l1_data_fee, tx_settle, log_accrue_bloom ---
