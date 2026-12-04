@@ -827,7 +827,10 @@ def _ch_cmd_sub(
     if target in ("mako_node_build_rollup_cfg", "mako_io_clock_ns", "mako_proof_output_root_v0"):
         clobber_caller_saved(st, f"hlp_{st.steps}")
         return
-    if target in ("mako_node_boot_el", "mako_cnode_init", "mako_throttle_validate"):
+    if target in (
+        "mako_node_boot_el", "mako_cnode_init", "mako_throttle_validate",
+        "mako_replay_cli_run_static",
+    ):
         clobber_caller_saved(st, f"init_{st.steps}")
         st.regs[0] = _ret_err_or_ok(st, "init_rc")
         return

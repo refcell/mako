@@ -1107,6 +1107,10 @@ FN_BEGIN mako_cmd_replay
     mov     x2, x23
     bl      SYM(mako_node_boot_el)
     cbnz    x0, .Lcr_ret
+    mov     x0, x20
+    mov     x1, x19
+    bl      SYM(mako_replay_cli_run_static)
+    cbnz    x0, .Lcr_inv
     mov     x0, x22
     ldr     x1, [x23, #GEN_GAS_LIMIT]
     ADR_PAGE(x2, SYM(mako_cli_s_k_gen))
