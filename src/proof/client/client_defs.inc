@@ -156,4 +156,40 @@
 #define EXEC_HDR_MIN_RLP      64
 #define EXEC_HDR_MAX_RLP      4096
 
+/* MakoL2Provider (64 bytes): stateless oracle-backed L2 chain provider (base-proof parity).
+ *  [0..31]  l2_head[32]   (initial agreed L2 safe head block hash)
+ *  [32]     store         (const MakoWitnessStore *)
+ *  [40]     cursor        (const MakoPipelineCursor *, nullable)
+ *  [48]     isthmus_ts    (u64: EIP-2935 HistoryStorage activation timestamp)
+ *  [56]     max_walk      (u64: 1..L2P_MAX_WALK linear ancestor bound) */
+#define L2P_SIZE              64
+#define L2P_L2_HEAD           0
+#define L2P_STORE             32
+#define L2P_CURSOR            40
+#define L2P_ISTHMUS_TS        48
+#define L2P_MAX_WALK_OFF      56
+#define L2P_MAX_WALK          64
+
+/* MakoL2SysCfg (64 bytes): decoded L1BlockInfo system-config fields from L2 block tx 0.
+ *  [0..19]  batcher_addr[20]
+ *  [20..23] pad[4]
+ *  [24]     l1_origin_num (u64)
+ *  [32]     l1_origin_ts  (u64)
+ *  [40]     gas_limit     (u64)
+ *  [48]     base_fee_scalar (u64)
+ *  [56]     blob_base_fee_scalar (u64) */
+#define L2SC_SIZE             64
+#define L2SC_BATCHER_ADDR     0
+#define L2SC_L1_NUM           24
+#define L2SC_L1_TS            32
+#define L2SC_GAS_LIMIT        40
+#define L2SC_BASE_SCALAR      48
+#define L2SC_BLOB_SCALAR      56
+
+/* L1BlockInfo deposit calldata sizes (Bedrock / Ecotone / Isthmus / Jovian). */
+#define L2P_L1INFO_BED_LEN    260
+#define L2P_L1INFO_ECO_LEN    164
+#define L2P_L1INFO_IST_LEN    176
+#define L2P_L1INFO_JOV_LEN    178
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
