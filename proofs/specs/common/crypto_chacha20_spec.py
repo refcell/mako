@@ -233,6 +233,19 @@ def _cc_flow_handler(
         check_mem_access(st, st.regs[3], 12, False, obligations, f"cc_bn_0x{st.pc:x}")
         clobber_caller_saved(st, f"cc_b_{st.steps}")
         return
+    if target == "mako_chacha20_block_neon":
+        check_mem_access(st, st.regs[0], 64, True, obligations, f"cc_bno_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 32, False, obligations, f"cc_bnk_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 12, False, obligations, f"cc_bnn_0x{st.pc:x}")
+        clobber_caller_saved(st, f"cc_bn_{st.steps}")
+        return
+    if target == "mako_chacha20_x4_xor_256":
+        check_mem_access(st, st.regs[0], 256, True, obligations, f"cc_x4o_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 256, False, obligations, f"cc_x4i_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 32, False, obligations, f"cc_x4k_0x{st.pc:x}")
+        check_mem_access(st, st.regs[4], 12, False, obligations, f"cc_x4n_0x{st.pc:x}")
+        clobber_caller_saved(st, f"cc_x4_{st.steps}")
+        return
     if target == "mako_chacha20_xor":
         _check_sym_access(st, st.regs[0], st.regs[2], True, obligations, f"cc_xo_0x{st.pc:x}")
         _check_sym_access(st, st.regs[1], st.regs[2], False, obligations, f"cc_xi_0x{st.pc:x}")
@@ -299,7 +312,7 @@ def _setup_cc_block(st: SymState) -> None:
 
 
 register_spec(ProofSpec(
-    name="mako_chacha20_block",
+    name="mako_chacha20_block_scalar",
     stack_limit=224,
     setup=_setup_cc_block,
     call_handler=_cc_flow_handler,
@@ -333,6 +346,13 @@ register_spec(ProofSpec(
 ))
 
 
+register_spec(ProofSpec(
+    name="mako_chacha20_block",
+    setup=_setup_cc_block,
+    call_handler=_cc_flow_handler,
+))
+
+
 def _setup_cc_xor(st: SymState) -> None:
     st.regions.extend([
         MemRegion("out", st.regs[0], st.regs[2], writable=True),
@@ -362,6 +382,17 @@ register_spec(ProofSpec(
     setup=_setup_cc_xor,
     call_handler=_cc_flow_handler,
     loops=(
+        LoopInvariant(
+            label=".Lcc_xor_loop4",
+            invariant=_inv_cc_xor,
+            variant=lambda e, st: st.regs[21],
+            havoc_regs=(
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+                19, 20, 21, 22, 23, 24, 25, 26,
+            ),
+            havoc_mem=True,
+            havoc_sp=True,
+        ),
         LoopInvariant(
             label=".Lcc_xor_loop",
             invariant=_inv_cc_xor,

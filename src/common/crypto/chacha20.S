@@ -172,9 +172,9 @@ FN_BEGIN mako_chacha20_double_round
     ret
 FN_END mako_chacha20_double_round
 
-/* void mako_chacha20_block(u8 out64[64], const u8 key32[32], u32 ctr,
- *                          const u8 nonce12[12]). */
-FN_BEGIN mako_chacha20_block
+/* void mako_chacha20_block_scalar(u8 out64[64], const u8 key32[32], u32 ctr,
+ *                                 const u8 nonce12[12]). Scalar reference path. */
+FN_BEGIN mako_chacha20_block_scalar
     stp     x29, x30, [sp, #-160]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -233,6 +233,12 @@ FN_BEGIN mako_chacha20_block
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #160
     ret
+FN_END mako_chacha20_block_scalar
+
+/* void mako_chacha20_block(u8 out64[64], const u8 key32[32], u32 ctr,
+ *                          const u8 nonce12[12]). Dispatches to 1-block NEON fast path. */
+FN_BEGIN mako_chacha20_block
+    b       SYM(mako_chacha20_block_neon)
 FN_END mako_chacha20_block
 
 /* void mako_chacha20_xor(u8 *out, const u8 *in, u64 len, const u8 key32[32],
@@ -251,6 +257,21 @@ FN_BEGIN mako_chacha20_xor
     mov     x22, x3
     mov     w23, w4
     mov     x24, x5
+
+.Lcc_xor_loop4:
+    cmp     x21, #256
+    b.lo    .Lcc_xor_loop
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x22
+    mov     w3, w23
+    mov     x4, x24
+    bl      SYM(mako_chacha20_x4_xor_256)
+    add     x19, x19, #256
+    add     x20, x20, #256
+    sub     x21, x21, #256
+    add     w23, w23, #4
+    b       .Lcc_xor_loop4
 
 .Lcc_xor_loop:
     cbz     x21, .Lcc_xor_done
