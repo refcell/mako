@@ -434,6 +434,151 @@ FN_BEGIN mako_ed25519_scalar_mul_base
     ret
 FN_END mako_ed25519_scalar_mul_base
 
+/* void mako_ed25519_point_neg(EdExt *dst, const EdExt *P)
+ * Twisted Edwards negation: -(X:Y:Z:T) = (-X:Y:Z:-T). Alias-safe.
+ */
+FN_BEGIN mako_ed25519_point_neg
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0
+    mov     x20, x1
+    bl      SYM(mako_fe25519_neg)
+    ldp     x2, x3, [x20, #32]
+    ldp     x4, x5, [x20, #48]
+    stp     x2, x3, [x19, #32]
+    stp     x4, x5, [x19, #48]
+    ldp     x2, x3, [x20, #64]
+    ldp     x4, x5, [x20, #80]
+    stp     x2, x3, [x19, #64]
+    stp     x4, x5, [x19, #80]
+    add     x0, x19, #96
+    add     x1, x20, #96
+    bl      SYM(mako_fe25519_neg)
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    ret
+FN_END mako_ed25519_point_neg
+
+/* void mako_ed25519_shamir_precomp(EdExt tbl[16], const EdExt *P1, const EdExt *P2)
+ * Precomputes tbl[4*b + a] = [a]P1 + [b]P2 for all a, b in {0..3}.
+ */
+FN_BEGIN mako_ed25519_shamir_precomp
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    bl      SYM(mako_ed25519_point_identity)
+    add     x0, x19, #128               /* T[1] = P1 */
+    mov     x1, x20
+    mov     x2, #1
+    bl      SYM(mako_ed25519_point_cmov)
+    add     x0, x19, #256               /* T[2] = 2*P1 */
+    add     x1, x19, #128
+    bl      SYM(mako_ed25519_point_double)
+    add     x0, x19, #384               /* T[3] = 3*P1 */
+    add     x1, x19, #256
+    add     x2, x19, #128
+    bl      SYM(mako_ed25519_point_add)
+    add     x0, x19, #512               /* T[4] = P2 */
+    mov     x1, x21
+    mov     x2, #1
+    bl      SYM(mako_ed25519_point_cmov)
+    add     x0, x19, #1024              /* T[8] = 2*P2 */
+    add     x1, x19, #512
+    bl      SYM(mako_ed25519_point_double)
+    add     x0, x19, #1536              /* T[12] = 3*P2 */
+    add     x1, x19, #1024
+    add     x2, x19, #512
+    bl      SYM(mako_ed25519_point_add)
+    mov     x22, #5
+.Led_shp_loop:
+    tst     x22, #3
+    b.eq    .Led_shp_next
+    add     x0, x19, x22, lsl #7
+    and     x3, x22, #12
+    add     x1, x19, x3, lsl #7
+    and     x4, x22, #3
+    add     x2, x19, x4, lsl #7
+    bl      SYM(mako_ed25519_point_add)
+.Led_shp_next:
+    add     x22, x22, #1
+    cmp     x22, #16
+    b.lo    .Led_shp_loop
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_ed25519_shamir_precomp
+
+/* void mako_ed25519_shamir_mul(EdExt *dst, const U256 *u1, const EdExt *P1,
+ *                              const U256 *u2, const EdExt *P2)
+ * 2-bit windowed Shamir double-scalar multiplication: dst = [u1]P1 + [u2]P2 (public verify).
+ * Stack (2272B): u1_cp(+32, 32B), u2_cp(+64, 32B), acc(+96, 128B), tbl[16](+224, 2048B).
+ */
+FN_BEGIN mako_ed25519_shamir_mul
+    sub     sp, sp, #2272
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0
+    ldp     x5, x6, [x1, #0]
+    ldp     x7, x8, [x1, #16]
+    stp     x5, x6, [sp, #32]
+    stp     x7, x8, [sp, #48]
+    ldp     x5, x6, [x3, #0]
+    ldp     x7, x8, [x3, #16]
+    stp     x5, x6, [sp, #64]
+    stp     x7, x8, [sp, #80]
+    add     x0, sp, #224
+    mov     x1, x2
+    mov     x2, x4
+    bl      SYM(mako_ed25519_shamir_precomp)
+    add     x0, sp, #96
+    bl      SYM(mako_ed25519_point_identity)
+    mov     x20, #128
+.Led_sh_loop:
+    cbz     x20, .Led_sh_done
+    sub     x20, x20, #1
+    add     x0, sp, #96
+    add     x1, sp, #96
+    bl      SYM(mako_ed25519_point_double)
+    add     x0, sp, #96
+    add     x1, sp, #96
+    bl      SYM(mako_ed25519_point_double)
+    lsl     x3, x20, #1
+    lsr     x4, x3, #6
+    and     x5, x3, #63
+    add     x6, sp, #32
+    ldr     x7, [x6, x4, lsl #3]
+    lsr     x7, x7, x5
+    and     x7, x7, #3
+    add     x6, sp, #64
+    ldr     x8, [x6, x4, lsl #3]
+    lsr     x8, x8, x5
+    and     x8, x8, #3
+    orr     x7, x7, x8, lsl #2
+    cbz     x7, .Led_sh_loop
+    add     x2, sp, #224
+    add     x2, x2, x7, lsl #7
+    add     x0, sp, #96
+    add     x1, sp, #96
+    bl      SYM(mako_ed25519_point_add)
+    b       .Led_sh_loop
+.Led_sh_done:
+    mov     x0, x19
+    add     x1, sp, #96
+    mov     x2, #1
+    bl      SYM(mako_ed25519_point_cmov)
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #2272
+    ret
+FN_END mako_ed25519_shamir_mul
+
 /* u64 mako_ed25519_point_eq(const EdExt *P, const EdExt *Q)
  * Projective equality: returns 1 iff P.X*Q.Z == Q.X*P.Z and P.Y*Q.Z == Q.Y*P.Z (mod p).
  */
@@ -856,18 +1001,17 @@ FN_BEGIN mako_ed25519_verify
     add     x0, sp, #512                /* k = sc_reduce512(kh) */
     add     x1, sp, #512
     bl      SYM(mako_ed25519_sc_reduce512)
-    add     x0, sp, #48                 /* A = [k]A */
-    add     x1, sp, #512
-    add     x2, sp, #48
-    bl      SYM(mako_ed25519_scalar_mul)
-    add     x0, sp, #176                /* R = R + [k]A */
-    add     x1, sp, #176
-    add     x2, sp, #48
-    bl      SYM(mako_ed25519_point_add)
-    add     x0, sp, #48                 /* LHS = [S]B */
+    add     x0, sp, #48                 /* A = -A */
+    add     x1, sp, #48
+    bl      SYM(mako_ed25519_point_neg)
+    add     x0, sp, #304                /* Q = [S]B + [k](-A) */
     add     x1, x20, #32
-    bl      SYM(mako_ed25519_scalar_mul_base)
-    add     x0, sp, #48                 /* check LHS == RHS */
+    ADR_PAGE(x2, .Led_base)
+    ADD_PAGEOFF(x2, .Led_base)
+    add     x3, sp, #512
+    add     x4, sp, #48
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #304                /* check Q == R */
     add     x1, sp, #176
     bl      SYM(mako_ed25519_point_eq)
     cbz     x0, .Led_ver_fail

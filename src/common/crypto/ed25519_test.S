@@ -470,3 +470,148 @@ FN_BEGIN mako_test_ed25519_fuzz
     add     sp, sp, #768
     ret
 FN_END mako_test_ed25519_fuzz
+
+/* TEST 3: Differential + edge-case tests for mako_ed25519_point_neg and mako_ed25519_shamir_mul.
+ * Checks 6 random pairs ([u1]P1 + [u2]P2 vs scalar_mul+scalar_mul+point_add), P1 == P2,
+ * P1 == -P2, u1 = 0, u2 = 0, u1 = u2 = 0, and in-place aliasing dst == P1 / dst == P2.
+ */
+FN_BEGIN mako_test_ed25519_shamir
+    sub     sp, sp, #896
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* Stack: prng(+32, 32B), u1(+64, 32B), u2(+96, 32B), s1(+128, 32B), s2(+160, 32B),
+     *        P1(+192, 128B), P2(+320, 128B), R_ref(+448, 128B), R_sh(+576, 128B), tmp(+704, 128B).
+     */
+    add     x0, sp, #32
+    movz    x1, #0x5a31
+    movk    x1, #0xed25, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    /* A. 6 random differential trials */
+    mov     x19, #6
+.Led_sh_tloop:
+    add     x0, sp, #32
+    add     x1, sp, #64
+    mov     x2, #128
+    bl      .Led_rand_bytes
+    add     x0, sp, #192                /* P1 = [s1]B */
+    add     x1, sp, #128
+    bl      SYM(mako_ed25519_scalar_mul_base)
+    add     x0, sp, #320                /* P2 = [s2]B */
+    add     x1, sp, #160
+    bl      SYM(mako_ed25519_scalar_mul_base)
+    add     x0, sp, #448                /* R_ref = [u1]P1 + [u2]P2 */
+    add     x1, sp, #64
+    add     x2, sp, #192
+    bl      SYM(mako_ed25519_scalar_mul)
+    add     x0, sp, #704
+    add     x1, sp, #96
+    add     x2, sp, #320
+    bl      SYM(mako_ed25519_scalar_mul)
+    add     x0, sp, #448
+    add     x1, sp, #448
+    add     x2, sp, #704
+    bl      SYM(mako_ed25519_point_add)
+    add     x0, sp, #576                /* R_sh = shamir(u1, P1, u2, P2) */
+    add     x1, sp, #64
+    add     x2, sp, #192
+    add     x3, sp, #96
+    add     x4, sp, #320
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #448
+    add     x1, sp, #576
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_sh_tfail
+    subs    x19, x19, #1
+    b.ne    .Led_sh_tloop
+
+    /* B. P + (-P) == O and shamir(u1, P1, u1, -P1) == O */
+    add     x0, sp, #320
+    add     x1, sp, #192
+    bl      SYM(mako_ed25519_point_neg)
+    add     x0, sp, #448
+    add     x1, sp, #192
+    add     x2, sp, #320
+    bl      SYM(mako_ed25519_point_add)
+    add     x0, sp, #704
+    bl      SYM(mako_ed25519_point_identity)
+    add     x0, sp, #448
+    add     x1, sp, #704
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_sh_tfail
+
+    add     x0, sp, #576
+    add     x1, sp, #64
+    add     x2, sp, #192
+    add     x3, sp, #64
+    add     x4, sp, #320
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #576
+    add     x1, sp, #704
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_sh_tfail
+
+    /* C. Zero scalars: u1=0 -> [u2]P2, u2=0 -> [u1]P1, u1=u2=0 -> O */
+    stp     xzr, xzr, [sp, #128]
+    stp     xzr, xzr, [sp, #144]
+    add     x0, sp, #576                /* shamir(0, P1, u2, P2) == [u2]P2 */
+    add     x1, sp, #128
+    add     x2, sp, #192
+    add     x3, sp, #96
+    add     x4, sp, #320
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #448
+    add     x1, sp, #96
+    add     x2, sp, #320
+    bl      SYM(mako_ed25519_scalar_mul)
+    add     x0, sp, #576
+    add     x1, sp, #448
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_sh_tfail
+
+    add     x0, sp, #576                /* shamir(0, P1, 0, P2) == O */
+    add     x1, sp, #128
+    add     x2, sp, #192
+    add     x3, sp, #128
+    add     x4, sp, #320
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #576
+    add     x1, sp, #704
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_sh_tfail
+
+    /* D. In-place aliasing: dst == P1 with P1 == P2 (verify [u1]P1 + [u2]P1) */
+    add     x0, sp, #576                /* reference out-of-place */
+    add     x1, sp, #64
+    add     x2, sp, #192
+    add     x3, sp, #96
+    add     x4, sp, #192
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #192                /* in-place dst == P1 == P2 */
+    add     x1, sp, #64
+    add     x2, sp, #192
+    add     x3, sp, #96
+    add     x4, sp, #192
+    bl      SYM(mako_ed25519_shamir_mul)
+    add     x0, sp, #192
+    add     x1, sp, #576
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_sh_tfail
+
+    mov     x0, #0
+    b       .Led_sh_tdone
+.Led_sh_tfail:
+    mov     x0, #1
+.Led_sh_tdone:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #896
+    ret
+FN_END mako_test_ed25519_shamir

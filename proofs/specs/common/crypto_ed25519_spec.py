@@ -1,6 +1,6 @@
 """Formal verification specifications for Ed25519 (RFC 8032) in ed25519.S.
 
-Covers all 17 compiled functions:
+Covers all 20 compiled functions:
   - mako_ed25519_sc_is_canonical     (exact s < L)
   - mako_ed25519_sc_reduce512        (exact 512-iter constant-time reduction mod L, termination)
   - mako_ed25519_sc_muladd           (exact (a*b + c) mod L + stack zeroization)
@@ -10,6 +10,9 @@ Covers all 17 compiled functions:
   - mako_ed25519_point_add           (exact RFC 8032 complete add-2008-hwcd-3 + zeroization)
   - mako_ed25519_scalar_mul          (256-iter constant-time scalar mul + termination + zeroization)
   - mako_ed25519_scalar_mul_base     (exact [s]B delegation to scalar_mul)
+  - mako_ed25519_point_neg           (exact -(X:Y:Z:T) = (-X:Y:Z:-T), alias-safe)
+  - mako_ed25519_shamir_precomp      (exact 16-entry [a]P1+[b]P2 table bounds & termination)
+  - mako_ed25519_shamir_mul          (2-bit Shamir [u1]P1+[u2]P2 bounds & termination)
   - mako_ed25519_point_eq            (exact projective equality X1*Z2==X2*Z1 && Y1*Z2==Y2*Z1)
   - mako_ed25519_point_encode        (exact RFC 8032 sec. 5.1.2 y | ((x&1)<<255) + zeroization)
   - mako_ed25519_point_decode_check  (exact v*x^2 - u == 0 check)
@@ -96,6 +99,18 @@ _UF_SMULB_X = z3.Function("ed_smulb_x", BV256, BV256)
 _UF_SMULB_Y = z3.Function("ed_smulb_y", BV256, BV256)
 _UF_SMULB_Z = z3.Function("ed_smulb_z", BV256, BV256)
 _UF_SMULB_T = z3.Function("ed_smulb_t", BV256, BV256)
+_UF_SHAMIR_X = z3.Function(
+    "ed_shamir_x", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256
+)
+_UF_SHAMIR_Y = z3.Function(
+    "ed_shamir_y", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256
+)
+_UF_SHAMIR_Z = z3.Function(
+    "ed_shamir_z", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256
+)
+_UF_SHAMIR_T = z3.Function(
+    "ed_shamir_t", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256
+)
 _UF_PADD_X = z3.Function("ed_padd_x", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256)
 _UF_PADD_Y = z3.Function("ed_padd_y", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256)
 _UF_PADD_Z = z3.Function("ed_padd_z", BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256, BV256)
@@ -307,6 +322,29 @@ def _ed_call_handler(st: SymState, target: str, obligations: list) -> None:
         st.mem = _store_pt(st.mem, d, out)
         clobber_caller_saved(st, f"smulb_{st.steps}")
         return
+    if target == "mako_ed25519_point_neg":
+        d, p = st.regs[0], st.regs[1]
+        check_mem_access(st, d, 128, True, obligations, f"pneg_d_{st.steps}")
+        check_mem_access(st, p, 128, False, obligations, f"pneg_p_{st.steps}")
+        px, py, pz, pt = _load_pt(st.mem, p)
+        st.mem = _store_pt(st.mem, d, (_UF_FE_NEG(px), py, pz, _UF_FE_NEG(pt)))
+        clobber_caller_saved(st, f"pneg_{st.steps}")
+        return
+    if target == "mako_ed25519_shamir_mul":
+        d, u1, p1, u2, p2 = st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[4]
+        check_mem_access(st, d, 128, True, obligations, f"sh_d_{st.steps}")
+        check_mem_access(st, u1, 32, False, obligations, f"sh_u1_{st.steps}")
+        check_mem_access(st, p1, 128, False, obligations, f"sh_p1_{st.steps}")
+        check_mem_access(st, u2, 32, False, obligations, f"sh_u2_{st.steps}")
+        check_mem_access(st, p2, 128, False, obligations, f"sh_p2_{st.steps}")
+        u1v, u2v = _load_u256(st.mem, u1), _load_u256(st.mem, u2)
+        p1t, p2t = _load_pt(st.mem, p1), _load_pt(st.mem, p2)
+        args = (u1v, *p1t, u2v, *p2t)
+        out = (_UF_SHAMIR_X(*args), _UF_SHAMIR_Y(*args),
+               _UF_SHAMIR_Z(*args), _UF_SHAMIR_T(*args))
+        st.mem = _store_pt(st.mem, d, out)
+        clobber_caller_saved(st, f"sh_{st.steps}")
+        return
     if target == "mako_ed25519_point_add":
         d, p, q = st.regs[0], st.regs[1], st.regs[2]
         check_mem_access(st, d, 128, True, obligations, f"padd_d_{st.steps}")
@@ -431,6 +469,10 @@ def _smul_loop_call_handler(st: SymState, target: str, obligations: list) -> Non
     elif target == "mako_ed25519_point_cmov":
         check_mem_access(st, st.regs[0], 128, True, obligations, f"cmov_d_{st.steps}")
         check_mem_access(st, st.regs[1], 128, False, obligations, f"cmov_s_{st.steps}")
+    elif target == "mako_ed25519_shamir_precomp":
+        check_mem_access(st, st.regs[0], 2048, True, obligations, f"shp_t_{st.steps}")
+        check_mem_access(st, st.regs[1], 128, False, obligations, f"shp_p1_{st.steps}")
+        check_mem_access(st, st.regs[2], 128, False, obligations, f"shp_p2_{st.steps}")
     elif target == "mako_sha256_zero_bytes":
         nv = z3.simplify(st.regs[1])
         assert isinstance(nv, z3.BitVecNumRef)
@@ -785,6 +827,135 @@ register_spec(ProofSpec(
 
 
 # ---------------------------------------------------------------------------
+# 9b. mako_ed25519_point_neg
+# ---------------------------------------------------------------------------
+def _setup_pt_neg(st: SymState) -> None:
+    d, p = st.regs[0], st.regs[1]
+    stack_lo = st.stack_top - bv64(st.stack_limit)
+    st.regions.extend([
+        MemRegion("dst", d, bv64(128), writable=True),
+        MemRegion("P", p, bv64(128), writable=False),
+    ])
+    st.path_conds.extend([
+        _disjoint(d, bv64(128), stack_lo, bv64(st.stack_limit)),
+        _disjoint(p, bv64(128), stack_lo, bv64(st.stack_limit)),
+        _disjoint_or_eq(d, bv64(128), p, bv64(128)),
+    ])
+
+
+def _post_pt_neg(e: SymState, r: SymState) -> z3.BoolRef:
+    px, py, pz, pt = _load_pt(e.mem, e.regs[1])
+    out = _load_pt(r.mem, e.regs[0])
+    return z3.And(
+        out[0] == _UF_FE_NEG(px),
+        out[1] == py,
+        out[2] == pz,
+        out[3] == _UF_FE_NEG(pt),
+    )
+
+
+register_spec(ProofSpec(
+    name="mako_ed25519_point_neg",
+    setup=_setup_pt_neg,
+    call_handler=_ed_call_handler,
+    postcond=_post_pt_neg,
+))
+
+
+# ---------------------------------------------------------------------------
+# 9c. mako_ed25519_shamir_precomp
+# ---------------------------------------------------------------------------
+def _setup_shamir_precomp(st: SymState) -> None:
+    tbl, p1, p2 = st.regs[0], st.regs[1], st.regs[2]
+    stack_lo = st.stack_top - bv64(st.stack_limit)
+    st.regions.extend([
+        MemRegion("tbl", tbl, bv64(2048), writable=True),
+        MemRegion("P1", p1, bv64(128), writable=False),
+        MemRegion("P2", p2, bv64(128), writable=False),
+    ])
+    st.path_conds.extend([
+        _disjoint(tbl, bv64(2048), stack_lo, bv64(st.stack_limit)),
+        _disjoint(p1, bv64(128), stack_lo, bv64(st.stack_limit)),
+        _disjoint(p2, bv64(128), stack_lo, bv64(st.stack_limit)),
+    ])
+
+
+def _inv_shamir_precomp(e: SymState, st: SymState) -> z3.BoolRef:
+    sp_f = e.sp - bv64(48)
+    return z3.And(
+        st.sp == sp_f,
+        st.regs[29] == sp_f,
+        st.regs[19] == e.regs[0],
+        st.regs[20] == e.regs[1],
+        st.regs[21] == e.regs[2],
+        z3.UGE(st.regs[22], bv64(5)),
+        z3.ULT(st.regs[22], bv64(16)),
+        *_saved_frame(st.mem, sp_f, e, (19, 20, 21, 22)),
+    )
+
+
+register_spec(ProofSpec(
+    name="mako_ed25519_shamir_precomp",
+    setup=_setup_shamir_precomp,
+    call_handler=_smul_loop_call_handler,
+    loops=[LoopInvariant(
+        label=".Led_shp_loop",
+        invariant=_inv_shamir_precomp,
+        variant=lambda _e, st: bv64(16) - st.regs[22],
+        havoc_regs=tuple(range(19)) + (22,),
+        havoc_mem=True,
+        havoc_sp=True,
+    )],
+    postcond=lambda _e, _r: z3.BoolVal(True),
+))
+
+
+# ---------------------------------------------------------------------------
+# 9d. mako_ed25519_shamir_mul
+# ---------------------------------------------------------------------------
+def _setup_shamir_mul(st: SymState) -> None:
+    d, u1, p1, u2, p2 = st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[4]
+    stack_lo = st.stack_top - bv64(st.stack_limit)
+    st.regions.extend([
+        MemRegion("dst", d, bv64(128), writable=True),
+        MemRegion("u1", u1, bv64(32), writable=False),
+        MemRegion("P1", p1, bv64(128), writable=False),
+        MemRegion("u2", u2, bv64(32), writable=False),
+        MemRegion("P2", p2, bv64(128), writable=False),
+    ])
+    for ptr, sz in ((d, 128), (u1, 32), (p1, 128), (u2, 32), (p2, 128)):
+        st.path_conds.append(_disjoint(ptr, bv64(sz), stack_lo, bv64(st.stack_limit)))
+
+
+def _inv_shamir_mul(e: SymState, st: SymState) -> z3.BoolRef:
+    sp_f = e.sp - bv64(2272)
+    return z3.And(
+        st.sp == sp_f,
+        st.regs[29] == sp_f,
+        st.regs[19] == e.regs[0],
+        z3.ULE(st.regs[20], bv64(128)),
+        *_saved_frame(st.mem, sp_f, e, (19, 20)),
+    )
+
+
+register_spec(ProofSpec(
+    name="mako_ed25519_shamir_mul",
+    stack_limit=2304,
+    setup=_setup_shamir_mul,
+    call_handler=_smul_loop_call_handler,
+    loops=[LoopInvariant(
+        label=".Led_sh_loop",
+        invariant=_inv_shamir_mul,
+        variant=lambda _e, st: st.regs[20],
+        havoc_regs=tuple(range(19)) + (20,),
+        havoc_mem=True,
+        havoc_sp=True,
+    )],
+    postcond=lambda _e, _r: z3.BoolVal(True),
+))
+
+
+# ---------------------------------------------------------------------------
 # 10. mako_ed25519_point_eq
 # ---------------------------------------------------------------------------
 def _setup_pt_eq(st: SymState) -> None:
@@ -1117,16 +1288,15 @@ def _post_verify(e: SymState, r: SymState) -> z3.BoolRef:
     pt_r = (_UF_PDEC_X(rb), _UF_PDEC_Y(rb), _UF_PDEC_Z(rb), _UF_PDEC_T(rb))
     k_ctx = _UF_SHA512_UPD(_UF_SHA512_UPD32(_UF_SHA512_UPD32(_UF_SHA512_INIT, rb), pk), msg, mlen)
     kv = _UF_SCRED(_UF_SHA512_FIN(k_ctx))
-    pt_ka = (_UF_SMUL_X(kv, *pt_a), _UF_SMUL_Y(kv, *pt_a),
-             _UF_SMUL_Z(kv, *pt_a), _UF_SMUL_T(kv, *pt_a))
-    pt_rhs = (_UF_PADD_X(*pt_r, *pt_ka), _UF_PADD_Y(*pt_r, *pt_ka),
-              _UF_PADD_Z(*pt_r, *pt_ka), _UF_PADD_T(*pt_r, *pt_ka))
-    pt_lhs = (_UF_SMULB_X(sv), _UF_SMULB_Y(sv), _UF_SMULB_Z(sv), _UF_SMULB_T(sv))
+    pt_neg_a = (_UF_FE_NEG(pt_a[0]), pt_a[1], pt_a[2], _UF_FE_NEG(pt_a[3]))
+    sh_args = (sv, *ED_BASE_TUP, kv, *pt_neg_a)
+    pt_q = (_UF_SHAMIR_X(*sh_args), _UF_SHAMIR_Y(*sh_args),
+            _UF_SHAMIR_Z(*sh_args), _UF_SHAMIR_T(*sh_args))
     ok = z3.And(
         _UF_SCISCAN(sv) != bv64(0),
         _UF_PDEC_OK(pk) != bv64(0),
         _UF_PDEC_OK(rb) != bv64(0),
-        _UF_PEQ(*pt_lhs, *pt_rhs) != bv64(0),
+        _UF_PEQ(*pt_q, *pt_r) != bv64(0),
     )
     return r.regs[0] == z3.If(ok, MAKO_OK, MAKO_ERR_CRYPTO)
 
