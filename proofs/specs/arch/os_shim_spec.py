@@ -22,6 +22,7 @@ _SHIMS = {
     "mako_os_sendto": ("sendto",),
     "mako_os_recvfrom": ("recvfrom",),
     "mako_os_getsockname": ("getsockname",),
+    "mako_os_unlink": ("unlink",),
 }
 
 for _fn, _targets in _SHIMS.items():

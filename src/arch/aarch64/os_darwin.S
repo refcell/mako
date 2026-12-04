@@ -80,3 +80,7 @@ FN_END mako_os_recvfrom
 FN_BEGIN mako_os_getsockname
     b       SYM(getsockname)
 FN_END mako_os_getsockname
+
+FN_BEGIN mako_os_unlink
+    b       SYM(unlink)
+FN_END mako_os_unlink

@@ -128,4 +128,19 @@
 #define FRMC_MAX_RETRIES      16    /* u64: 1..=BUFIO_MAX_RETRIES */
 #define FRMC_SIZE             24
 
+/* Unix-domain socket & newline-delimited JSON-RPC IPC (src/utilities/io/ipc.S). */
+#define MAKO_AF_UNIX          1
+#define IPC_MAX_PATH_LEN      103   /* safe for both Darwin (104B) & Linux (108B) sun_path + NUL */
+#define IPC_SOCKADDR_SIZE     112   /* 8B-aligned sockaddr_un storage */
+#define IPC_DEFAULT_BACKLOG   128
+#define IPC_MAX_MSG           65536 /* matches BUFIO_MAX_CAP */
+
+/* MakoIpcConn: 112 bytes (embedded MakoBufReader + MakoBufWriter + counters). */
+#define IPC_CONN_RX           0     /* MakoBufReader (48B: 0..48) */
+#define IPC_CONN_TX           48    /* MakoBufWriter (40B: 48..88) */
+#define IPC_CONN_MAX_MSG      88    /* u64: 1..=IPC_MAX_MSG */
+#define IPC_CONN_RX_MSGS      96    /* u64: saturating received message count */
+#define IPC_CONN_TX_MSGS      104   /* u64: saturating sent message count */
+#define IPC_CONN_SIZE         112
+
 #endif /* MAKO_IO_DEFS_INC */

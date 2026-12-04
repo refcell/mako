@@ -21,6 +21,8 @@
 #define SYS_recvfrom      207
 #define SYS_setsockopt    208
 #define SYS_getsockname   204
+#define SYS_unlinkat      35
+#define AT_FDCWD          -100
 
 FN_BEGIN mako_os_write
     mov     x8, #SYS_write
@@ -144,3 +146,12 @@ FN_BEGIN mako_os_getsockname
     svc     #0
     ret
 FN_END mako_os_getsockname
+
+FN_BEGIN mako_os_unlink
+    mov     x2, #0
+    mov     x1, x0
+    mov     x0, #AT_FDCWD
+    mov     x8, #SYS_unlinkat
+    svc     #0
+    ret
+FN_END mako_os_unlink
