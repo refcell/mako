@@ -829,6 +829,9 @@ FN_BEGIN mako_evm_fast_lo
     b.eq    .Lflo_divmod
     cmp     x1, #0x06
     b.eq    .Lflo_divmod
+    sub     x2, x1, #0x05
+    cmp     x2, #6
+    b.ls    .Lflo_arith5
     cmp     x1, #0x15
     b.eq    .Lflo_un
     cmp     x1, #0x19
@@ -843,6 +846,9 @@ FN_BEGIN mako_evm_fast_lo
     b       .Lflo_ret
 .Lflo_divmod:
     bl      SYM(mako_evm_fast_divmod_op)
+    b       .Lflo_ret
+.Lflo_arith5:
+    bl      SYM(mako_evm_fast_arith_hi)
     b       .Lflo_ret
 .Lflo_un:
     bl      SYM(mako_evm_fast_unary_op)

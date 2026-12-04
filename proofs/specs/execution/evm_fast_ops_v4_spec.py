@@ -935,6 +935,7 @@ _FAST_ENV_TARGETS = {
     "mako_evm_fast_env_addr_op",
     "mako_evm_fast_env_u256_op",
     "mako_evm_fast_env_u64_op",
+    "mako_evm_fast_blobhash_op",
 }
 
 

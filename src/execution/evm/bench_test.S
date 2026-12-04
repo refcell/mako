@@ -7,8 +7,9 @@
  *   1. ALU + DIV/MOD + CLZ tight loop (2,000 iterations).
  *   2. Memory + MCOPY + CALLDATACOPY + CODECOPY + RETURNDATACOPY loop (500 iters).
  *   3. Solidity 4-byte selector dispatch + all 13 env/block getters loop (500 iters).
+ *   4. Fast-Path v5 math + BLOBHASH loop (SDIV/SMOD/ADDMOD/MULMOD/SIGNEXTEND/EXP, 500 iters).
  *
- * Each workload executes end-to-end on both mako_evm_run (Fast-Path v1..v4) and
+ * Each workload executes end-to-end on both mako_evm_run (Fast-Path v1..v5) and
  * canonical step-by-step mako_evm_step, asserting bit-for-bit identical status,
  * gas_rem, pc, stack, and memory plus valid monotonic mako_os_clock_ns timing.
  * ============================================================================ */
@@ -22,6 +23,7 @@ L_eb_stack_slow: .space EVM_STACK_BYTES
 L_eb_mem_fast:   .space 1024
 L_eb_mem_slow:   .space 1024
 L_eb_jd:         .space 64
+L_eb_env_mut:    .space EVM_ENV_SIZE
 
     SECTION_RODATA
     .p2align 3
@@ -57,6 +59,11 @@ L_eb_env:
     .quad 0x0123456789ABCDEF, 0xFEDCBA9876543210, 0, 0
     .quad 1735689600, 25000000, 30000000, 8453
     .quad 0, 0
+L_eb_blobs:
+    .byte 0x01, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11
+    .byte 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99
+    .byte 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80
+    .byte 0x90, 0xA0, 0xB0, 0xC0, 0xD0, 0xE0, 0xF0, 0x42
 
 /* Workload 1: 2,000-iter ALU + MUL + DIV + MOD + CLZ accumulator loop. */
 L_eb_alu_loop:
@@ -113,6 +120,26 @@ L_eb_env_loop:
     .byte 0x5B, 0x50, 0x00                   // 0x44: JUMPDEST (done), POP, STOP
 L_eb_env_loop_end:
 
+/* Workload 4: 500-iter v5 math + BLOBHASH loop (SDIV/SMOD/ADDMOD/MULMOD/SEXT/EXP/BLOBHASH). */
+L_eb_v5_loop:
+    .byte 0x60, 0x01                         // 0x00: PUSH1 1 (acc)
+    .byte 0x61, 0x01, 0xF4                   // 0x02: PUSH2 500 (i)
+    .byte 0x5B                               // 0x05: JUMPDEST (loop)
+    .byte 0x80, 0x15, 0x60, 0x37, 0x57       // 0x06: DUP1, ISZERO, PUSH1 0x37, JUMPI
+    .byte 0x81, 0x60, 0x00, 0x0B             // 0x0B: DUP2, PUSH1 0, SIGNEXTEND
+    .byte 0x60, 0x07, 0x90, 0x05             // 0x0F: PUSH1 7, SWAP1, SDIV
+    .byte 0x60, 0x05, 0x90, 0x07             // 0x13: PUSH1 5, SWAP1, SMOD
+    .byte 0x60, 0x61, 0x82, 0x60, 0x03, 0x08 // 0x17: PUSH1 97, DUP3, PUSH1 3, ADDMOD
+    .byte 0x60, 0x61, 0x83, 0x82, 0x09       // 0x1D: PUSH1 97, DUP4, DUP3, MULMOD
+    .byte 0x60, 0x02, 0x81, 0x0A             // 0x22: PUSH1 2, DUP2, EXP (base^2)
+    .byte 0x5F, 0x49                         // 0x26: PUSH0, BLOBHASH
+    .byte 0x18, 0x18, 0x18, 0x18             // 0x28: fold mix via XORx4
+    .byte 0x90, 0x91, 0x18, 0x90             // 0x2C: acc ^= mix, keep [acc', i]
+    .byte 0x60, 0x01, 0x90, 0x03             // 0x30: PUSH1 1, SWAP1, SUB
+    .byte 0x60, 0x05, 0x56                   // 0x34: PUSH1 0x05, JUMP
+    .byte 0x5B, 0x50, 0x00                   // 0x37: JUMPDEST (done), POP, STOP
+L_eb_v5_loop_end:
+
     .text
 
 /* Helper: L_eb_init_frame(frame=x0, stack=x1, mem=x2, code=x3, clen=x4, gas=x5) */
@@ -144,8 +171,19 @@ L_eb_init_frame:
     str     x0, [x19, #EVM_F_RD_PTR]
     mov     x0, #(L_eb_retdata_end - L_eb_retdata)
     str     x0, [x19, #EVM_F_RD_LEN]
-    ADR_PAGE(x0, L_eb_env)
-    ADD_PAGEOFF(x0, L_eb_env)
+    ADR_PAGE(x0, L_eb_env_mut)
+    ADD_PAGEOFF(x0, L_eb_env_mut)
+    ADR_PAGE(x1, L_eb_env)
+    ADD_PAGEOFF(x1, L_eb_env)
+    mov     x2, #EVM_ENV_SIZE
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x0, L_eb_env_mut)
+    ADD_PAGEOFF(x0, L_eb_env_mut)
+    ADR_PAGE(x1, L_eb_blobs)
+    ADD_PAGEOFF(x1, L_eb_blobs)
+    str     x1, [x0, #EVM_ENV_BLOBS_PTR]
+    mov     x1, #1
+    str     x1, [x0, #EVM_ENV_BLOBS_LEN]
     str     x0, [x19, #EVM_F_ENV_PTR]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
@@ -313,6 +351,17 @@ FN_BEGIN mako_test_evm_bench_micro
     ADR_PAGE(x0, L_eb_env_loop)
     ADD_PAGEOFF(x0, L_eb_env_loop)
     mov     x1, #(L_eb_env_loop_end - L_eb_env_loop)
+    movz    x2, #0x8480
+    movk    x2, #0x001E, lsl #16             // 2,000,000 gas
+    movz    x3, #0x86A0
+    movk    x3, #0x0001, lsl #16
+    bl      L_eb_run_pair
+    cbnz    x0, .Lbm_fail
+
+    /* 4. 500-iter v5 math + BLOBHASH loop (SDIV/SMOD/ADDMOD/MULMOD/SIGNEXTEND/EXP/BLOBHASH). */
+    ADR_PAGE(x0, L_eb_v5_loop)
+    ADD_PAGEOFF(x0, L_eb_v5_loop)
+    mov     x1, #(L_eb_v5_loop_end - L_eb_v5_loop)
     movz    x2, #0x8480
     movk    x2, #0x001E, lsl #16             // 2,000,000 gas
     movz    x3, #0x86A0

@@ -614,6 +614,8 @@ FN_BEGIN mako_evm_fast_env
     b.eq    .Lfe_u64
     cmp     x1, #0x46
     b.eq    .Lfe_u64
+    cmp     x1, #0x49
+    b.eq    .Lfe_blobhash
     mov     x0, #0
     b       .Lfe_ret
 .Lfe_cdl:
@@ -636,6 +638,9 @@ FN_BEGIN mako_evm_fast_env
     b       .Lfe_ret
 .Lfe_u64:
     bl      SYM(mako_evm_fast_env_u64_op)
+    b       .Lfe_ret
+.Lfe_blobhash:
+    bl      SYM(mako_evm_fast_blobhash_op)
 .Lfe_ret:
     ldp     x29, x30, [sp], #16
     ret

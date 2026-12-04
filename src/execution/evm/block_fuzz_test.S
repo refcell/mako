@@ -120,10 +120,11 @@ L_bf_depositor_addr:
     .byte 0xde,0xad,0xde,0xad,0xde,0xad,0xde,0xad,0xde,0xad
     .byte 0xde,0xad,0xde,0xad,0xde,0xad,0xde,0xad,0x00,0x01
 L_bf_specs:
-    .byte EVM_SPEC_BEDROCK, EVM_SPEC_ECOTONE, EVM_SPEC_ISTHMUS, EVM_SPEC_JOVIAN, EVM_SPEC_AZUL
+    .byte EVM_SPEC_BEDROCK, EVM_SPEC_REGOLITH, EVM_SPEC_ECOTONE, EVM_SPEC_ISTHMUS
+    .byte EVM_SPEC_JOVIAN, EVM_SPEC_AZUL, EVM_SPEC_DENIM, EVM_SPEC_EVEREST
 L_bf_l1_vars:
-    .byte MAKO_L1INFO_BEDROCK, MAKO_L1INFO_ECOTONE, MAKO_L1INFO_ISTHMUS
-    .byte MAKO_L1INFO_JOVIAN, MAKO_L1INFO_JOVIAN
+    .byte MAKO_L1INFO_BEDROCK, MAKO_L1INFO_BEDROCK, MAKO_L1INFO_ECOTONE, MAKO_L1INFO_ISTHMUS
+    .byte MAKO_L1INFO_JOVIAN, MAKO_L1INFO_JOVIAN, MAKO_L1INFO_JOVIAN, MAKO_L1INFO_JOVIAN
 
     .bss
     .balign 16
@@ -637,7 +638,7 @@ FN_BEGIN mako_test_evm_multitx_stateful_fuzz
     mov     x23, #0                          // sender2 nonce
 
 .Lmf_block_loop:
-    cmp     x21, #20
+    cmp     x21, #24
     b.hs    .Lmf_pass
 
     /* Snapshot 256-bit total wei before block. */
@@ -645,10 +646,8 @@ FN_BEGIN mako_test_evm_multitx_stateful_fuzz
     add     x1, sp, #96
     bl      L_bf_sum_balances
 
-    /* Select hardfork spec (cycles BEDROCK..AZUL) & advance block number/timestamp. */
-    mov     x4, #5
-    udiv    x5, x21, x4
-    msub    x24, x5, x4, x21                 // idx = b % 5
+    /* Select hardfork spec (cycles all 8 eras BEDROCK..EVEREST) & advance block/ts. */
+    and     x24, x21, #7                     // idx = b % 8
     ADR_PAGE(x6, L_bf_specs)
     ADD_PAGEOFF(x6, L_bf_specs)
     ldrb    w25, [x6, x24]                   // spec_id
@@ -973,6 +972,35 @@ FN_BEGIN mako_test_evm_multitx_stateful_fuzz
     add     x4, x4, #1
     b       .Lmf_agg_recs
 .Lmf_agg_done:
+    /* Invariant 3b: Everest GasLimitBilling bills gas_limit on EIP-1559, metered deposit. */
+    cmp     x25, #EVM_SPEC_EVEREST
+    b.lo    .Lmf_chk_pre_everest
+    mov     x5, #EVM_TXO_SIZE
+    add     x6, x28, x5                      // tx1 receipt (EIP-1559)
+    ldr     x7, [x6, #EVM_TXO_GAS_USED]
+    movz    x8, #0xD400
+    movk    x8, #0x0003, lsl #16             // 250_880 gas_limit
+    cmp     x7, x8
+    b.ne    .Lmf_fail
+    ldr     x7, [x6, #EVM_TXO_GAS_REFUNDED]
+    cbnz    x7, .Lmf_fail
+    add     x6, x28, #(3 * EVM_TXO_SIZE)     // tx3 receipt (deposit stays metered)
+    ldr     x7, [x6, #EVM_TXO_GAS_USED]
+    movz    x8, #50000
+    cmp     x7, x8
+    b.hs    .Lmf_fail
+    b       .Lmf_chk_blk_gas
+.Lmf_chk_pre_everest:
+    cmp     x25, #EVM_SPEC_ECOTONE           // pre-Ecotone TSTORE -> INVALID_OP burns all gas
+    b.lo    .Lmf_chk_blk_gas
+    mov     x5, #EVM_TXO_SIZE
+    add     x6, x28, x5                      // Ecotone..Denim EIP-1559 gas_used < gas_limit
+    ldr     x7, [x6, #EVM_TXO_GAS_USED]
+    movz    x8, #0xD400
+    movk    x8, #0x0003, lsl #16
+    cmp     x7, x8
+    b.hs    .Lmf_fail
+.Lmf_chk_blk_gas:
     ldr     x4, [x27, #EVM_BRES_GAS_USED]
     cmp     x4, x24
     b.ne    .Lmf_fail

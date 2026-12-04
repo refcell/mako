@@ -22,6 +22,7 @@ L_fo_mem_fast:   .space 1024
 L_fo_mem_slow:   .space 1024
 L_fo_jd:         .space 64
 L_fo_code:       .space 64
+L_fo_env_mut:    .space EVM_ENV_SIZE
 
     SECTION_RODATA
     .p2align 3
@@ -38,8 +39,8 @@ L_fo_hot_ops:
     .byte 0x50, 0x51, 0x52, 0x53, 0x56, 0x57, 0x58, 0x59
     .byte 0x5A, 0x5B, 0x5E, 0x60, 0x61, 0x63, 0x67, 0x6F
     .byte 0x7F, 0x80, 0x81, 0x90, 0x01, 0x02, 0x03, 0x04
-    .byte 0x06, 0x14, 0x15, 0x18, 0x1E, 0x30, 0x33, 0x34
-    .byte 0x35, 0x37, 0x39, 0x3E, 0x42, 0x43, 0x48, 0x4A
+    .byte 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x1E
+    .byte 0x35, 0x37, 0x39, 0x3E, 0x42, 0x48, 0x49, 0x4A
     .byte 0x50, 0x51, 0x52, 0x53, 0x5E, 0x60, 0x60, 0x60
     .byte 0x61, 0x80, 0x81, 0x90, 0x04, 0x06, 0x1E, 0x37
     .byte 0x39, 0x3E, 0x5E, 0x5F, 0x5B, 0x50, 0x80, 0x00
@@ -100,6 +101,16 @@ L_fo_caller_addr:
     .p2align 3
 L_fo_callvalue:
     .quad 0x0DE0B6B3A7640000, 0x0000000000000005, 0, 0
+/* Two deterministic 32-byte EIP-4844 versioned blob hashes for BLOBHASH tests. */
+L_fo_blobs:
+    .byte 0x01, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77
+    .byte 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF
+    .byte 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80
+    .byte 0x90, 0xA0, 0xB0, 0xC0, 0xD0, 0xE0, 0xF0, 0x01
+    .byte 0x01, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32
+    .byte 0x10, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA
+    .byte 0xBE, 0x13, 0x37, 0xC0, 0xDE, 0x42, 0x42, 0x99
+    .byte 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x02
 
 /* Edge case 1: PUSH0 + PUSH1..PUSH8 + ADD/SUB/XOR/OR/AND/EQ/ISZERO/NOT + DUP/SWAP/POP. */
 L_fo_edge_ops:
@@ -365,6 +376,96 @@ L_fo_v4_mcopy_pre:
     .byte 0x5F, 0x5F, 0x5F, 0x5E, 0x00
 L_fo_v4_mcopy_pre_end:
 
+/* Edge case v5-a: SDIV/SMOD (signs, zero divisor, INT64_MIN/-1, INT256_MIN/-1, wide). */
+L_fo_v5_sdivmod:
+    .byte 0x60, 0x03, 0x60, 0x07, 0x05       // 7 / 3 = 2
+    .byte 0x60, 0x03, 0x60, 0x07, 0x07       // 7 % 3 = 1
+    .byte 0x60, 0x03, 0x60, 0x06, 0x19, 0x05 // -7 / 3 = -2 (NOT(6) = -7)
+    .byte 0x60, 0x03, 0x60, 0x06, 0x19, 0x07 // -7 % 3 = -1
+    .byte 0x60, 0x02, 0x19, 0x60, 0x07, 0x05 // 7 / -3 = -2
+    .byte 0x60, 0x02, 0x19, 0x60, 0x07, 0x07 // 7 % -3 = 1
+    .byte 0x60, 0x02, 0x19, 0x60, 0x06, 0x19, 0x05 // -7 / -3 = 2
+    .byte 0x60, 0x02, 0x19, 0x60, 0x06, 0x19, 0x07 // -7 % -3 = -1
+    .byte 0x5F, 0x60, 0x06, 0x19, 0x05       // -7 / 0 = 0
+    .byte 0x5F, 0x60, 0x06, 0x19, 0x07       // -7 % 0 = 0
+    /* INT64_MIN (sign-extended = -2^63) / -1 -> fallback (+2^63) & % -1 -> 0 */
+    .byte 0x5F, 0x19                         // -1
+    .byte 0x60, 0x01, 0x60, 0x3F, 0x1B, 0x60, 0x07, 0x0B // SIGNEXTEND(7, 1<<63) = -2^63
+    .byte 0x05                               // (-2^63) / (-1) = +2^63 (fallback)
+    /* INT256_MIN (-2^255) / -1 -> fallback (-2^255) */
+    .byte 0x5F, 0x19                         // -1
+    .byte 0x60, 0x01, 0x60, 0xFF, 0x1B, 0x05 // (-2^255) / (-1) = -2^255 (fallback)
+    /* Wide 128-bit positive / negative fallback */
+    .byte 0x60, 0x05, 0x68, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x05
+    .byte 0x60, 0x05, 0x68, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x07
+    .byte 0x00
+L_fo_v5_sdivmod_end:
+
+/* Edge case v5-b: ADDMOD/MULMOD (N=0, fast u64/u32, u64 add carry fb, wide mul/add fb). */
+L_fo_v5_mod3:
+    .byte 0x5F, 0x60, 0x0A, 0x60, 0x0B, 0x08 // ADDMOD(11, 10, 0) = 0
+    .byte 0x5F, 0x60, 0x0A, 0x60, 0x0B, 0x09 // MULMOD(11, 10, 0) = 0
+    .byte 0x60, 0x07, 0x60, 0x0A, 0x60, 0x0B, 0x08 // ADDMOD(11, 10, 7) = 0
+    .byte 0x60, 0x0D, 0x63, 0x12, 0x34, 0x56, 0x78, 0x63, 0x01, 0x02, 0x03, 0x04, 0x09
+    /* 64-bit carry ADDMOD: (2^64 - 1 + 5) % 7 -> fallback */
+    .byte 0x60, 0x07, 0x60, 0x05, 0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x08
+    /* >2^32 MULMOD: (2^33 * 2^33) % 97 -> fallback */
+    .byte 0x60, 0x61, 0x64, 0x02, 0x00, 0x00, 0x00, 0x00, 0x80, 0x09
+    /* Wide 256-bit ADDMOD & MULMOD -> fallback */
+    .byte 0x60, 0x11, 0x5F, 0x19, 0x5F, 0x19, 0x08
+    .byte 0x60, 0x11, 0x5F, 0x19, 0x5F, 0x19, 0x09
+    .byte 0x00
+L_fo_v5_mod3_end:
+
+/* Edge case v5-c: SIGNEXTEND across all 4 limbs (b=0,1,7,8,15,16,23,24,30,31,100,2^64). */
+L_fo_v5_signextend:
+    .byte 0x60, 0x7F, 0x5F, 0x0B             // b=0, pos -> 0x7F
+    .byte 0x60, 0x80, 0x5F, 0x0B             // b=0, neg -> -128
+    .byte 0x61, 0x80, 0x01, 0x60, 0x01, 0x0B // b=1, neg
+    .byte 0x67, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x60, 0x07, 0x0B // b=7 neg
+    .byte 0x68, 0x80, 0,0,0,0,0,0,0, 0x01, 0x60, 0x08, 0x0B // b=8 neg
+    .byte 0x6F, 0x80, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77
+    .byte 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x60, 0x0F, 0x0B // b=15 neg
+    .byte 0x70, 0x80, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16, 0x60, 0x10, 0x0B // b=16
+    .byte 0x77, 0x7F, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA
+    .byte 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 1,2,3,4,5,6,7, 0x60, 0x17, 0x0B // b=23 pos
+    .byte 0x78, 0x80, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 1
+    .byte 0x60, 0x18, 0x0B // b=24 neg
+    .byte 0x7E, 0x80, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 1
+    .byte 0x60, 0x1E, 0x0B // b=30 neg
+    .byte 0x60, 0x80, 0x60, 0x1F, 0x0B       // b=31 -> unchanged
+    .byte 0x60, 0x80, 0x60, 0x64, 0x0B       // b=100 -> unchanged
+    .byte 0x60, 0x80, 0x68, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0B // b=2^64
+    .byte 0x00
+L_fo_v5_signextend_end:
+
+/* Edge case v5-d: EXP (exp=0,1,2, base=0/1 multi-byte gas, 2**k limbs 0..3, fallback). */
+L_fo_v5_exp:
+    .byte 0x5F, 0x5F, 0x0A                   // 0**0 = 1 (10 gas)
+    .byte 0x5F, 0x5F, 0x19, 0x0A             // (-1)**0 = 1 (10 gas)
+    .byte 0x60, 0x01, 0x5F, 0x19, 0x0A       // (-1)**1 = -1 (60 gas)
+    .byte 0x61, 0x01, 0x00, 0x5F, 0x0A       // 0**256 = 0 (110 gas)
+    .byte 0x63, 0x12, 0x34, 0x56, 0x78, 0x60, 0x01, 0x0A // 1**0x12345678 = 1 (210 gas)
+    .byte 0x60, 0x02, 0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0A // (2^64-1)^2
+    .byte 0x60, 0x02, 0x60, 0x02, 0x0A       // 2**2 = 4
+    .byte 0x60, 0x3F, 0x60, 0x02, 0x0A       // 2**63 (limb 0)
+    .byte 0x60, 0x40, 0x60, 0x02, 0x0A       // 2**64 (limb 1)
+    .byte 0x60, 0xA0, 0x60, 0x02, 0x0A       // 2**160 (limb 2)
+    .byte 0x60, 0xFF, 0x60, 0x02, 0x0A       // 2**255 (limb 3)
+    .byte 0x61, 0x01, 0x00, 0x60, 0x02, 0x0A // 2**256 = 0 (fallback)
+    .byte 0x60, 0x12, 0x60, 0x0A, 0x0A       // 10**18 (fallback)
+    .byte 0x00
+L_fo_v5_exp_end:
+
+/* Edge case v5-e: BLOBHASH (idx=0, idx=1, OOB idx=2, wide idx=2^64). */
+L_fo_v5_blobhash:
+    .byte 0x5F, 0x49                         // BLOBHASH(0) -> L_fo_blobs[0]
+    .byte 0x60, 0x01, 0x49                   // BLOBHASH(1) -> L_fo_blobs[1]
+    .byte 0x60, 0x02, 0x49                   // BLOBHASH(2) -> 0 (OOB)
+    .byte 0x68, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49 // wide OOB -> 0
+    .byte 0x00
+L_fo_v5_blobhash_end:
+
     .text
 
 /* Helper: L_fo_init_frame(frame=x0, stack=x1, mem=x2, code=x3, clen=x4, gas=x5, spec=x6) */
@@ -399,8 +500,19 @@ L_fo_init_frame:
     str     x0, [x19, #EVM_F_RD_PTR]
     mov     x0, #(L_fo_retdata_end - L_fo_retdata)
     str     x0, [x19, #EVM_F_RD_LEN]
-    ADR_PAGE(x0, L_fo_env)
-    ADD_PAGEOFF(x0, L_fo_env)
+    ADR_PAGE(x0, L_fo_env_mut)
+    ADD_PAGEOFF(x0, L_fo_env_mut)
+    ADR_PAGE(x1, L_fo_env)
+    ADD_PAGEOFF(x1, L_fo_env)
+    mov     x2, #EVM_ENV_SIZE
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x0, L_fo_env_mut)
+    ADD_PAGEOFF(x0, L_fo_env_mut)
+    ADR_PAGE(x1, L_fo_blobs)
+    ADD_PAGEOFF(x1, L_fo_blobs)
+    str     x1, [x0, #EVM_ENV_BLOBS_PTR]
+    mov     x1, #2
+    str     x1, [x0, #EVM_ENV_BLOBS_LEN]
     str     x0, [x19, #EVM_F_ENV_PTR]
     add     x0, x19, #EVM_F_ADDRESS
     ADR_PAGE(x1, L_fo_self_addr)
@@ -1025,3 +1137,111 @@ FN_BEGIN mako_test_evm_fast_path_v4_ops
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_test_evm_fast_path_v4_ops
+
+/* Test: v5 fast-path diff (SDIV/SMOD, ADDMOD/MULMOD, SIGNEXTEND, EXP, BLOBHASH). */
+FN_BEGIN mako_test_evm_fast_path_v5_ops
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+
+    /* 1. SDIV/SMOD (all sign combos, zero divisor, INT64_MIN/-1, INT256_MIN/-1, wide, OOG). */
+    ADR_PAGE(x0, L_fo_v5_sdivmod)
+    ADD_PAGEOFF(x0, L_fo_v5_sdivmod)
+    mov     x1, #(L_fo_v5_sdivmod_end - L_fo_v5_sdivmod)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_sdivmod)
+    ADD_PAGEOFF(x0, L_fo_v5_sdivmod)
+    mov     x1, #(L_fo_v5_sdivmod_end - L_fo_v5_sdivmod)
+    mov     x2, #45
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+
+    /* 2. ADDMOD/MULMOD (N=0, fast u64/u32, carry/wide fallback, tight OOG). */
+    ADR_PAGE(x0, L_fo_v5_mod3)
+    ADD_PAGEOFF(x0, L_fo_v5_mod3)
+    mov     x1, #(L_fo_v5_mod3_end - L_fo_v5_mod3)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_mod3)
+    ADD_PAGEOFF(x0, L_fo_v5_mod3)
+    mov     x1, #(L_fo_v5_mod3_end - L_fo_v5_mod3)
+    mov     x2, #50
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+
+    /* 3. SIGNEXTEND across all 4 limbs + >=31 + wide b + tight OOG. */
+    ADR_PAGE(x0, L_fo_v5_signextend)
+    ADD_PAGEOFF(x0, L_fo_v5_signextend)
+    mov     x1, #(L_fo_v5_signextend_end - L_fo_v5_signextend)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_signextend)
+    ADD_PAGEOFF(x0, L_fo_v5_signextend)
+    mov     x1, #(L_fo_v5_signextend_end - L_fo_v5_signextend)
+    mov     x2, #40
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+
+    /* 4. EXP (exp=0/1/2, base=0/1 EIP-160 gas, 2**k all limbs, wide fb, tight OOG). */
+    ADR_PAGE(x0, L_fo_v5_exp)
+    ADD_PAGEOFF(x0, L_fo_v5_exp)
+    mov     x1, #(L_fo_v5_exp_end - L_fo_v5_exp)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_exp)
+    ADD_PAGEOFF(x0, L_fo_v5_exp)
+    mov     x1, #(L_fo_v5_exp_end - L_fo_v5_exp)
+    mov     x2, #55
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+
+    /* 5. BLOBHASH (Ecotone+/Azul in-bounds & OOB, tight OOG, pre-Ecotone INVALID_OP). */
+    ADR_PAGE(x0, L_fo_v5_blobhash)
+    ADD_PAGEOFF(x0, L_fo_v5_blobhash)
+    mov     x1, #(L_fo_v5_blobhash_end - L_fo_v5_blobhash)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_blobhash)
+    ADD_PAGEOFF(x0, L_fo_v5_blobhash)
+    mov     x1, #(L_fo_v5_blobhash_end - L_fo_v5_blobhash)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_CANYON
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_blobhash)
+    ADD_PAGEOFF(x0, L_fo_v5_blobhash)
+    mov     x1, #(L_fo_v5_blobhash_end - L_fo_v5_blobhash)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_ECOTONE
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+    ADR_PAGE(x0, L_fo_v5_blobhash)
+    ADD_PAGEOFF(x0, L_fo_v5_blobhash)
+    mov     x1, #(L_fo_v5_blobhash_end - L_fo_v5_blobhash)
+    mov     x2, #4
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv5_fail
+
+    mov     x0, #0
+    b       .Lfv5_done
+.Lfv5_fail:
+    mov     x0, #1
+.Lfv5_done:
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END mako_test_evm_fast_path_v5_ops
