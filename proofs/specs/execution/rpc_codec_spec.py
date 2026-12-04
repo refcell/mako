@@ -177,6 +177,15 @@ def rpc_codec_call_handler(
         clobber_caller_saved(st, tag)
         st.regs[0] = rv
         return
+    if target == "mako_ethrpc_route_ext":
+        _check_slice(st, st.regs[0], st.regs[1], False, obligations, f"rx_0x{st.pc:x}")
+        rv = z3.BitVec(f"rx_{st.steps}", 64)
+        st.path_conds.append(
+            z3.Or(rv == bv64(0), z3.And(z3.UGE(rv, bv64(17)), z3.ULE(rv, bv64(24))))
+        )
+        clobber_caller_saved(st, tag)
+        st.regs[0] = rv
+        return
     if target == "mako_eng_check_quoted":
         _check_slice(st, st.regs[0], st.regs[1], False, obligations, f"cq_0x{st.pc:x}")
         rv = _ret_in(st, [_OK, _ERR_INVALID], "cq")
@@ -509,7 +518,7 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_ethrpc_route_method",
     setup=_setup_route,
-    postcond=lambda e, ret: z3.ULE(ret.regs[0], bv64(16)),
+    postcond=lambda e, ret: z3.ULE(ret.regs[0], bv64(24)),
     call_handler=rpc_codec_call_handler,
 ))
 

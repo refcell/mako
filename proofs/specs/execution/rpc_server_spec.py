@@ -964,11 +964,16 @@ def _call_handler(
         "mako_ethrpc_handle_send_raw_tx",
         "mako_ethrpc_dispatch_lo",
         "mako_ethrpc_dispatch_hi",
+        "mako_ethrpc_dispatch_ext",
     ):
         _chk(st.regs[0], bv64(_ETHS_SIZE), False)
         if target == "mako_ethrpc_handle_chain_meta":
             jw = st.regs[2]
-        elif target in ("mako_ethrpc_dispatch_lo", "mako_ethrpc_dispatch_hi"):
+        elif target in (
+            "mako_ethrpc_dispatch_lo",
+            "mako_ethrpc_dispatch_hi",
+            "mako_ethrpc_dispatch_ext",
+        ):
             _chk(st.regs[2], st.regs[3], False)
             jw = st.regs[4]
         else:
@@ -1037,7 +1042,7 @@ def _call_handler(
         _chk(st.regs[0], st.regs[1], False)
         clobber_caller_saved(st, tag)
         rv = z3.BitVec(f"rtm_{tag}", 64)
-        st.path_conds.append(z3.ULE(rv, bv64(16)))
+        st.path_conds.append(z3.ULE(rv, bv64(24)))
         st.regs[0] = rv
         return
 
@@ -1051,6 +1056,28 @@ def _call_handler(
         st.mem = st.mem.store(jw + bv64(_JW_LEN), wlen, 8)
         clobber_caller_saved(st, tag)
         rv = z3.BitVec(f"rwr_{tag}", 64)
+        st.path_conds.append(z3.Or(rv == _OK, rv == _ERR_BOUNDS))
+        st.regs[0] = rv
+        return
+
+    if target == "mako_rpc_is_batch":
+        _chk(st.regs[0], st.regs[1], False)
+        clobber_caller_saved(st, tag)
+        rv = z3.BitVec(f"isb_{tag}", 64)
+        st.path_conds.append(z3.Or(rv == bv64(0), rv == bv64(1), rv == bv64(-32700)))
+        st.regs[0] = rv
+        return
+
+    if target in ("mako_ethrpc_handle_one", "mako_ethrpc_handle_batch"):
+        _chk(st.regs[0], bv64(_ETHS_SIZE), True)
+        _chk(st.regs[1], st.regs[2], False)
+        _chk(st.regs[3], bv64(_JW_SIZE), True)
+        _chk(st.regs[4], st.regs[5], True)
+        wlen = z3.BitVec(f"hbl_{tag}", 64)
+        st.path_conds.append(z3.ULE(wlen, bv64(4096)))
+        st.mem = st.mem.store(st.regs[3] + bv64(_JW_LEN), wlen, 8)
+        clobber_caller_saved(st, tag)
+        rv = z3.BitVec(f"hbr_{tag}", 64)
         st.path_conds.append(z3.Or(rv == _OK, rv == _ERR_BOUNDS))
         st.regs[0] = rv
         return

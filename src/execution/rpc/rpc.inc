@@ -34,6 +34,15 @@
 #define ETH_MID_MAX_PRIO_FEE           14
 #define ETH_MID_WEB3_CLIENT_VER        15
 #define ETH_MID_NET_VERSION            16
+#define ETH_MID_SYNCING                17
+#define ETH_MID_BLOB_BASE_FEE          18
+#define ETH_MID_PROTO_VER              19
+#define ETH_MID_NET_LISTENING          20
+#define ETH_MID_GET_BLK_TXC_NUM        21
+#define ETH_MID_GET_BLK_TXC_HASH       22
+#define ETH_MID_GET_BLK_RECEIPTS       23
+#define ETH_MID_FEE_HISTORY            24
+#define ETH_MID_MAX                    24
 
 /* Block tag kinds (MakoEthBlockTag.kind). */
 #define ETH_BTAG_NUM                   0
@@ -109,6 +118,9 @@
 #define ETH_RPC_DEFAULT_EVM_STEPS      65536
 #define ETH_RPC_ESTIMATE_ITERS         16      /* binary-search refinement iterations */
 #define ETH_RPC_BASE_MAINNET_ID        8453
+#define ETH_RPC_MAX_BATCH              64
+#define ETH_RPC_MAX_FEE_HISTORY        256
+#define ETH_RPC_MAX_REWARD_PCT         16
 
 /* MakoEthRpcServer: 320 bytes (16-byte aligned; static-arena Ethereum JSON-RPC state). */
 #define ETHS_DB                        0       /* MakoStateDb * */

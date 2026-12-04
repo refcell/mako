@@ -2238,7 +2238,7 @@ FN_BEGIN mako_ethrpc_dispatch
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
     cbz     x1, .Ldsp_nf
-    cmp     x1, #ETH_MID_NET_VERSION
+    cmp     x1, #ETH_MID_MAX
     b.hi    .Ldsp_nf
     ldr     x6, [x4, #RPC_REQ_FLAGS]
     ldp     x7, x8, [x4, #RPC_REQ_PARAMS_OFF]
@@ -2248,12 +2248,17 @@ FN_BEGIN mako_ethrpc_dispatch
     mov     x2, x7
     mov     x3, x8
     mov     x4, x5
+    cmp     x1, #ETH_MID_NET_VERSION
+    b.hi    .Ldsp_ext
     cmp     x1, #ETH_MID_GET_STORAGE_AT
     b.hi    .Ldsp_hi
     bl      SYM(mako_ethrpc_dispatch_lo)
     b       .Ldsp_ret
 .Ldsp_hi:
     bl      SYM(mako_ethrpc_dispatch_hi)
+    b       .Ldsp_ret
+.Ldsp_ext:
+    bl      SYM(mako_ethrpc_dispatch_ext)
     b       .Ldsp_ret
 .Ldsp_nf:
     movn    x0, #0x7f58                     /* RPC_ERR_METHOD_NOT_FOUND (-32601) */
@@ -2264,82 +2269,58 @@ FN_END mako_ethrpc_dispatch
 
 /* 39. i64 mako_ethrpc_handle_rpc(MakoEthRpcServer *srv, const u8 *req_buf, u64 req_len,
  *                                u8 *resp_buf, u64 resp_cap, u8 *res_tmp, u64 res_tmp_cap)
- *       -> resp_len (>= 0) or negative MAKO_ERR_BOUNDS. */
+ *       -> resp_len (>= 0) or negative MAKO_ERR_BOUNDS. Supports single & JSON-RPC 2.0 batch. */
 FN_BEGIN mako_ethrpc_handle_rpc
     stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
     stp     x23, x24, [sp, #48]
-    stp     x25, x26, [sp, #64]
-    /* [sp,#0..63]=MakoRpcReq, [sp,#64..87]=resp_w, [sp,#88..111]=res_w */
-    sub     sp, sp, #112
+    /* [sp,#0..23]=resp_w */
+    sub     sp, sp, #32
     mov     x19, x0                         /* srv */
     mov     x20, x1                         /* req_buf */
     mov     x21, x2                         /* req_len */
     mov     x22, x5                         /* res_tmp */
     mov     x23, x6                         /* res_tmp_cap */
-    add     x0, sp, #64
+    mov     x0, sp
     mov     x1, x3
     mov     x2, x4
     bl      SYM(mako_json_w_init)
-    add     x0, sp, #88
-    mov     x1, x22
-    mov     x2, x23
-    bl      SYM(mako_json_w_init)
     mov     x0, x20
-    mov     x1, #0
+    mov     x1, x21
+    bl      SYM(mako_rpc_is_batch)
+    cmp     x0, #0
+    b.lt    .Lhrpc_parse_err
+    cbnz    x0, .Lhrpc_batch
+    mov     x0, x19
+    mov     x1, x20
     mov     x2, x21
     mov     x3, sp
-    bl      SYM(mako_rpc_parse_req)
-    cbnz    x0, .Lhrpc_err_noid
-    ldp     x24, x25, [sp, #RPC_REQ_ID_OFF]
-    ldr     x1, [sp, #RPC_REQ_FLAGS]
-    tst     x1, #RPC_FLAG_HAS_ID
-    csel    x25, x25, xzr, ne
-    add     x24, x20, x24
-    csel    x24, x24, xzr, ne
-    ldp     x1, x2, [sp, #RPC_REQ_METHOD_OFF]
-    add     x0, x20, x1
-    mov     x1, x2
-    bl      SYM(mako_ethrpc_route_method)
-    cbz     x0, .Lhrpc_m_nf
-    mov     x1, x0                          /* mid */
+    mov     x4, x22
+    mov     x5, x23
+    bl      SYM(mako_ethrpc_handle_one)
+    b       .Lhrpc_fin
+.Lhrpc_batch:
     mov     x0, x19
-    mov     x2, x20
-    mov     x3, x21
-    mov     x4, sp
-    add     x5, sp, #88
-    bl      SYM(mako_ethrpc_dispatch)
-    cbnz    x0, .Lhrpc_err_id
-    add     x0, sp, #64
-    mov     x1, x24
-    mov     x2, x25
-    mov     x3, x22
-    ldr     x4, [sp, #(88 + JSON_W_LEN)]
-    bl      SYM(mako_rpc_write_result)
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, sp
+    mov     x4, x22
+    mov     x5, x23
+    bl      SYM(mako_ethrpc_handle_batch)
     b       .Lhrpc_fin
-.Lhrpc_m_nf:
-    movn    x0, #0x7f58                     /* RPC_ERR_METHOD_NOT_FOUND */
-.Lhrpc_err_id:
-    mov     x3, x0
-    add     x0, sp, #64
-    mov     x1, x24
-    mov     x2, x25
-    bl      SYM(mako_rpc_write_error)
-    b       .Lhrpc_fin
-.Lhrpc_err_noid:
-    mov     x3, x0
-    add     x0, sp, #64
+.Lhrpc_parse_err:
+    mov     x3, x0                          /* RPC_ERR_PARSE */
+    mov     x0, sp
     mov     x1, #0
     mov     x2, #0
     bl      SYM(mako_rpc_write_error)
 .Lhrpc_fin:
     cbnz    x0, .Lhrpc_ret
-    ldr     x0, [sp, #(64 + JSON_W_LEN)]
+    ldr     x0, [sp, #JSON_W_LEN]
 .Lhrpc_ret:
-    add     sp, sp, #112
-    ldp     x25, x26, [sp, #64]
+    add     sp, sp, #32
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]

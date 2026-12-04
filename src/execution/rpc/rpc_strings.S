@@ -69,6 +69,38 @@ SYM(mako_ethrpc_s_m_client_ver):
 SYM(mako_ethrpc_s_m_net_ver):
     .ascii "net_version"
 
+.globl SYM(mako_ethrpc_s_m_syncing)
+SYM(mako_ethrpc_s_m_syncing):
+    .ascii "eth_syncing"
+
+.globl SYM(mako_ethrpc_s_m_blob_bf)
+SYM(mako_ethrpc_s_m_blob_bf):
+    .ascii "eth_blobBaseFee"
+
+.globl SYM(mako_ethrpc_s_m_proto_ver)
+SYM(mako_ethrpc_s_m_proto_ver):
+    .ascii "eth_protocolVersion"
+
+.globl SYM(mako_ethrpc_s_m_net_listen)
+SYM(mako_ethrpc_s_m_net_listen):
+    .ascii "net_listening"
+
+.globl SYM(mako_ethrpc_s_m_blk_txc_num)
+SYM(mako_ethrpc_s_m_blk_txc_num):
+    .ascii "eth_getBlockTransactionCountByNumber"
+
+.globl SYM(mako_ethrpc_s_m_blk_txc_hash)
+SYM(mako_ethrpc_s_m_blk_txc_hash):
+    .ascii "eth_getBlockTransactionCountByHash"
+
+.globl SYM(mako_ethrpc_s_m_blk_rcpts)
+SYM(mako_ethrpc_s_m_blk_rcpts):
+    .ascii "eth_getBlockReceipts"
+
+.globl SYM(mako_ethrpc_s_m_fee_hist)
+SYM(mako_ethrpc_s_m_fee_hist):
+    .ascii "eth_feeHistory"
+
 /* --- Block tags --- */
 .globl SYM(mako_ethrpc_s_latest)
 SYM(mako_ethrpc_s_latest):
@@ -293,3 +325,48 @@ SYM(mako_ethrpc_s_http_bad):
 .globl SYM(mako_ethrpc_s_http_mna)
 SYM(mako_ethrpc_s_http_mna):
     .ascii "{\"error\":\"method not allowed\"}"
+
+/* --- Extended RPC & eth_feeHistory literals --- */
+.globl SYM(mako_ethrpc_s_false)
+SYM(mako_ethrpc_s_false):
+    .ascii "false"
+
+.globl SYM(mako_ethrpc_s_true)
+SYM(mako_ethrpc_s_true):
+    .ascii "true"
+
+.globl SYM(mako_ethrpc_s_one_qty)
+SYM(mako_ethrpc_s_one_qty):
+    .ascii "\"0x1\""
+
+.globl SYM(mako_ethrpc_s_proto_hex)
+SYM(mako_ethrpc_s_proto_hex):
+    .ascii "\"0x44\""
+
+.globl SYM(mako_ethrpc_s_fh_oldest)
+SYM(mako_ethrpc_s_fh_oldest):
+    .ascii "{\"oldestBlock\":"
+
+.globl SYM(mako_ethrpc_s_fh_bf)
+SYM(mako_ethrpc_s_fh_bf):
+    .ascii ",\"baseFeePerGas\":["
+
+.globl SYM(mako_ethrpc_s_fh_ratio)
+SYM(mako_ethrpc_s_fh_ratio):
+    .ascii "],\"gasUsedRatio\":["
+
+.globl SYM(mako_ethrpc_s_fh_blob_bf)
+SYM(mako_ethrpc_s_fh_blob_bf):
+    .ascii "],\"baseFeePerBlobGas\":["
+
+.globl SYM(mako_ethrpc_s_fh_blob_r)
+SYM(mako_ethrpc_s_fh_blob_r):
+    .ascii "],\"blobGasUsedRatio\":["
+
+.globl SYM(mako_ethrpc_s_fh_reward)
+SYM(mako_ethrpc_s_fh_reward):
+    .ascii "],\"reward\":["
+
+.globl SYM(mako_ethrpc_s_fh_end)
+SYM(mako_ethrpc_s_fh_end):
+    .ascii "]}"
