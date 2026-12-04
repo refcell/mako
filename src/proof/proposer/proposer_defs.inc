@@ -484,4 +484,80 @@
 #define AREP_IGNORE_TOTAL         48
 #define AREP_WAIT_TOTAL           56
 
+/* AWS Nitro DER X.509 certificate & attestation document verifier (nitro_x509.S). */
+#define DTLV_SIZE                 32
+#define DTLV_TAG                  0
+#define DTLV_VAL_OFF              8
+#define DTLV_VAL_LEN              16
+#define DTLV_TOTAL_LEN            24
+
+#define DER_TAG_BOOLEAN           0x01
+#define DER_TAG_INTEGER           0x02
+#define DER_TAG_BIT_STRING        0x03
+#define DER_TAG_OCTET_STRING      0x04
+#define DER_TAG_OID               0x06
+#define DER_TAG_UTCTIME           0x17
+#define DER_TAG_GENTIME           0x18
+#define DER_TAG_SEQUENCE          0x30
+#define DER_TAG_CTX0              0xA0
+#define DER_TAG_CTX3              0xA3
+
+#define X509_FL_SIG_P384_SHA384   1
+#define X509_FL_SPKI_EC_P384      2
+#define X509_FL_HAS_BC            4
+#define X509_FL_IS_CA             8
+#define X509_FL_HAS_PATHLEN       16
+#define X509_FL_HAS_KU            32
+#define X509_FL_KU_DIGSIG         64
+#define X509_FL_KU_CERTSIGN       128
+
+#define X509_MAX_EXTS             64
+#define X509_MAX_TBS_OPT          4
+#define X509_P384_PUBKEY_LEN      97
+
+#define X509_SIZE                 128
+#define X509_TBS_OFF              0
+#define X509_TBS_LEN              8
+#define X509_ISSUER_OFF           16
+#define X509_ISSUER_LEN           24
+#define X509_SUBJECT_OFF          32
+#define X509_SUBJECT_LEN          40
+#define X509_NOT_BEFORE           48
+#define X509_NOT_AFTER            56
+#define X509_PUBKEY_OFF           64
+#define X509_PUBKEY_LEN           72
+#define X509_SIG_OFF              80
+#define X509_SIG_LEN              88
+#define X509_FLAGS                96
+#define X509_PATH_LEN_MAX         104
+#define X509_DER_PTR              112
+#define X509_DER_LEN              120
+
+/* M-02 Nitro attestation document content-validation struct (128B = 1<<7). */
+#define NDOC_MAX_CABUNDLE         32
+#define NDOC_MAX_CERT_LEN         1024
+#define NDOC_MAX_PCRS             32
+#define NDOC_MAX_PCR_IDX          31
+#define NDOC_MAX_PUBKEY_LEN       1024
+#define NDOC_MAX_USER_DATA        512
+#define NDOC_MAX_NONCE            512
+
+#define NDOC_SIZE                 128
+#define NDOC_MODULE_ID_LEN        0
+#define NDOC_TIMESTAMP_MS         8
+#define NDOC_DIGEST_SHA384        16
+#define NDOC_CABUNDLE_COUNT       24
+#define NDOC_LEAF_CERT_LEN        32
+#define NDOC_PCR_COUNT            40
+#define NDOC_HAS_PUBKEY           48
+#define NDOC_PUBKEY_LEN           56
+#define NDOC_USER_DATA_LEN        64
+#define NDOC_NONCE_LEN            72
+#define NDOC_ALL_PCRS_ZERO        80
+#define NDOC_MAX_PCR_INDEX        88
+#define NDOC_MIN_CA_CERT_LEN      96
+#define NDOC_MAX_CA_CERT_LEN      104
+#define NDOC_FLAGS                112
+#define NDOC_RESERVED             120
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
