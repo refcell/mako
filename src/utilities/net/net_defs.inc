@@ -95,4 +95,42 @@
 #define IPV6_CIDR_PREFIX      16
 #define IPV6_CIDR_SIZE        24
 
+/* EIP-778 Ethereum Node Record (enr:) constants & MakoEnrRecord (176 bytes). */
+#define ENR_MAX_RLP_LEN       300
+#define ENR_MAX_TEXT_LEN      404
+#define ENR_SIG_LEN           64
+#define ENR_PUBKEY_LEN        33
+#define ENR_MAX_PAIRS         32
+
+#define ENR_KEY_OTHER         0
+#define ENR_KEY_ID            1
+#define ENR_KEY_IP            2
+#define ENR_KEY_IP6           3
+#define ENR_KEY_TCP           4
+#define ENR_KEY_UDP           5
+#define ENR_KEY_TCP6          6
+#define ENR_KEY_UDP6          7
+#define ENR_KEY_SECP256K1     8
+
+#define ENR_FLAG_ID_V4        1
+#define ENR_FLAG_IP4          2
+#define ENR_FLAG_IP6          4
+#define ENR_FLAG_TCP          8
+#define ENR_FLAG_UDP          16
+#define ENR_FLAG_SECP256K1    32
+#define ENR_FLAG_TCP6         64
+#define ENR_FLAG_UDP6         128
+
+#define ENR_R_FLAGS           0
+#define ENR_R_SEQ             8
+#define ENR_R_IPV4            16
+#define ENR_R_TCP             24
+#define ENR_R_UDP             32
+#define ENR_R_TCP6            40
+#define ENR_R_UDP6            48
+#define ENR_R_IP6             56
+#define ENR_R_PUBKEY          72
+#define ENR_R_SIG             112
+#define ENR_R_SIZE            176
+
 #endif /* MAKO_NET_DEFS_INC */
