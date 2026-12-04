@@ -459,4 +459,70 @@
 #define KVC_SIZE               160
 #define KVC_MAX_BASE_KEY       56       /* 64 - 8B BE block_number suffix */
 
+/* Atomic staged WriteBatch & read-your-writes snapshot session (src/execution/db/batch_session.S):
+ * Matches base/base crates/execution/trie/src/batch_provider.rs (BaseProofsBatchSession):
+ * append-only staged write log, O(1) savepoints/rollback, read-your-writes overlay & versioned
+ * lookups, snapshot-isolation conflict checks, zero-side-effect abort, and deduplicated commit.
+ *
+ * MakoBatchEntry (128 bytes, stride = 1 << 7):
+ *   +0:  u64 op (0=EMPTY, 1=PUT, 2=DEL)   +8:  u64 klen (1..64)
+ *   +16: u64 val_off (offset in val_buf)  +24: u64 val_len (0..4096)
+ *   +32: u64 stage_seq                    +40: u64 flags
+ *   +48: u64 reserved0                    +56: u64 reserved1
+ *   +64: u8  key[64]
+ */
+#define KVB_OP_EMPTY           0
+#define KVB_OP_PUT             1
+#define KVB_OP_DEL             2
+
+#define KVB_ENT_OP             0
+#define KVB_ENT_KLEN           8
+#define KVB_ENT_VAL_OFF        16
+#define KVB_ENT_VAL_LEN        24
+#define KVB_ENT_SEQ            32
+#define KVB_ENT_FLAGS          40
+#define KVB_ENT_KEY            64
+#define KVB_ENT_SIZE           128
+#define KVB_ENT_SHIFT          7
+
+/* MakoBatchSavepoint (32 bytes): O(1) nested rollback point inside an open MakoBatchSession. */
+#define KVB_SP_ENT_LEN         0
+#define KVB_SP_VAL_USED        8
+#define KVB_SP_STAGE_SEQ       16
+#define KVB_SP_BLOCK_NUM       24
+#define KVB_SP_SIZE            32
+
+/* MakoBatchSession (128 bytes, 16-byte aligned):
+ *   +0:   MakoKvStore *kv           +8:   MakoBatchEntry *ent_ptr
+ *   +16:  u64 ent_cap               +24:  u64 ent_len
+ *   +32:  u8 *val_buf               +40:  u64 val_cap
+ *   +48:  u64 val_used              +56:  u64 state (0=OPEN, 1=COMMITTED, 2=ABORTED)
+ *   +64:  u64 stage_seq             +72:  u64 puts_staged
+ *   +80:  u64 dels_staged           +88:  u64 commits
+ *   +96:  u64 read_hits_stage       +104: u64 read_hits_base
+ *   +112: u64 block_num             +120: u64 base_seq
+ */
+#define KVB_STATE_OPEN         0
+#define KVB_STATE_COMMITTED    1
+#define KVB_STATE_ABORTED      2
+
+#define KVB_KV                 0
+#define KVB_ENT_PTR            8
+#define KVB_ENT_CAP            16
+#define KVB_ENT_LEN            24
+#define KVB_VAL_BUF            32
+#define KVB_VAL_CAP            40
+#define KVB_VAL_USED           48
+#define KVB_STATE              56
+#define KVB_STAGE_SEQ          64
+#define KVB_PUTS_STAGED        72
+#define KVB_DELS_STAGED        80
+#define KVB_COMMITS            88
+#define KVB_READ_HITS_STAGE    96
+#define KVB_READ_HITS_BASE     104
+#define KVB_BLOCK_NUM          112
+#define KVB_BASE_SEQ           120
+#define KVB_SIZE               128
+
+
 #endif /* MAKO_DB_INC */
