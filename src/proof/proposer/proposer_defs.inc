@@ -410,4 +410,78 @@
 #define NPOOL_HAS_PENDING         24
 #define NPOOL_PENDING_HASH        32
 
+/* --- Phase 11: Proposer Admin RPC, PerChainConfig, AnchorUpdater & AttemptReporter --- */
+#define ADM_METH_START            1
+#define ADM_METH_STOP             2
+#define ADM_METH_RUNNING          3
+#define ADM_RESP_NULL             0
+#define ADM_RESP_BOOL             1
+#define ADM_RESP_ERROR            2
+
+/* MakoAdminState (64 bytes = 1 << 6): proposer admin control state. */
+#define ADM_SIZE                  64
+#define ADM_RUNNING               0
+#define ADM_START_COUNT           8
+#define ADM_STOP_COUNT            16
+#define ADM_LAST_CHANGE_TS        24
+#define ADM_LOCKED                32
+#define ADM_REQ_COUNT             40
+#define ADM_ERR_COUNT             48
+#define ADM_FLAGS                 56
+
+/* PerChainConfig (256 bytes = 1 << 8; binary wire = 212 bytes). */
+#define PCC_BINARY_SIZE           212
+#define PCC_SIZE                  256
+#define PCC_CHAIN_ID              0
+#define PCC_L1_NUM                8
+#define PCC_L2_NUM                16
+#define PCC_L2_TIME               24
+#define PCC_GAS_LIMIT             32
+#define PCC_BLOCK_TIME            40
+#define PCC_L1_HASH               48
+#define PCC_L2_HASH               80
+#define PCC_SCALAR                112
+#define PCC_OVERHEAD              144
+#define PCC_BATCHER_ADDR          176
+#define PCC_DEPOSIT_ADDR          196
+#define PCC_SYSCFG_ADDR           216
+
+/* AnchorUpdater cache & step actions (MakoAnchorCache = 128 bytes = 1 << 7). */
+#define ANC_ACT_WAIT              0
+#define ANC_ACT_SUBMIT            1
+#define ANC_ACT_SKIP              2
+#define ANC_ACT_INVALIDATE        3
+#define ANC_PRE_BLACKLISTED       1
+#define ANC_PRE_RETIRED           2
+#define ANC_PRE_PAUSED            4
+#define ANC_PRE_RESPECTED         8
+#define ANC_SIZE                  128
+#define ANC_HAS_CACHED            0
+#define ANC_L2_BLOCK              8
+#define ANC_ROOT                  16
+#define ANC_ANCHOR_GAME           48
+#define ANC_NEXT_GAME             68
+#define ANC_UPDATED_TOTAL         88
+#define ANC_SKIPPED_TOTAL         96
+#define ANC_ERROR_TOTAL           104
+#define ANC_LAST_L2_SET           112
+#define ANC_FLAGS                 120
+
+/* AttemptReporter counters (MakoAttemptCounters = 64 bytes = 1 << 6). */
+#define AREP_ACT_WAIT             0
+#define AREP_ACT_SUBMIT           1
+#define AREP_ACT_REPROVE          2
+#define AREP_ACT_DROP             3
+#define AREP_ACT_IGNORE           4
+#define AREP_DROP_RETRIES_EXH     4
+#define AREP_SIZE                 64
+#define AREP_TEE_OBTAINED         0
+#define AREP_TEE_FALLBACK         8
+#define AREP_PROOF_RETRIES        16
+#define AREP_RETRIES_EXHAUSTED    24
+#define AREP_SUBMIT_TOTAL         32
+#define AREP_DROP_TOTAL           40
+#define AREP_IGNORE_TOTAL         48
+#define AREP_WAIT_TOTAL           56
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
