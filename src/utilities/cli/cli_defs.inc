@@ -58,4 +58,30 @@
 #define ENV_VAL_LEN           24
 #define ENV_ENTRY_SIZE        32
 
+/* Zero-alloc TOML config parser bounds, value kinds, sections, and MakoTomlEntry (48B). */
+#define TOML_MAX_KEY_LEN      64
+#define TOML_MAX_VAL_LEN      256
+#define TOML_MAX_LINES        256
+#define TOML_MAX_SECT_LEN     64
+
+#define TOML_KIND_NONE        0
+#define TOML_KIND_SECTION     1
+#define TOML_KIND_STRING      2
+#define TOML_KIND_INT         3
+#define TOML_KIND_BOOL        4
+
+#define TOML_SECT_ROOT        0
+#define TOML_SECT_RPC         1
+#define TOML_SECT_METRICS     2
+#define TOML_SECT_LOG         3
+#define TOML_SECT_OTHER       4
+
+#define TOML_E_KIND           0
+#define TOML_E_KEY_OFF        8
+#define TOML_E_KEY_LEN        16
+#define TOML_E_VAL_OFF        24
+#define TOML_E_VAL_LEN        32
+#define TOML_E_NUM            40
+#define TOML_E_SIZE           48
+
 #endif /* MAKO_CLI_DEFS_INC */
