@@ -119,12 +119,22 @@ def _fp_minmax_bits(
     core = z3.If(both_zero, z_res, cmp_sel)
     if is_num:
         qbit = 51 if nb == 8 else 22
-        a_snan = z3.And(z3.fpIsNaN(a), z3.Extract(qbit, qbit, a_b) == z3.BitVecVal(0, 1))
-        b_snan = z3.And(z3.fpIsNaN(b), z3.Extract(qbit, qbit, b_b) == z3.BitVecVal(0, 1))
+        qmask = bv64(1 << 51) if nb == 8 else bv32(1 << 22)
+        a_nan, b_nan = z3.fpIsNaN(a), z3.fpIsNaN(b)
+        a_snan = z3.And(a_nan, z3.Extract(qbit, qbit, a_b) == z3.BitVecVal(0, 1))
+        b_snan = z3.And(b_nan, z3.Extract(qbit, qbit, b_b) == z3.BitVecVal(0, 1))
         res = z3.If(
-            z3.Or(a_snan, b_snan, z3.And(z3.fpIsNaN(a), z3.fpIsNaN(b))),
-            qnan,
-            z3.If(z3.fpIsNaN(a), b_b, z3.If(z3.fpIsNaN(b), a_b, core)),
+            a_snan,
+            a_b | qmask,
+            z3.If(
+                b_snan,
+                b_b | qmask,
+                z3.If(
+                    z3.And(a_nan, b_nan),
+                    a_b,
+                    z3.If(a_nan, b_b, z3.If(b_nan, a_b, core)),
+                ),
+            ),
         )
     else:
         res = z3.If(z3.Or(z3.fpIsNaN(a), z3.fpIsNaN(b)), qnan, core)

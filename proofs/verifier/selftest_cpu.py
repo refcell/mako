@@ -1694,7 +1694,7 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
     for i in range(8):
         hw_w = int.from_bytes(out_edge.raw[i * 4:(i + 1) * 4], "little")
         sm_w = int.from_bytes(sem_ve[i * 4:(i + 1) * 4], "little")
-        if i in (3, 7):  # sNaN lane: hardware quiets payload (0x7fc00001), model returns qNaN
+        if i == 3:  # FMULX sNaN lane: hardware quiets payload (0x7fc00001), model returns qNaN
             assert (hw_w & 0x7FC00000) == 0x7FC00000 and (hw_w & 0x007FFFFF) != 0
             assert sm_w == 0x7FC00000, f"expected canonical qNaN on lane {i}, got {sm_w:#x}"
         else:
@@ -1791,6 +1791,135 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         f"neon_idx edges mismatch:\n  hw ={out_ix.raw.hex()}\n  sem={sem_ix.hex()}"
     )
     checks += 1
+    # 16. Directed FP-to-int & FRINT32/64 (isa_fp_cvt.py) + FMAXNM/FMINNM sNaN parity.
+    fpc_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_fp_cvt_order\n"
+        "    fmov    s0, w0\n"
+        "    fcvtms  w1, s0\n"
+        "    fcvtns  w2, s0\n"
+        "    fcvtas  w3, s0\n"
+        "    fcvtps  w4, s0\n"
+        "    cmp     w1, w2\n"
+        "    cset    w5, le\n"
+        "    cmp     w2, w4\n"
+        "    cset    w6, le\n"
+        "    and     w5, w5, w6\n"
+        "    cmp     w1, w3\n"
+        "    cset    w6, le\n"
+        "    and     w5, w5, w6\n"
+        "    cmp     w3, w4\n"
+        "    cset    w6, le\n"
+        "    and     w0, w5, w6\n"
+        "    ret\n"
+        "FN_END selftest_fp_cvt_order\n"
+        "FN_BEGIN selftest_fp_cvt_edges\n"
+        "    ldr     d0, [x0, #0]\n"
+        "    fcvtns  w2, d0\n"
+        "    fcvtas  w3, d0\n"
+        "    fcvtps  w4, d0\n"
+        "    fcvtms  w5, d0\n"
+        "    stp     w2, w3, [x1, #0]\n"
+        "    stp     w4, w5, [x1, #8]\n"
+        "    fcvtnu  w2, d0\n"
+        "    fcvtau  w3, d0\n"
+        "    fcvtpu  w4, d0\n"
+        "    fcvtmu  w5, d0\n"
+        "    stp     w2, w3, [x1, #16]\n"
+        "    stp     w4, w5, [x1, #24]\n"
+        "    ldr     s1, [x0, #8]\n"
+        "    frint32z s2, s1\n"
+        "    frint32x s3, s1\n"
+        "    frint64z s4, s1\n"
+        "    frint64x s5, s1\n"
+        "    stp     s2, s3, [x1, #32]\n"
+        "    stp     s4, s5, [x1, #40]\n"
+        "    ldr     s6, [x0, #12]\n"
+        "    fmaxnm  s2, s1, s6\n"
+        "    fminnm  s3, s1, s6\n"
+        "    stp     s2, s3, [x1, #48]\n"
+        "    ldr     h6, [x0, #16]\n"
+        "    ldr     h7, [x0, #18]\n"
+        "    fmaxnm  h2, h6, h7\n"
+        "    fminnm  h3, h6, h7\n"
+        "    str     h2, [x1, #56]\n"
+        "    str     h3, [x1, #58]\n"
+        "    ldr     q0, [x0, #16]\n"
+        "    ldr     q1, [x0, #32]\n"
+        "    fmaxnm  v2.4s, v0.4s, v1.4s\n"
+        "    fminnm  v3.4s, v0.4s, v1.4s\n"
+        "    stp     q2, q3, [x1, #64]\n"
+        "    ret\n"
+        "FN_END selftest_fp_cvt_edges\n"
+    )
+    fc_s = td / "st_fp_cvt.S"
+    fc_o = td / "st_fp_cvt.o"
+    fc_dl = td / "libst_fp_cvt.dylib"
+    fc_s.write_text(fpc_asm)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", "-march=armv8.5-a+fp16",
+        f"-I{REPO_ROOT / 'include'}", "-c", str(fc_s), "-o", str(fc_o),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(fc_o), "-o", str(fc_dl)])
+    fc_lib = ctypes.CDLL(str(fc_dl))
+    fc_fns = load_object(fc_o)
+    verify_function(
+        fc_fns["selftest_fp_cvt_order"],
+        ProofSpec(
+            name="selftest_fp_cvt_order",
+            precond=lambda st: z3.And(
+                z3.fpGEQ(
+                    z3.fpBVToFP(z3.Extract(31, 0, st.regs[0]), z3.Float32()),
+                    z3.FPVal(-100000.0, z3.Float32()),
+                ),
+                z3.fpLEQ(
+                    z3.fpBVToFP(z3.Extract(31, 0, st.regs[0]), z3.Float32()),
+                    z3.FPVal(100000.0, z3.Float32()),
+                ),
+            ),
+            postcond=lambda e, r: r.regs[0] == bv64(1),
+        ),
+    )
+    checks += 1
+    fc_lib.selftest_fp_cvt_edges.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    # Test exact half-integers, overflow boundaries, qNaN/Inf, and sNaN FMAXNM/FMINNM parity.
+    edge_cases = [
+        (0x3FE0000000000000, 0x7F800001, 0x3FC00000, 0x7C01, 0x3E00),  # +0.5, sNaN vs 1.5
+        (0xBFE0000000000000, 0x4F000000, 0x7FC00000, 0x7E00, 0x3E00),  # -0.5, 2^31 vs qNaN
+        (0x41DFFFFFFFC00000, 0xCF000000, 0x7F800002, 0x7E01, 0x7C02),  # 2^31-0.5, -2^31, q/sNaN
+        (0xC1E0000000400000, 0x7FC00000, 0xFF800000, 0x7C01, 0x7C02),  # -2^31-0.5, qNaN, s/sNaN
+        (0x41EFFFFFFFE00000, 0x80000000, 0x3FC00000, 0xBC00, 0x7C01),  # 2^32-0.5, -0.0, -1/sNaN
+    ]
+    for d0_b, s1_b, s6_b, h6_b, h7_b in edge_cases:
+        in_fc = bytearray(48)
+        in_fc[0:8] = d0_b.to_bytes(8, "little")
+        in_fc[8:12] = s1_b.to_bytes(4, "little")
+        in_fc[12:16] = s6_b.to_bytes(4, "little")
+        in_fc[16:18] = h6_b.to_bytes(2, "little")
+        in_fc[18:20] = h7_b.to_bytes(2, "little")
+        in_fc[20:24] = s1_b.to_bytes(4, "little")
+        in_fc[24:28] = 0x7FC00005.to_bytes(4, "little")
+        in_fc[28:32] = 0x7F800009.to_bytes(4, "little")
+        in_fc[32:36] = 0x3FC00000.to_bytes(4, "little")
+        in_fc[36:40] = s6_b.to_bytes(4, "little")
+        in_fc[40:44] = 0x7F800003.to_bytes(4, "little")
+        in_fc[44:48] = 0x7FC00004.to_bytes(4, "little")
+        out_fc = ctypes.create_string_buffer(96)
+        fc_lib.selftest_fp_cvt_edges(ctypes.create_string_buffer(bytes(in_fc), 48), out_fc)
+        st_fc = _eval_concrete_fn(
+            fc_fns["selftest_fp_cvt_edges"],
+            {0: 0x1000, 1: 0x2000},
+            {0x1000: bytes(in_fc), 0x2000: bytes(96)},
+        )
+        sem_fc = b"".join(
+            z3.simplify(load_le(st_fc.mem, bv64(0x2000 + o), 8)).as_long().to_bytes(8, "little")
+            for o in range(0, 96, 8)
+        )
+        assert out_fc.raw == sem_fc, (
+            f"fp_cvt/sNaN edges mismatch for d0=0x{d0_b:016x}:\n"
+            f"  hw ={out_fc.raw.hex()}\n  sem={sem_fc.hex()}"
+        )
+        checks += 1
     return checks
 
 

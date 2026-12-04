@@ -1279,6 +1279,76 @@ def run_soundness_suite(td: Path | None = None) -> int:
         "_reduce_store_selects must not descend into quantified formulas"
     )
     n += 1
+    # 66. FMAXNM sNaN parity & directed FCVT overflow/tie rounding must fail closed.
+    fpc_snd_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd66_fmaxnm_snan\n"
+        "    fmov    s0, w0\n"
+        "    fmov    s1, w1\n"
+        "    fmaxnm  s2, s0, s1\n"
+        "    fmov    w0, s2\n"
+        "    ret\n"
+        "FN_END snd66_fmaxnm_snan\n"
+        "FN_BEGIN snd66_fcvt_ovf\n"
+        "    fmov    d0, x0\n"
+        "    fcvtns  w0, d0\n"
+        "    ret\n"
+        "FN_END snd66_fcvt_ovf\n"
+    )
+    fpc_s = td / "snd_fp_cvt.S"
+    fpc_o = td / "snd_fp_cvt.o"
+    fpc_s.write_text(fpc_snd_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(fpc_s), "-o", str(fpc_o)],
+        check=True,
+    )
+    fn_fpc = load_object(fpc_o)
+    _expect_fail(
+        "fmaxnm_snan_must_not_return_number",
+        lambda: verify_function(
+            fn_fpc["snd66_fmaxnm_snan"],
+            ProofSpec(
+                name="snd66_fmaxnm_snan",
+                precond=lambda st: z3.And(
+                    st.regs[0] == bv64(0x7F800001),
+                    st.regs[1] == bv64(0x3FC00000),
+                ),
+                postcond=lambda e, r: r.regs[0] == bv64(0x3FC00000),
+            ),
+        ),
+    )
+    verify_function(
+        fn_fpc["snd66_fmaxnm_snan"],
+        ProofSpec(
+            name="snd66_fmaxnm_snan_ok",
+            precond=lambda st: z3.And(
+                st.regs[0] == bv64(0x7F800001),
+                st.regs[1] == bv64(0x3FC00000),
+            ),
+            postcond=lambda e, r: r.regs[0] == bv64(0x7FC00001),
+        ),
+    )
+    _expect_fail(
+        "fcvtns_boundary_2p31_minus_half_must_saturate",
+        lambda: verify_function(
+            fn_fpc["snd66_fcvt_ovf"],
+            ProofSpec(
+                name="snd66_fcvt_ovf",
+                precond=lambda st: st.regs[0] == bv64(0x41DFFFFFFFC00000),
+                postcond=lambda e, r: r.regs[0] == bv64(0x80000000),
+            ),
+        ),
+    )
+    verify_function(
+        fn_fpc["snd66_fcvt_ovf"],
+        ProofSpec(
+            name="snd66_fcvt_ovf_ok",
+            precond=lambda st: st.regs[0] == bv64(0x41DFFFFFFFC00000),
+            postcond=lambda e, r: r.regs[0] == bv64(0x7FFFFFFF),
+        ),
+    )
+    n += 1
 
     return n
 
