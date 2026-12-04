@@ -103,4 +103,64 @@
 #define SACT_TARGET_BLOCK     24
 
 
+/* Dispute attempt lifecycle constants (base-proof-challenge/src/dispute_attempt.rs parity). */
+#define DINT_CHALLENGE          0
+#define DINT_NULLIFY            1
+
+#define DSRC_TEE                0
+#define DSRC_ZK                 1
+
+#define DPH_AWAITING_PROVER     0
+#define DPH_READY               1
+#define DPH_NEEDS_REPROVE       2
+#define DPH_DROPPED             3
+#define DPH_IGNORED             4
+
+#define DACT_IDLE               0
+#define DACT_POLL_PROVER        1
+#define DACT_CHECK_CHAIN        2
+#define DACT_SUBMIT             3
+#define DACT_REPROVE            4
+#define DACT_DROP               5
+#define DACT_IGNORE             6
+
+#define DA_FLG_HAS_ZK_FALLBACK  1
+#define DA_FLG_FB_CHALLENGE     2
+#define DA_FLG_PROVER_POLLED    4
+#define DA_FLG_CHAIN_CHECKED    8
+
+/* Revert codes (compatible with pipeline.S SUBM_REV_* 0..6 + generic transient=7). */
+#define DREV_NONE               0
+#define DREV_ALREADY_PROVEN     2
+#define DREV_L1_TOO_OLD         3
+#define DREV_INVALID_PARENT     4
+#define DREV_INVALID_SIGNER     5
+#define DREV_INVALID_PROOF      6
+#define DREV_TRANSIENT          7
+
+/* Bond claiming actions (base-proof-challenge/src/bond.rs parity). */
+#define BCLAIM_NONE             0
+#define BCLAIM_RESOLVE          1
+#define BCLAIM_UNLOCK           2
+#define BCLAIM_WITHDRAW         3
+
+/* MakoDisputeAttempt (64 bytes = 1 << 6): one active challenger dispute attempt.
+ *  [0]  game_id            (u64)
+ *  [8]  phase              (u64: DPH_*)
+ *  [16] source             (u64: DSRC_TEE|DSRC_ZK)
+ *  [24] intent             (u64: DINT_CHALLENGE|DINT_NULLIFY)
+ *  [32] started_at         (u64 monotonic timestamp)
+ *  [40] proof_retries      (u64 prover failures / timeouts)
+ *  [48] tee_submit_retries (u64 generic TEE tx failures)
+ *  [56] flags              (u64 DA_FLG_* bitmask) */
+#define DATT_SIZE               64
+#define DATT_GAME_ID            0
+#define DATT_PHASE              8
+#define DATT_SOURCE             16
+#define DATT_INTENT             24
+#define DATT_STARTED_AT         32
+#define DATT_PROOF_RETRIES      40
+#define DATT_TEE_RETRIES        48
+#define DATT_FLAGS              56
+
 #endif /* MAKO_PROOF_CHALLENGER_DEFS_INC */
