@@ -192,4 +192,57 @@
 #define L2P_L1INFO_IST_LEN    176
 #define L2P_L1INFO_JOV_LEN    178
 
+/* --- Phase 11: SP1 Range & Aggregation Proof Codec & Witness Collector --- */
+#define ZKAGG_MAX_RANGES          32
+#define ZKAGG_MAX_L1_HDRS         64
+#define ZKAGG_MAX_TOTAL_ROOTS     256
+#define ZKAGG_PACKED_FIXED        228       /* 20+32+32+8+32+8+32+32+32 */
+
+/* MakoRangeBootInfo (256 bytes = 1 << 8): one SP1 range proof BootInfoStruct.
+ *  [0..31]    l1_head[32]            [32..63]   l2_pre_root[32]
+ *  [64..95]   l2_post_root[32]       [96..127]  rollup_config_hash[32]
+ *  [128..159] schedule_id[32]        [160]      l2_pre_block (u64)
+ *  [168]      l2_post_block (u64)    [176]      interval (u64, > 0)
+ *  [184]      roots_ptr (const u8*)  [192]      roots_count (u64)
+ *  [200]      l1_found (u64)         [208..255] reserved */
+#define ZKRB_SIZE                 256
+#define ZKRB_L1_HEAD              0
+#define ZKRB_L2_PRE_ROOT          32
+#define ZKRB_L2_POST_ROOT         64
+#define ZKRB_ROLLUP_CFG_HASH      96
+#define ZKRB_SCHEDULE_ID          128
+#define ZKRB_L2_PRE_BLOCK         160
+#define ZKRB_L2_POST_BLOCK        168
+#define ZKRB_INTERVAL             176
+#define ZKRB_ROOTS_PTR            184
+#define ZKRB_ROOTS_COUNT          192
+#define ZKRB_L1_FOUND             200
+
+/* MakoAggL1Hdr (64 bytes = 1 << 6): minimal L1 header hash link.
+ *  [0..31]  block_hash[32]   [32..63] parent_hash[32] */
+#define ZKAH_SIZE                 64
+#define ZKAH_BLOCK_HASH           0
+#define ZKAH_PARENT_HASH          32
+
+/* MakoAggOutputs (256 bytes = 1 << 8): Solidity AggregationOutputs struct.
+ *  [0..19]    prover_addr[20]        [24]       start_l2_seq (u64)
+ *  [32..63]   l1_head[32]            [64..95]   l2_pre_root[32]
+ *  [96..127]  l2_post_root[32]       [128..159] rollup_config_hash[32]
+ *  [160..191] image_hash[32]         [192..223] schedule_id[32]
+ *  [224]      end_l2_seq (u64)       [232]      roots_ptr (const u8*)
+ *  [240]      roots_count (u64)      [248]      flags (u64) */
+#define ZKAO_SIZE                 256
+#define ZKAO_PROVER_ADDR          0
+#define ZKAO_START_L2_SEQ         24
+#define ZKAO_L1_HEAD              32
+#define ZKAO_L2_PRE_ROOT          64
+#define ZKAO_L2_POST_ROOT         96
+#define ZKAO_ROLLUP_CFG_HASH      128
+#define ZKAO_IMAGE_HASH           160
+#define ZKAO_SCHEDULE_ID          192
+#define ZKAO_END_L2_SEQ           224
+#define ZKAO_ROOTS_PTR            232
+#define ZKAO_ROOTS_COUNT          240
+#define ZKAO_FLAGS                248
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
