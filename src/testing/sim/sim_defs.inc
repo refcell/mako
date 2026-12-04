@@ -78,4 +78,41 @@
 #define CHEP_BAD_FINAL      56
 
 
+/* MakoEquivProposal (64 bytes = 1 << 6): one sequencer/proposer output claim.
+ *  [0..31]  output_root[32]
+ *  [32]     l2_block (u64)
+ *  [40]     proposer_id (u64)
+ *  [48]     tee_valid (u64, 0 or 1)
+ *  [56]     zk_valid (u64, 0 or 1) */
+#define EQPR_SIZE           64
+#define EQPR_ROOT           0
+#define EQPR_L2_BLOCK       32
+#define EQPR_PROPOSER       40
+#define EQPR_TEE_VALID      48
+#define EQPR_ZK_VALID       56
+
+/* Equivocation conflict classification codes. */
+#define EQ_NONE             0
+#define EQ_EQUIVOCATION     1       /* same proposer, same l2_block, differing roots */
+#define EQ_COMPETING        2       /* distinct proposers, same l2_block, differing roots */
+
+/* MakoEquivState (64 bytes): multi-sequencer equivocation + TEE/ZK arbiter DST state.
+ *  [0]  seed (u64)
+ *  [8]  proposals_seen (u64)
+ *  [16] equivocations (u64)
+ *  [24] slashed_bonds (u64)
+ *  [32] dual_disagreements (u64)
+ *  [40] dual_verified (u64)
+ *  [48] bad_finalized (u64 — safety invariant: MUST stay 0)
+ *  [56] digest (u64) */
+#define EQST_SIZE           64
+#define EQST_SEED           0
+#define EQST_SEEN           8
+#define EQST_EQUIV          16
+#define EQST_SLASHED        24
+#define EQST_DISAGREE       32
+#define EQST_VERIFIED       40
+#define EQST_BAD_FINAL      48
+#define EQST_DIGEST         56
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */

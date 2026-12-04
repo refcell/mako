@@ -17,6 +17,7 @@ L_sc_disp:  .ascii "mako-sim: dispute first="
 L_sc_reorg: .ascii "mako-sim: reorg seed="
 L_sc_part:  .ascii "mako-sim: partition first="
 L_sc_chal:  .ascii "mako-sim: challenge first="
+L_sc_equiv: .ascii "mako-sim: equivocation first="
 
 /* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
 FN_BEGIN mako_sim_parse_u64_cstr
@@ -229,9 +230,15 @@ FN_BEGIN mako_sim_parse_mode
     b       .Lspm_done
 .Lspm_c:
     cmp     x0, #99                            /* 'c' -> challenge */
-    b.ne    .Lspm_done
+    b.ne    .Lspm_e
     mov     x2, #8
     mov     x3, #6
+    b       .Lspm_done
+.Lspm_e:
+    cmp     x0, #101                           /* 'e' -> equivocation */
+    b.ne    .Lspm_done
+    mov     x2, #8
+    mov     x3, #7
 .Lspm_done:
     str     x2, [x1]
     mov     x0, x3
@@ -256,6 +263,8 @@ FN_BEGIN mako_sim_print_banner
     b.eq    .Lspb_pt
     cmp     x3, #6
     b.eq    .Lspb_ch
+    cmp     x3, #7
+    b.eq    .Lspb_eq
     ADR_PAGE(x1, L_sc_seed)
     ADD_PAGEOFF(x1, L_sc_seed)
     mov     x2, #15
@@ -289,6 +298,11 @@ FN_BEGIN mako_sim_print_banner
     ADR_PAGE(x1, L_sc_chal)
     ADD_PAGEOFF(x1, L_sc_chal)
     mov     x2, #26
+    b       .Lspb_wr
+.Lspb_eq:
+    ADR_PAGE(x1, L_sc_equiv)
+    ADD_PAGEOFF(x1, L_sc_equiv)
+    mov     x2, #29
 .Lspb_wr:
     bl      SYM(mako_os_write)
     ldp     x29, x30, [sp], #16
@@ -316,6 +330,8 @@ FN_BEGIN mako_sim_dispatch_pair
     b.eq    .Lsdp_part
     cmp     x4, #6
     b.eq    .Lsdp_chal
+    cmp     x4, #7
+    b.eq    .Lsdp_eq
     bl      SYM(mako_sim_run_swarm)
     b       .Lsdp_ret
 .Lsdp_min:
@@ -335,6 +351,9 @@ FN_BEGIN mako_sim_dispatch_pair
     b       .Lsdp_ret
 .Lsdp_chal:
     bl      SYM(mako_sim_challenge_swarm)
+    b       .Lsdp_ret
+.Lsdp_eq:
+    bl      SYM(mako_sim_equivocation_swarm)
 .Lsdp_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
