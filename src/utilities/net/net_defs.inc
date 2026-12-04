@@ -202,4 +202,26 @@
 #define D5_SRC_ID               88      /* u8[32]: ORDINARY/HANDSHAKE 32B src-id */
 #define D5_HDR_SIZE             128
 
+/* libp2p Noise_XX_25519_ChaChaPoly_SHA256 constants & structs. */
+#define NOISE_KEY_LEN           32
+#define NOISE_HASH_LEN          32
+#define NOISE_TAG_LEN           16
+#define NOISE_NONCE_LEN         12
+#define NOISE_FRAME_HDR_LEN     2
+#define NOISE_MAX_MSG_LEN       65535
+#define NOISE_MAX_PT_LEN        65519   /* 65535 - 16 */
+#define NOISE_MAX_FRAME_LEN     65537   /* 2 + 65535 */
+
+/* MakoNoiseCipher layout: 48 bytes. */
+#define NOISE_CS_KEY            0       /* u8[32] */
+#define NOISE_CS_NONCE          32      /* u64: 0 .. UINT64_MAX-1 */
+#define NOISE_CS_HAS_KEY        40      /* u64: 0 or 1 */
+#define NOISE_CS_SIZE           48
+
+/* MakoNoiseSym layout: 112 bytes (embedded MakoNoiseCipher + ck + h). */
+#define NOISE_SS_CS             0       /* MakoNoiseCipher (48B) */
+#define NOISE_SS_CK             48      /* u8[32]: chaining key */
+#define NOISE_SS_H              80      /* u8[32]: handshake hash */
+#define NOISE_SS_SIZE           112
+
 #endif /* MAKO_NET_DEFS_INC */
