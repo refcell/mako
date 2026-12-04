@@ -416,4 +416,161 @@
 #define MP_ARES_SIZE           256
 #define MP_ARES_SHIFT          8
 
+/* Cursor cache operation tags (matching base/base CursorOp) */
+#define CC_OP_NONE             0
+#define CC_OP_SEEK             1
+#define CC_OP_SEEK_EXACT       2
+#define CC_OP_NEXT             3
+#define CC_ENT_F_LIVE          1
+
+/* Cached TrieCursor result entry (1024B = 1 << 10, 16-byte aligned):
+ *   +0:   u64 op (1=SEEK, 2=SEEK_EXACT, 3=NEXT)    +8:  u64 is_storage (0|1)
+ *   +16:  u64 in_plen (0..64)                      +24: u64 found (0|1)
+ *   +32:  u64 out_plen (0..64)                     +40: u64 flags (LIVE=1)
+ *   +48:  u8  addr_hash[32]                        +80: u8  in_path[64]
+ *   +144: u8  out_path[64]                         +208: MakoBranchCompact node (576B -> 784)
+ */
+#define CC_TENT_OP             0
+#define CC_TENT_IS_STOR        8
+#define CC_TENT_IN_PLEN        16
+#define CC_TENT_FOUND          24
+#define CC_TENT_OUT_PLEN       32
+#define CC_TENT_FLAGS          40
+#define CC_TENT_ADDR           48
+#define CC_TENT_IN_PATH        80
+#define CC_TENT_OUT_PATH       144
+#define CC_TENT_NODE           208
+#define CC_TENT_SHIFT          10
+#define CC_TENT_SIZE           1024
+
+/* Cached HashedAccount cursor entry (256B = 1 << 8, 16-byte aligned):
+ *   +0:   u64 op (1=SEEK, 3=NEXT)   +8:  u64 found (0|1)   +16: u64 flags (LIVE=1)
+ *   +32:  u8  in_key[32]            +64: MakoHashedAccEntry val (128B -> 192, pad 64)
+ */
+#define CC_AENT_OP             0
+#define CC_AENT_FOUND          8
+#define CC_AENT_FLAGS          16
+#define CC_AENT_IN_KEY         32
+#define CC_AENT_VAL            64
+#define CC_AENT_SHIFT          8
+#define CC_AENT_SIZE           256
+
+/* Cached HashedStorage cursor entry (256B = 1 << 8, 16-byte aligned):
+ *   +0:   u64 op (1=SEEK, 3=NEXT)   +8:  u64 found (0|1)   +16: u64 flags (LIVE=1)
+ *   +32:  u8  addr_hash[32]         +64: u8  in_slot[32]   +96: MakoHashedStorEntry val (128B)
+ */
+#define CC_SENT_OP             0
+#define CC_SENT_FOUND          8
+#define CC_SENT_FLAGS          16
+#define CC_SENT_ADDR           32
+#define CC_SENT_IN_SLOT        64
+#define CC_SENT_VAL            96
+#define CC_SENT_SHIFT          8
+#define CC_SENT_SIZE           256
+
+/* Cached empty-storage flag entry (64B = 1 << 6, 16-byte aligned):
+ *   +0:   u8  addr_hash[32]   +32: u64 is_empty (0|1)   +40: u64 flags (LIVE=1)
+ */
+#define CC_EENT_ADDR           0
+#define CC_EENT_EMPTY          32
+#define CC_EENT_FLAGS          40
+#define CC_EENT_SHIFT          6
+#define CC_EENT_SIZE           64
+
+/* Shared request-scoped MakoCursorCache (192B, 16-byte aligned):
+ *   +0..+31:   t_ents, t_cap, t_len, t_evict   +32..+63:  a_ents, a_cap, a_len, a_evict
+ *   +64..+95:  s_ents, s_cap, s_len, s_evict   +96..+127: e_ents, e_cap, e_len, e_evict
+ *   +128: u64 target_block   +136: u64 bound   +144: u64 hits       +152: u64 misses
+ *   +160: u64 evictions      +168: u64 flushes +176: u64 reserved[2]
+ */
+#define CC_T_ENTS              0
+#define CC_T_CAP               8
+#define CC_T_LEN               16
+#define CC_T_EVICT             24
+#define CC_A_ENTS              32
+#define CC_A_CAP               40
+#define CC_A_LEN               48
+#define CC_A_EVICT             56
+#define CC_S_ENTS              64
+#define CC_S_CAP               72
+#define CC_S_LEN               80
+#define CC_S_EVICT             88
+#define CC_E_ENTS              96
+#define CC_E_CAP               104
+#define CC_E_LEN               112
+#define CC_E_EVICT             120
+#define CC_TARGET_BLK          128
+#define CC_BOUND               136
+#define CC_HITS                144
+#define CC_MISSES              152
+#define CC_EVICTIONS           160
+#define CC_FLUSHES             168
+#define CC_SIZE                192
+
+/* Block-bound MakoCursorFactory (64B, 16-byte aligned):
+ *   +0:  u64 target_block          +8:  const MakoBranchCache *bcache
+ *   +16: const MakoHashedState *hbase   +24: const MakoHashedState *hoverlay
+ *   +32: MakoCursorCache *cache    +40: u64 flags (BOUND=1, HAS_TRIE=2, HAS_HASHED=4)
+ *   +48: u64 cursors_opened        +56: u64 reserved
+ */
+#define CFAC_TARGET_BLK        0
+#define CFAC_BCACHE            8
+#define CFAC_HBASE             16
+#define CFAC_HOVERLAY          24
+#define CFAC_CACHE             32
+#define CFAC_FLAGS             40
+#define CFAC_OPENED            48
+#define CFAC_SIZE              64
+#define CFAC_F_BOUND           1
+#define CFAC_F_HAS_TRIE        2
+#define CFAC_F_HAS_HASHED      4
+
+/* Cached MakoTrieCursor wrapper (256B, 16-byte aligned):
+ *   +0:   MakoTrieCursor inner (64B)     +64:  MakoCursorCache *cache
+ *   +72:  u64 has_pos   +80:  u64 pos_plen   +88: u64 pending_op  +96: u64 pend_plen
+ *   +104: u64 hits      +112: u64 misses     +120: u64 reserved
+ *   +128: u8  pos_path[64]               +192: u8  pend_path[64]
+ */
+#define CTCUR_INNER            0
+#define CTCUR_CACHE            64
+#define CTCUR_HAS_POS          72
+#define CTCUR_POS_PLEN         80
+#define CTCUR_PEND_OP          88
+#define CTCUR_PEND_PLEN        96
+#define CTCUR_HITS             104
+#define CTCUR_MISSES           112
+#define CTCUR_POS_PATH         128
+#define CTCUR_PEND_PATH        192
+#define CTCUR_SIZE             256
+
+/* Cached MakoHashedAccCursor wrapper (160B, 16-byte aligned):
+ *   +0:   MakoHashedAccCursor inner (32B) +32: MakoCursorCache *cache
+ *   +40:  u64 has_pos   +48: u64 pending_op  +56: u64 hits  +64: u64 misses
+ *   +80:  u8  pos_key[32]                 +112: u8 pend_key[32]
+ */
+#define CHACUR_INNER           0
+#define CHACUR_CACHE           32
+#define CHACUR_HAS_POS         40
+#define CHACUR_PEND_OP         48
+#define CHACUR_HITS            56
+#define CHACUR_MISSES          64
+#define CHACUR_POS_KEY         80
+#define CHACUR_PEND_KEY        112
+#define CHACUR_SIZE            160
+
+/* Cached MakoHashedStorCursor wrapper (208B, 16-byte aligned):
+ *   +0:   MakoHashedStorCursor inner (80B) +80: MakoCursorCache *cache
+ *   +88:  u64 has_pos   +96: u64 pending_op  +104: u64 hits  +112: u64 misses
+ *   +128: u8  pos_slot[32]                 +160: u8 pend_slot[32]
+ */
+#define CHSCUR_INNER           0
+#define CHSCUR_CACHE           80
+#define CHSCUR_HAS_POS         88
+#define CHSCUR_PEND_OP         96
+#define CHSCUR_HITS            104
+#define CHSCUR_MISSES          112
+#define CHSCUR_POS_SLOT        128
+#define CHSCUR_PEND_SLOT       160
+#define CHSCUR_SIZE            208
+
 #endif /* MAKO_TRIE_INC */
