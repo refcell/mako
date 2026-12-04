@@ -326,4 +326,47 @@
 #define DB_SYS_ADDR_OP_VAULT   5        /* 0x420000000000000000000000000000000000001b */
 #define DB_SYS_ADDR_COUNT      6
 
+/* LiveTrieCollector block-stream driver (src/execution/db/live_collector.S):
+ * MakoLiveCollector (128 bytes = 1 << 7, 16-byte aligned):
+ *   +0:  MakoStateDb *db           +8:  MakoIncrStateTrie *incr
+ *   +16: MakoProofHistory *hist    +24: MakoKvStore *kv (nullable)
+ *   +32: u64 retention_blocks      +40: u64 compact_threshold
+ *   +48: u64 has_head              +56: u64 head_block
+ *   +64: u8  head_hash[32]         +96: u8  head_root[32]
+ */
+#define DB_LIVE_DB             0
+#define DB_LIVE_INCR           8
+#define DB_LIVE_HIST           16
+#define DB_LIVE_KV             24
+#define DB_LIVE_RETENTION      32
+#define DB_LIVE_COMPACT_THR    40
+#define DB_LIVE_HAS_HEAD       48
+#define DB_LIVE_HEAD_BLK       56
+#define DB_LIVE_HEAD_HASH      64
+#define DB_LIVE_HEAD_ROOT      96
+#define DB_LIVE_SIZE           128
+
+/* MakoLiveBlockMeta (128 bytes = 1 << 7, 16-byte aligned):
+ *   +0:  u64 block_number          +8:  u64 flags (DB_LIVE_F_*)
+ *   +16: u64 reserved0             +24: u64 reserved1
+ *   +32: u8  block_hash[32]        +64: u8  parent_hash[32]
+ *   +96: u8  expected_root[32]
+ */
+#define DB_LMETA_BLKNUM        0
+#define DB_LMETA_FLAGS         8
+#define DB_LMETA_HASH          32
+#define DB_LMETA_PARENT        64
+#define DB_LMETA_ROOT          96
+#define DB_LMETA_SIZE          128
+
+#define DB_LIVE_F_VERIFY_ROOT  1        /* Fail closed with MAKO_ERR_CRYPTO if root != expected */
+#define DB_LIVE_F_FULL_ARCHIVE 2        /* Archive full snapshot instead of dirty-only diff */
+#define DB_LIVE_F_SKIP_FINAL   4        /* Skip mako_db_finalize_block after commit */
+
+/* Persistent LiveTrieCollector head record in MakoKvStore (written LAST as commit marker):
+ *   "LHED" (klen=4) -> head_block(8) || head_hash(32) || head_root(32) (72B)
+ */
+#define DB_LIVE_HEAD_KLEN      4
+#define DB_LIVE_HEAD_VLEN      72
+
 #endif /* MAKO_DB_INC */
