@@ -316,4 +316,81 @@
 #define MSEL_RESERVED           56
 #define MSEL_SIZE               64
 
+/* libp2p GossipSub v1.1 protobuf RPC codec & OP Stack block gossip utilities. */
+#define PB_WT_VARINT            0
+#define PB_WT_FIXED64           1
+#define PB_WT_BYTES             2
+#define PB_WT_FIXED32           5
+
+#define GSUB_MAX_TOPIC          256
+#define GSUB_MAX_DATA           1048576 /* 1 MiB max gossip payload */
+#define GSUB_MAX_MSG_ID         64
+#define GSUB_OP_MSG_ID_LEN      20      /* OP Stack SHA-256[0..20] msg id */
+#define GSUB_MAX_RPC_LEN        1048576
+#define GSUB_OP_MAX_VER         3       /* OP Stack blocks v0..v3 */
+#define GSUB_DOMAIN_INVALID_SNP 0       /* MESSAGE_DOMAIN_INVALID_SNAPPY */
+#define GSUB_DOMAIN_VALID_SNP   1       /* MESSAGE_DOMAIN_VALID_SNAPPY */
+
+#define GSUB_RPC_UNKNOWN        0
+#define GSUB_RPC_SUBOPT         1       /* RPC field 1: SubOpts */
+#define GSUB_RPC_PUBLISH        2       /* RPC field 2: Message */
+#define GSUB_RPC_CONTROL        3       /* RPC field 3: ControlMessage */
+
+#define GSUB_CTRL_NONE          0
+#define GSUB_CTRL_IHAVE         1       /* ControlMessage field 1 */
+#define GSUB_CTRL_IWANT         2       /* ControlMessage field 2 */
+#define GSUB_CTRL_GRAFT         3       /* ControlMessage field 3 */
+#define GSUB_CTRL_PRUNE         4       /* ControlMessage field 4 */
+
+/* MakoPbField: 32 bytes decoded protobuf wire field. */
+#define PBF_FIELD_NUM           0       /* u64 field number (>= 1) */
+#define PBF_WIRE_TYPE           8       /* u64 wire type (0,1,2,5) */
+#define PBF_VAL_OR_PTR          16      /* u64 scalar or const u8* slice ptr */
+#define PBF_BLEN                24      /* u64 byte length (for PB_WT_BYTES) */
+#define PBF_SIZE                32
+
+/* MakoGsubSubOpt: 24 bytes { u64 subscribe; const u8 *topic; u64 topic_len; }. */
+#define GSUB_SO_SUBSCRIBE       0
+#define GSUB_SO_TOPIC_PTR       8
+#define GSUB_SO_TOPIC_LEN       16
+#define GSUB_SO_SIZE            24
+
+/* MakoGsubMsg: 80 bytes decoded/encoded GossipSub Message slices. */
+#define GSUB_M_FROM_PTR         0
+#define GSUB_M_FROM_LEN         8
+#define GSUB_M_DATA_PTR         16
+#define GSUB_M_DATA_LEN         24
+#define GSUB_M_SEQNO_PTR        32
+#define GSUB_M_SEQNO_LEN        40
+#define GSUB_M_TOPIC_PTR        48
+#define GSUB_M_TOPIC_LEN        56
+#define GSUB_M_SIG_PTR          64
+#define GSUB_M_SIG_LEN          72
+#define GSUB_M_SIZE             80
+
+/* MakoGsubCtrl: 48 bytes decoded ControlMessage summary. */
+#define GSUB_C_KIND             0       /* GSUB_CTRL_* */
+#define GSUB_C_TOPIC_PTR        8       /* const u8* topicID (IHAVE/GRAFT/PRUNE) */
+#define GSUB_C_TOPIC_LEN        16      /* u64 topicID length */
+#define GSUB_C_MSGID_PTR        24      /* const u8* first msgID (IHAVE/IWANT) */
+#define GSUB_C_MSGID_LEN        32      /* u64 first msgID length */
+#define GSUB_C_BACKOFF          40      /* u64 backoff seconds (PRUNE) or msg count */
+#define GSUB_C_SIZE             48
+
+/* MakoGsubRpcItem: 24 bytes streaming top-level RPC field slice. */
+#define GSUB_RI_KIND            0       /* GSUB_RPC_* */
+#define GSUB_RI_PTR             8       /* const u8* payload slice */
+#define GSUB_RI_LEN             16      /* u64 payload length */
+#define GSUB_RI_SIZE            24
+
+/* MakoGsubSeen: 2064 bytes (16B header + 64 x 32B seen-message cache slots). */
+#define GSUB_SEEN_CAP           64
+#define GSUB_SE_ID              0       /* 20 bytes msg_id (+ 4B pad) */
+#define GSUB_SE_EXPIRY          24      /* u64 expiry_ns */
+#define GSUB_SE_SIZE            32
+#define GSUB_SC_HEAD            0       /* u64 circular write index [0..63] */
+#define GSUB_SC_COUNT           8       /* u64 active entry count [0..64] */
+#define GSUB_SC_ENTRIES         16      /* 64 * 32B entries */
+#define GSUB_SC_SIZE            2064
+
 #endif /* MAKO_NET_DEFS_INC */
