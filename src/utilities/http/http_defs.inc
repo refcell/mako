@@ -104,4 +104,31 @@
 #define SSE_F_RETRY_MS        24
 #define SSE_F_SIZE            32
 
+/* RFC 7617 Basic & RFC 6750 Bearer / API-Key constant-time HTTP authorization. */
+#define AUTH_SCHEME_NONE      0
+#define AUTH_SCHEME_BEARER    1
+#define AUTH_SCHEME_BASIC     2
+#define AUTH_SCHEME_APIKEY    3
+
+#define AUTH_MAX_HDR_LEN      1024
+#define AUTH_MAX_TOKEN_LEN    512
+#define AUTH_MAX_CRED_LEN     512
+#define AUTH_MAX_REALM_LEN    128
+#define AUTH_MAX_KEYS         16
+
+/* MakoAuthHdr: 32 bytes (zero-copy parsed Authorization header). */
+#define AUTH_HDR_SCHEME       0
+#define AUTH_HDR_PARAM_PTR    8
+#define AUTH_HDR_PARAM_LEN    16
+#define AUTH_HDR_FLAGS        24
+#define AUTH_HDR_SIZE         32
+
+/* MakoAuthKeyring: 656 bytes (16B header + 16 x 40B SHA-256 key slots). */
+#define AUTH_KR_COUNT         0
+#define AUTH_KR_SLOTS         16
+#define AUTH_SLOT_ACTIVE      0
+#define AUTH_SLOT_DIGEST      8
+#define AUTH_SLOT_SIZE        40
+#define AUTH_KR_SIZE          656
+
 #endif /* MAKO_HTTP_DEFS_INC */
