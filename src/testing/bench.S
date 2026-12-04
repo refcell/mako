@@ -491,7 +491,7 @@ FN_BEGIN mako_bench_run_stack
     ret
 FN_END mako_bench_run_stack
 
-/* void mako_bench_run_all(void). Executes all 32 verified microbenchmarks. */
+/* void mako_bench_run_all(void). Executes all 40 verified microbenchmarks. */
 FN_BEGIN mako_bench_run_all
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
@@ -500,6 +500,7 @@ FN_BEGIN mako_bench_run_all
     bl      SYM(mako_bench_run_full)
     bl      SYM(mako_bench_run_phase3)
     bl      SYM(mako_bench_run_phase4)
+    bl      SYM(mako_bench_run_phase5)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_bench_run_all
