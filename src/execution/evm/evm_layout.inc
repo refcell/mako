@@ -356,7 +356,7 @@
 #define EVM_TSO_REIMBURSE_GAS     16
 #define EVM_TSO_OP_FEE_REFUND     24
 #define EVM_TSO_CALLER_REFUND_WEI 32
-#define EVM_TSO_COINBASE_TIP_WEI  40
+#define EVM_TSO_CALLER_REFUND_HI  40
 
 /* EvmHost (128B): concrete multi-frame execution host backed by EvmState. */
 #define EVM_HOST_SIZE             128

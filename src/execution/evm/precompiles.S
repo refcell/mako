@@ -377,6 +377,34 @@ FN_BEGIN mako_evm_modexp_calc_gas
     ret
 FN_END mako_evm_modexp_calc_gas
 
+/* i64 mako_evm_modexp_check_lens(u64 spec_id, u64 b_len, u64 e_len, u64 m_len).
+ * Enforces EIP-7823 (Azul+: <= 1024) or pre-Azul < 2^31 length caps. */
+FN_BEGIN mako_evm_modexp_check_lens
+    cmp     x0, #EVM_SPEC_AZUL
+    b.lo    .Lmcl_pre
+    cmp     x1, #1024
+    b.hi    .Lmcl_inv
+    cmp     x2, #1024
+    b.hi    .Lmcl_inv
+    cmp     x3, #1024
+    b.hi    .Lmcl_inv
+    mov     x0, #MAKO_OK
+    ret
+.Lmcl_pre:
+    orr     x4, x1, x2
+    orr     x4, x4, x3
+    lsr     x4, x4, #31
+    cbnz    x4, .Lmcl_oog
+    mov     x0, #MAKO_OK
+    ret
+.Lmcl_inv:
+    mov     x0, #MAKO_ERR_INVALID
+    ret
+.Lmcl_oog:
+    mov     x0, #MAKO_ERR_OUT_OF_GAS
+    ret
+FN_END mako_evm_modexp_check_lens
+
 /* i64 mako_evm_precompile_modexp_gas(u64 spec_id, const u8 *in, u64 in_len, u64 *gas_out). */
 FN_BEGIN mako_evm_precompile_modexp_gas
     stp     x29, x30, [sp, #-96]!
@@ -396,35 +424,36 @@ FN_BEGIN mako_evm_precompile_modexp_gas
     cbnz    x0, .Lmg_oog
     mov     x0, x20
     mov     x1, x21
-    mov     x2, #32
-    add     x3, sp, #72
-    bl      SYM(mako_evm_modexp_read_u64)
-    cbnz    x0, .Lmg_oog
-    mov     x0, x20
-    mov     x1, x21
     mov     x2, #64
     add     x3, sp, #80
     bl      SYM(mako_evm_modexp_read_u64)
     cbnz    x0, .Lmg_oog
-    ldp     x23, x24, [sp, #64]
+    ldr     x23, [sp, #64]
     ldr     x5, [sp, #80]
     cmp     x19, #EVM_SPEC_AZUL
-    b.lo    .Lmg_cap_u32
-    cmp     x23, #1024
-    b.hi    .Lmg_inv
-    cmp     x24, #1024
-    b.hi    .Lmg_inv
-    cmp     x5, #1024
-    b.hi    .Lmg_inv
-    b       .Lmg_calc
-.Lmg_cap_u32:
-    orr     x6, x23, x24
-    orr     x6, x6, x5
-    lsr     x6, x6, #31
-    cbnz    x6, .Lmg_oog
+    b.hs    .Lmg_read_exp
+    orr     x6, x23, x5
+    cbz     x6, .Lmg_zero                    // EIP-2565: base==0 && mod==0 -> 200 gas
+.Lmg_read_exp:
+    mov     x0, x20
+    mov     x1, x21
+    mov     x2, #32
+    add     x3, sp, #72
+    bl      SYM(mako_evm_modexp_read_u64)
+    cbnz    x0, .Lmg_oog
+    ldr     x24, [sp, #72]
+    ldr     x5, [sp, #80]
+    mov     x0, x19
+    mov     x1, x23
+    mov     x2, x24
+    mov     x3, x5
+    bl      SYM(mako_evm_modexp_check_lens)
+    cbnz    x0, .Lmg_epilog
+    ldr     x5, [sp, #80]
 .Lmg_calc:
     orr     x6, x23, x5
     cbnz    x6, .Lmg_nonzero
+.Lmg_zero:
     mov     x7, #200
     mov     x8, #500
     cmp     x19, #EVM_SPEC_AZUL
@@ -452,9 +481,6 @@ FN_BEGIN mako_evm_precompile_modexp_gas
     ldr     x1, [sp, #88]
     mov     x3, x22
     bl      SYM(mako_evm_modexp_calc_gas)
-    b       .Lmg_epilog
-.Lmg_inv:
-    mov     x0, #MAKO_ERR_INVALID
     b       .Lmg_epilog
 .Lmg_oog:
     mov     x0, #MAKO_ERR_OUT_OF_GAS

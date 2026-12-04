@@ -125,6 +125,24 @@ FN_BEGIN mako_evm_tx_credit_u64
     ret
 FN_END mako_evm_tx_credit_u64
 
+/* i64 mako_evm_tx_credit_u128(EvmState *st, const u8 addr[20], u64 lo, u64 hi).
+ * Credits a 128-bit wei amount to addr (no-op when lo == 0 && hi == 0). */
+FN_BEGIN mako_evm_tx_credit_u128
+    orr     x4, x2, x3
+    cbz     x4, .Lcu128_zero
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x2, x3, [sp, #16]
+    stp     xzr, xzr, [sp, #32]
+    add     x2, sp, #16
+    bl      SYM(mako_evm_state_add_balance)
+    ldp     x29, x30, [sp], #48
+    ret
+.Lcu128_zero:
+    mov     x0, #MAKO_OK
+    ret
+FN_END mako_evm_tx_credit_u128
+
 /* i64 mako_evm_state_bump_nonce_raw(EvmState *st, const u8 addr[20]).
  * Unjournaled tx-level sender nonce increment (saturating check against UINT64_MAX). */
 FN_BEGIN mako_evm_state_bump_nonce_raw
@@ -462,6 +480,8 @@ FN_BEGIN mako_evm_tx_auth_recover
     stp     xzr, xzr, [sp, #64]
     stp     xzr, xzr, [sp, #80]
     ldr     x1, [x19, #AUTH_Y_PARITY]
+    cmp     x1, #1
+    b.hi    .Lar_fail
     add     x1, x1, #27
     strb    w1, [sp, #95]
     /* in128[64..95] = r_be, in128[96..127] = s_be. */
@@ -806,6 +826,12 @@ FN_BEGIN mako_evm_tx_validate_lists
     b       .Lvl_al
 .Lvl_non7702:
     cbnz    x5, .Lvl_inv
+    cbz     x4, .Lvl_no_al
+    cmp     x4, #EVM_TX_TYPE_DEPOSIT
+    b.ne    .Lvl_al
+.Lvl_no_al:
+    ldr     x6, [x19, #EVM_TXR_AL_LEN]
+    cbnz    x6, .Lvl_inv
 .Lvl_al:
     stp     xzr, xzr, [sp, #48]
     str     xzr, [sp, #64]
@@ -1006,6 +1032,9 @@ FN_BEGIN mako_evm_tx_check_sender
     b.eq    .Lcs_inv                         // EIP-2681: tx nonce must be < 2^64 - 1
     ldp     x0, x1, [x19, #EVM_AE_CODE_PTR]
     cbz     x1, .Lcs_bal
+    ldr     x4, [x20, #EVM_TXR_SPEC_ID]
+    cmp     x4, #EVM_SPEC_ISTHMUS
+    b.lo    .Lcs_inv
     add     x2, sp, #80
     bl      SYM(mako_evm_eip7702_parse)
     cbz     x0, .Lcs_inv
@@ -1325,18 +1354,20 @@ FN_BEGIN mako_evm_tx_credit_base_vaults
     subs    x6, x4, x5
     csel    x6, xzr, x6, lo
     mul     x2, x22, x6
+    umulh   x3, x22, x6
     mov     x0, x19
     add     x1, x20, #EVM_ENV_COINBASE
-    bl      SYM(mako_evm_tx_credit_u64)
+    bl      SYM(mako_evm_tx_credit_u128)
     cbnz    x0, .Lcbv_done
     add     x0, sp, #64
     mov     x1, #EVM_VAULT_BASE_FEE
     bl      SYM(mako_evm_op_predeploy_addr)
     ldr     x5, [x20, #EVM_ENV_BASEFEE]
     mul     x2, x22, x5
+    umulh   x3, x22, x5
     mov     x0, x19
     add     x1, sp, #64
-    bl      SYM(mako_evm_tx_credit_u64)
+    bl      SYM(mako_evm_tx_credit_u128)
     cbnz    x0, .Lcbv_done
     add     x0, sp, #64
     mov     x1, #EVM_VAULT_L1_FEE
@@ -1399,8 +1430,8 @@ FN_BEGIN mako_evm_tx_settle_vaults
     bl      SYM(mako_evm_tx_settle)
     mov     x0, x19
     add     x1, x21, #EVM_TXR_CALLER
-    ldr     x2, [sp, #(160 + EVM_TSO_CALLER_REFUND_WEI)]
-    bl      SYM(mako_evm_tx_credit_u64)
+    ldp     x2, x3, [sp, #(160 + EVM_TSO_CALLER_REFUND_WEI)]
+    bl      SYM(mako_evm_tx_credit_u128)
     cbnz    x0, .Lsv_done
     ldr     x3, [x22, #EVM_TXP_OP_FEE_LIM]
     ldr     x4, [sp, #(160 + EVM_TSO_OP_FEE_REFUND)]
@@ -1426,10 +1457,22 @@ FN_BEGIN mako_evm_tx_settle_vaults
     b       .Lsv_done
 .Lsv_deposit:
     ldr     x1, [x21, #EVM_TXR_GAS_LIMIT]
-    subs    x1, x1, x4
-    csel    x1, xzr, x1, lo
-    mov     x0, x23
+    subs    x24, x1, x4
+    csel    x24, xzr, x24, lo
+    ldr     x3, [x21, #EVM_TXR_SPEC_ID]
+    cmp     x3, #EVM_SPEC_REGOLITH
+    b.lo    .Lsv_dep_noref
+    mov     x0, x24
+    mov     x1, x5
+    bl      SYM(mako_evm_gas_effective_refund)
+    mov     x2, x0
+    sub     x1, x24, x2
+    b       .Lsv_dep_write
+.Lsv_dep_noref:
+    mov     x1, x24
     mov     x2, #0
+.Lsv_dep_write:
+    mov     x0, x23
     mov     x3, #0
     mov     x4, #0
     bl      SYM(mako_evm_tx_write_fee_res)

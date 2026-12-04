@@ -208,6 +208,7 @@ def _pc_call_handler(
         "mako_evm_precompile_bls_gas",
         "mako_evm_precompile_modexp_gas",
         "mako_evm_modexp_calc_gas",
+        "mako_evm_modexp_check_lens",
     ):
         clobber_caller_saved(st, f"pg_{st.steps}")
         ret = z3.BitVec(f"pg_r_{st.steps}", 64)
@@ -409,6 +410,27 @@ register_spec(ProofSpec(
     postcond=lambda e, r: z3.Or(
         r.regs[0] == bv64(MAKO_OK),
         r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    ),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_modexp_check_lens",
+    postcond=lambda e, r: z3.If(
+        z3.UGE(e.regs[0], bv64(9)),
+        z3.If(
+            z3.And(
+                z3.ULE(e.regs[1], bv64(1024)),
+                z3.ULE(e.regs[2], bv64(1024)),
+                z3.ULE(e.regs[3], bv64(1024)),
+            ),
+            r.regs[0] == bv64(MAKO_OK),
+            r.regs[0] == bv64(MAKO_ERR_INVALID),
+        ),
+        z3.If(
+            z3.ULT(e.regs[1] | e.regs[2] | e.regs[3], bv64(1 << 31)),
+            r.regs[0] == bv64(MAKO_OK),
+            r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+        ),
     ),
 ))
 

@@ -163,6 +163,17 @@ register_spec(ProofSpec(
     ]),
     precond=lambda st: _disjoint(st.regs[0], EVM_L1F_SIZE, st.regs[7], EVM_TSO_SIZE),
     call_handler=_txe_call_handler,
+    postcond=lambda e, r: z3.Implies(
+        z3.UGE(e.regs[1], bv64(13)),
+        z3.And(
+            r.mem.load(e.regs[7], 8) == e.regs[2],
+            r.mem.load(e.regs[7] + bv64(8), 8) == bv64(0),
+            r.mem.load(e.regs[7] + bv64(16), 8) == bv64(0),
+            r.mem.load(e.regs[7] + bv64(24), 8) == bv64(0),
+            r.mem.load(e.regs[7] + bv64(32), 8) == bv64(0),
+            r.mem.load(e.regs[7] + bv64(40), 8) == bv64(0),
+        ),
+    ),
 ))
 
 register_spec(ProofSpec(

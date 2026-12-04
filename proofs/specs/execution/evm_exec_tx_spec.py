@@ -206,10 +206,17 @@ def _etx_call_handler(
         check_mem_access(st, st.regs[2], 32, False, obligations, f"bal_d_0x{st.pc:x}")
         clobber_caller_saved(st, tag)
         return
-    if target == "mako_evm_tx_credit_u64":
+    if target in ("mako_evm_tx_credit_u64", "mako_evm_tx_credit_u128"):
         check_mem_access(st, st.regs[0], EVM_STATE_SIZE, True, obligations, f"cu_s_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 20, False, obligations, f"cu_a_0x{st.pc:x}")
         clobber_caller_saved(st, tag)
+        return
+    if target == "mako_evm_gas_effective_refund":
+        gas_used = st.regs[0]
+        clobber_caller_saved(st, tag)
+        eff = z3.BitVec(f"er_r_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(eff, gas_used))
+        st.regs[0] = eff
         return
     if target == "mako_evm_state_bump_nonce_raw":
         check_mem_access(st, st.regs[0], EVM_STATE_SIZE, True, obligations, f"bn_s_0x{st.pc:x}")
@@ -495,6 +502,19 @@ register_spec(ProofSpec(
     precond=lambda st: _disjoint(st.regs[0], bv64(EVM_STATE_SIZE), st.regs[1], bv64(20)),
     call_handler=_etx_call_handler,
     postcond=lambda e, r: z3.Implies(e.regs[2] == bv64(0), r.regs[0] == bv64(MAKO_OK)),
+))
+
+register_spec(ProofSpec(
+    name="mako_evm_tx_credit_u128",
+    setup=lambda st: st.regions.extend([
+        MemRegion("state", st.regs[0], bv64(EVM_STATE_SIZE), writable=True),
+        MemRegion("addr", st.regs[1], bv64(20), writable=False),
+    ]),
+    precond=lambda st: _disjoint(st.regs[0], bv64(EVM_STATE_SIZE), st.regs[1], bv64(20)),
+    call_handler=_etx_call_handler,
+    postcond=lambda e, r: z3.Implies(
+        z3.And(e.regs[2] == bv64(0), e.regs[3] == bv64(0)), r.regs[0] == bv64(MAKO_OK)
+    ),
 ))
 
 register_spec(ProofSpec(

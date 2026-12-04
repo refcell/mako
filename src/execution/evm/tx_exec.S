@@ -255,6 +255,10 @@ FN_BEGIN mako_evm_tx_settle
     mov     x23, x6                          // eff_price
     mov     x24, x7                          // out
 
+    /* Base Everest GasLimitBilling: non-deposit tx pays full gas_limit, zero refund. */
+    cmp     x20, #EVM_SPEC_EVEREST
+    b.hs    .Lts_everest
+
     /* gas_used_raw = sat_sub(gas_limit, gas_rem). */
     subs    x25, x21, x3
     csel    x25, xzr, x25, lo
@@ -287,10 +291,10 @@ FN_BEGIN mako_evm_tx_settle
     csel    x3, xzr, x3, lo                  // op_fee_refund
 
     sub     x4, x21, x25                     // reimburse_gas = gas_limit - final_gas
-    mul     x5, x4, x23                      // caller_gas_refund_wei
+    mul     x5, x4, x23                      // lo(reimburse_gas * eff_price)
+    umulh   x6, x4, x23                      // hi(reimburse_gas * eff_price)
     adds    x5, x5, x3                       // + operator_fee_refund
-    mov     x6, #-1
-    csel    x5, x6, x5, cs
+    adc     x6, x6, xzr
 
     mov     x0, x24                          // out
     mov     x1, x25                          // final_gas
@@ -303,7 +307,19 @@ FN_BEGIN mako_evm_tx_settle
 
     stp     x1, x2, [x0, #EVM_TSO_FINAL_GAS]
     stp     x4, x3, [x0, #EVM_TSO_REIMBURSE_GAS]
-    stp     x5, xzr, [x0, #EVM_TSO_CALLER_REFUND_WEI]
+    stp     x5, x6, [x0, #EVM_TSO_CALLER_REFUND_WEI]
+    ret
+.Lts_everest:
+    mov     x0, x24
+    mov     x1, x21                          // final_gas = gas_limit
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    stp     x1, xzr, [x0, #EVM_TSO_FINAL_GAS]
+    stp     xzr, xzr, [x0, #EVM_TSO_REIMBURSE_GAS]
+    stp     xzr, xzr, [x0, #EVM_TSO_CALLER_REFUND_WEI]
     ret
 FN_END mako_evm_tx_settle
 

@@ -2498,3 +2498,433 @@ FN_BEGIN mako_test_evm_phase5a_auth_and_nonce
     ldp     x29, x30, [sp], #288
     ret
 FN_END mako_test_evm_phase5a_auth_and_nonce
+
+/* ============================================================================
+ * TEST 5C-A: Base Everest GasLimitBilling, 128-bit fee settlement, Regolith+ deposits
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5c_settlement_and_deposits
+    stp     x29, x30, [sp, #-288]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+
+    /* --- 5C-1: Everest GasLimitBilling vs Azul metered EIP-1559 transfer --- */
+    /* base_fee=10, max_fee=20, max_prio=5 -> eff_price=15, tip=5, gas_limit=50000. */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    mov     x0, #EVM_SPEC_AZUL
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x2, ht_addr_eoa_sink)
+    mov     x3, #0
+    mov     x4, #1000
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cbnz    x0, .L5ca_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_GAS_USED]
+    movz    x1, #21000
+    cmp     x0, x1
+    b.ne    .L5ca_fail                       // Azul bills exact 21000 gas
+    ADR_PAGE(x0, ht_addr_coinbase)
+    ADD_PAGEOFF(x0, ht_addr_coinbase)
+    bl      ht_find_acct_ptr
+    cbz     x0, .L5ca_fail
+    ldr     x0, [x0, #EVM_AE_BALANCE]
+    movz    x1, #0x9A28, lsl #0              // 21000 * 5 = 105000 = 0x19A28
+    movk    x1, #0x0001, lsl #16
+    cmp     x0, x1
+    b.ne    .L5ca_fail
+
+    /* Same tx on EVM_SPEC_EVEREST -> billed full gas_limit=50000, zero reimbursement! */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    mov     x3, #0
+    mov     x4, #0
+    bl      ht_seed_acct
+    mov     x0, #EVM_SPEC_EVEREST
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x2, ht_addr_eoa_sink)
+    mov     x3, #0
+    mov     x4, #1000
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cbnz    x0, .L5ca_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_GAS_USED]
+    movz    x1, #50000
+    cmp     x0, x1
+    b.ne    .L5ca_fail                       // Everest GasLimitBilling bills 50000!
+    ldr     x0, [x9, #EVM_TXO_GAS_REFUNDED]
+    cbnz    x0, .L5ca_fail
+    /* Sender balance = (1<<32) - 1000 - 50000*15 (zero refund). */
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    bl      ht_find_acct_ptr
+    ldr     x0, [x0, #EVM_AE_BALANCE]
+    movz    x1, #1, lsl #32
+    movz    x2, #0x7598, lsl #0              // 50000*15 + 1000 = 751000 = 0xB7598
+    movk    x2, #0x000B, lsl #16
+    sub     x1, x1, x2
+    cmp     x0, x1
+    b.ne    .L5ca_fail
+    /* Coinbase balance = 50000 * 5 = 250000 = 0x3D090. */
+    ADR_PAGE(x0, ht_addr_coinbase)
+    ADD_PAGEOFF(x0, ht_addr_coinbase)
+    bl      ht_find_acct_ptr
+    ldr     x0, [x0, #EVM_AE_BALANCE]
+    movz    x1, #0xD090, lsl #0
+    movk    x1, #0x0003, lsl #16
+    cmp     x0, x1
+    b.ne    .L5ca_fail
+
+    /* --- 5C-2: Exact 128-bit caller reimbursement overflow test --- */
+    /* gas_limit=1_000_000, gas_rem=500_000, eff_price=1e14 -> refund = 5e19 (> 2^64!). */
+    add     x0, sp, #64                      // EvmL1FeeParams (zeroed)
+    mov     x1, #EVM_L1F_SIZE
+    bl      SYM(mako_bytes_zero)
+    movz    x20, #0x4240, lsl #0             // gas_limit = 1,000,000 = 0xF4240
+    movk    x20, #0x000F, lsl #16
+    movz    x21, #0xA120, lsl #0             // gas_rem = 500,000 = 0x7A120
+    movk    x21, #0x0007, lsl #16
+    movz    x22, #0x4000, lsl #0             // eff_price = 100_000_000_000_000 = 0x5AF3107A4000
+    movk    x22, #0x107A, lsl #16
+    movk    x22, #0x5AF3, lsl #32
+    add     x0, sp, #64                      // params
+    mov     x1, #EVM_SPEC_AZUL
+    mov     x2, x20                          // gas_limit
+    mov     x3, x21                          // gas_rem
+    mov     x4, #0                           // refund_cnt
+    mov     x5, #21000                       // floor_gas
+    mov     x6, x22                          // eff_price
+    add     x7, sp, #160                     // EvmTxSettleOut (48B)
+    bl      SYM(mako_evm_tx_settle)
+    mul     x1, x21, x22                     // expected lo(500_000 * 1e14)
+    umulh   x2, x21, x22                     // expected hi(500_000 * 1e14) == 2 (> 0!)
+    cbz     x2, .L5ca_fail
+    ldp     x3, x4, [sp, #(160 + EVM_TSO_CALLER_REFUND_WEI)]
+    cmp     x3, x1
+    b.ne    .L5ca_fail
+    cmp     x4, x2
+    b.ne    .L5ca_fail
+    /* Credit 128-bit refund into ht_addr_eoa_sink and verify full 128-bit balance delta. */
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_state)
+    ADD_PAGEOFF(x0, ht_state)
+    ADR_PAGE(x1, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x1, ht_addr_eoa_sink)
+    ldp     x2, x3, [sp, #(160 + EVM_TSO_CALLER_REFUND_WEI)]
+    bl      SYM(mako_evm_tx_credit_u128)
+    cbnz    x0, .L5ca_fail
+    ADR_PAGE(x0, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x0, ht_addr_eoa_sink)
+    bl      ht_find_acct_ptr
+    ldp     x5, x6, [x0, #EVM_AE_BALANCE]
+    mul     x1, x21, x22
+    umulh   x2, x21, x22
+    cmp     x5, x1
+    b.ne    .L5ca_fail
+    cmp     x6, x2
+    b.ne    .L5ca_fail
+
+    /* --- 5C-3: Deposit EIP-3529 refund: Bedrock (0) vs Regolith/Everest (4800) --- */
+    /* Prepare mode=3 calldata in ht_cdata (clears slot[0] on ht_code_log_emitter). */
+    ADR_PAGE(x0, ht_cdata)
+    ADD_PAGEOFF(x0, ht_cdata)
+    mov     x1, #32
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x0, ht_cdata)
+    ADD_PAGEOFF(x0, ht_cdata)
+    mov     w1, #3
+    strb    w1, [x0, #31]
+    /* Run deposit on Bedrock first -> refund MUST be 0. */
+    mov     x23, #EVM_SPEC_BEDROCK
+.L5ca_dep_loop:
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    mov     x2, #1
+    ADR_PAGE(x3, ht_code_log_emitter)
+    ADD_PAGEOFF(x3, ht_code_log_emitter)
+    mov     x4, #70
+    bl      ht_seed_acct
+    ADR_PAGE(x0, ht_addr_contract_a)
+    ADD_PAGEOFF(x0, ht_addr_contract_a)
+    mov     x1, #0
+    mov     x2, #0x55
+    bl      ht_seed_slot
+    ADR_PAGE(x0, ht_req)
+    ADD_PAGEOFF(x0, ht_req)
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x0, ht_res)
+    ADD_PAGEOFF(x0, ht_res)
+    mov     x1, #EVM_TXO_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x19, ht_req)
+    ADD_PAGEOFF(x19, ht_req)
+    mov     x1, #EVM_TX_TYPE_DEPOSIT
+    str     x1, [x19, #EVM_TXR_TX_TYPE]
+    str     x23, [x19, #EVM_TXR_SPEC_ID]
+    add     x0, x19, #EVM_TXR_CALLER
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    mov     x2, #ADDR_SIZE
+    bl      SYM(mako_bytes_copy)
+    add     x0, x19, #EVM_TXR_TO
+    ADR_PAGE(x1, ht_addr_contract_a)
+    ADD_PAGEOFF(x1, ht_addr_contract_a)
+    mov     x2, #ADDR_SIZE
+    bl      SYM(mako_bytes_copy)
+    movz    x1, #0x86A0, lsl #0              // 100,000 gas
+    movk    x1, #0x0001, lsl #16
+    str     x1, [x19, #EVM_TXR_GAS_LIMIT]
+    ADR_PAGE(x1, ht_cdata)
+    ADD_PAGEOFF(x1, ht_cdata)
+    mov     x2, #32
+    stp     x1, x2, [x19, #EVM_TXR_DATA_PTR]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x19
+    ADR_PAGE(x2, ht_res)
+    ADD_PAGEOFF(x2, ht_res)
+    bl      SYM(mako_evm_exec_tx)
+    cbnz    x0, .L5ca_fail
+    ADR_PAGE(x9, ht_res)
+    ADD_PAGEOFF(x9, ht_res)
+    ldr     x0, [x9, #EVM_TXO_SUCCESS]
+    cmp     x0, #1
+    b.ne    .L5ca_fail
+    ldr     x1, [x9, #EVM_TXO_GAS_REFUNDED]
+    ldr     x2, [x9, #EVM_TXO_GAS_USED]
+    cmp     x23, #EVM_SPEC_BEDROCK
+    b.ne    .L5ca_dep_reg
+    cbnz    x1, .L5ca_fail                   // Bedrock deposit MUST have 0 refund!
+    mov     x24, x2                          // save raw gas_used on Bedrock
+    mov     x23, #EVM_SPEC_EVEREST           // next run on Everest (Regolith+ & GasLimitBilling!)
+    b       .L5ca_dep_loop
+.L5ca_dep_reg:
+    movz    x3, #4800
+    cmp     x1, x3
+    b.ne    .L5ca_fail                       // Regolith+/Everest deposit MUST earn 4800 refund!
+    sub     x4, x24, x3
+    cmp     x2, x4
+    b.ne    .L5ca_fail                       // final_gas == raw - 4800 (NOT gas_limit=100000!)
+
+    mov     x0, #MAKO_OK
+    b       .L5ca_done
+.L5ca_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.L5ca_done:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #288
+    ret
+FN_END mako_test_evm_phase5c_settlement_and_deposits
+
+/* ============================================================================
+ * TEST 5C-B: EIP-7702 y_parity, legacy/deposit AL, EIP-3607 gate, EIP-2565/7823 ModExp
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5c_validation_and_modexp
+    stp     x29, x30, [sp, #-320]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+
+    /* --- 5C-4: EIP-7702 y_parity > 1 rejected by mako_evm_tx_auth_recover --- */
+    add     x0, sp, #48                      // auth tuple (144B at [sp,#48..191])
+    mov     x1, #AUTH_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x1, #1
+    str     x1, [sp, #(48 + AUTH_SIG_R)]
+    str     x1, [sp, #(48 + AUTH_SIG_S)]
+    mov     x1, #2                           // invalid y_parity == 2 (must be 0 or 1!)
+    str     x1, [sp, #(48 + AUTH_Y_PARITY)]
+    add     x0, sp, #48
+    add     x1, sp, #208                     // addr_out[20]
+    bl      SYM(mako_evm_tx_auth_recover)
+    cbnz    x0, .L5cb_fail
+    mov     x1, #27                          // invalid legacy v == 27
+    str     x1, [sp, #(48 + AUTH_Y_PARITY)]
+    add     x0, sp, #48
+    add     x1, sp, #208
+    bl      SYM(mako_evm_tx_auth_recover)
+    cbnz    x0, .L5cb_fail
+
+    /* --- 5C-5: Legacy (type 0) & Deposit (0x7E) reject non-empty access_list --- */
+    ADR_PAGE(x0, ht_req)
+    ADD_PAGEOFF(x0, ht_req)
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x19, ht_req)
+    ADD_PAGEOFF(x19, ht_req)
+    /* Build valid 23-byte RLP access-list entry [0x00..00(20B), []]: 0xD6 0x94 20*0 0xC0. */
+    add     x0, sp, #224
+    mov     x1, #24
+    bl      SYM(mako_bytes_zero)
+    add     x1, sp, #224
+    mov     w2, #0xD6
+    strb    w2, [x1, #0]
+    mov     w2, #0x94
+    strb    w2, [x1, #1]
+    mov     w2, #0xC0
+    strb    w2, [x1, #22]
+    mov     x2, #23
+    stp     x1, x2, [x19, #EVM_TXR_AL_PTR]
+    mov     x1, #0                           // legacy tx_type == 0
+    str     x1, [x19, #EVM_TXR_TX_TYPE]
+    mov     x0, x19
+    add     x1, sp, #256                     // addrs_out
+    add     x2, sp, #264                     // keys_out
+    add     x3, sp, #272                     // auths_out
+    bl      SYM(mako_evm_tx_validate_lists)
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .L5cb_fail
+    mov     x1, #EVM_TX_TYPE_DEPOSIT         // deposit tx_type == 0x7E
+    str     x1, [x19, #EVM_TXR_TX_TYPE]
+    mov     x0, x19
+    add     x1, sp, #256
+    add     x2, sp, #264
+    add     x3, sp, #272
+    bl      SYM(mako_evm_tx_validate_lists)
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .L5cb_fail
+    mov     x1, #2                           // EIP-1559 tx_type == 2 allows AL
+    str     x1, [x19, #EVM_TXR_TX_TYPE]
+    mov     x0, x19
+    add     x1, sp, #256
+    add     x2, sp, #264
+    add     x3, sp, #272
+    bl      SYM(mako_evm_tx_validate_lists)
+    cbnz    x0, .L5cb_fail
+    ldr     x0, [sp, #256]                   // parsed 1 access-list address
+    cmp     x0, #1
+    b.ne    .L5cb_fail
+
+    /* --- 5C-6: EIP-3607 rejects delegated sender pre-Isthmus, allows Isthmus+ --- */
+    /* Encode 23-byte 0xef0100 || ht_addr_contract_b at [sp,#208..230]. */
+    ADR_PAGE(x0, ht_addr_contract_b)
+    ADD_PAGEOFF(x0, ht_addr_contract_b)
+    add     x1, sp, #208
+    bl      SYM(mako_evm_eip7702_encode)
+    cmp     x0, #23
+    b.ne    .L5cb_fail
+    mov     x0, #10
+    bl      ht_reset_world
+    ADR_PAGE(x0, ht_addr_sender)
+    ADD_PAGEOFF(x0, ht_addr_sender)
+    movz    x1, #1, lsl #32
+    mov     x2, #0
+    add     x3, sp, #208                     // 23-byte EIP-7702 delegation designator
+    mov     x4, #23
+    bl      ht_seed_acct
+    /* Holocene (pre-Isthmus) MUST reject delegated sender with MAKO_ERR_INVALID! */
+    mov     x0, #EVM_SPEC_HOLOCENE
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x2, ht_addr_eoa_sink)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .L5cb_fail
+    /* Isthmus+ MUST accept delegated sender! */
+    mov     x0, #EVM_SPEC_ISTHMUS
+    ADR_PAGE(x1, ht_addr_sender)
+    ADD_PAGEOFF(x1, ht_addr_sender)
+    ADR_PAGE(x2, ht_addr_eoa_sink)
+    ADD_PAGEOFF(x2, ht_addr_eoa_sink)
+    mov     x3, #0
+    mov     x4, #0
+    movz    x5, #50000
+    mov     x6, #0
+    mov     x7, #0
+    bl      ht_run_call_tx
+    cbnz    x0, .L5cb_fail
+
+    /* --- 5C-7: EIP-2565 vs EIP-7823 ModExp base==0 && mod==0 with huge exp_len --- */
+    /* Build 96-byte input at [sp,#48..143]: base_len=0, exp_len=1<<64, mod_len=0. */
+    add     x0, sp, #48
+    mov     x1, #96
+    bl      SYM(mako_bytes_zero)
+    mov     w1, #1
+    strb    w1, [sp, #(48 + 55)]             // exp_len = 2^64 (byte 23 of exp_len BE32)
+    /* Jovian (pre-Azul): EIP-2565 MUST return MAKO_OK and gas == 200! */
+    mov     x0, #EVM_SPEC_JOVIAN
+    add     x1, sp, #48
+    mov     x2, #96
+    add     x3, sp, #240                     // gas_out
+    bl      SYM(mako_evm_precompile_modexp_gas)
+    cbnz    x0, .L5cb_fail
+    ldr     x0, [sp, #240]
+    cmp     x0, #200
+    b.ne    .L5cb_fail
+    /* Azul+: EIP-7823 enforces exp_len <= 1024 even when base==mod==0 -> MUST fail! */
+    mov     x0, #EVM_SPEC_AZUL
+    add     x1, sp, #48
+    mov     x2, #96
+    add     x3, sp, #240
+    bl      SYM(mako_evm_precompile_modexp_gas)
+    cbz     x0, .L5cb_fail
+    /* Also test exp_len == 1025 with base==mod==0: Jovian -> 200, Azul -> INVALID! */
+    strb    wzr, [sp, #(48 + 55)]
+    mov     w1, #0x04
+    strb    w1, [sp, #(48 + 62)]             // 1025 = 0x0401
+    mov     w1, #0x01
+    strb    w1, [sp, #(48 + 63)]
+    mov     x0, #EVM_SPEC_JOVIAN
+    add     x1, sp, #48
+    mov     x2, #96
+    add     x3, sp, #240
+    bl      SYM(mako_evm_precompile_modexp_gas)
+    cbnz    x0, .L5cb_fail
+    ldr     x0, [sp, #240]
+    cmp     x0, #200
+    b.ne    .L5cb_fail
+    mov     x0, #EVM_SPEC_AZUL
+    add     x1, sp, #48
+    mov     x2, #96
+    add     x3, sp, #240
+    bl      SYM(mako_evm_precompile_modexp_gas)
+    cmp     x0, #MAKO_ERR_INVALID
+    b.ne    .L5cb_fail
+
+    mov     x0, #MAKO_OK
+    b       .L5cb_done
+.L5cb_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.L5cb_done:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #320
+    ret
+FN_END mako_test_evm_phase5c_validation_and_modexp
