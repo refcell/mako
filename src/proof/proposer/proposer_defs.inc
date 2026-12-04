@@ -244,4 +244,87 @@
 #define ZKT_ST_REVERTED           3
 #define ZKT_ST_EXHAUSTED          4
 
+/* --- Phase 9: Nitro TEE Registrar (CBOR/COSE_Sign1, CRL, SignerReconciler) --- */
+#define CBOR_MAJ_UINT             0
+#define CBOR_MAJ_NINT             1
+#define CBOR_MAJ_BSTR             2
+#define CBOR_MAJ_TSTR             3
+#define CBOR_MAJ_ARR              4
+#define CBOR_MAJ_MAP              5
+#define CBOR_MAJ_TAG              6
+#define CBOR_MAJ_SIMPLE           7
+
+#define COSE_TAG_SIGN1            0xd2
+#define COSE_ARR4                 0x84
+#define CBOR_EMPTY_BSTR           0x40
+#define CBOR_EMPTY_MAP            0xa0
+#define P384_SIG_LEN              96
+#define COSE_TBS_HDR_LEN          18
+#define REG_MAX_HOST_LEN          256
+#define REG_MAX_CERTS             8
+#define REG_MAX_SLOTS             32
+
+/* MakoCborHead (32 bytes):
+ *  [0]  major (u64: 0..7)
+ *  [8]  val (u64)
+ *  [16] hdr_len (u64: 1/2/3/5/9)
+ *  [24] indefinite (u64: 0 or 1) */
+#define CBH_SIZE                  32
+#define CBH_MAJOR                 0
+#define CBH_VAL                   8
+#define CBH_HDR_LEN               16
+#define CBH_INDEF                 24
+
+/* MakoCoseSign1 (64 bytes):
+ *  [0]  prot_off (u64)
+ *  [8]  prot_end (u64)
+ *  [16] pay_tlv_off (u64)
+ *  [24] pay_data_off (u64)
+ *  [32] pay_data_len (u64)
+ *  [40] sig_data_off (u64)
+ *  [48] tbs_len (u64)
+ *  [56] flags (u64: bit0=had_d2_tag) */
+#define CS1_SIZE                  64
+#define CS1_PROT_OFF              0
+#define CS1_PROT_END              8
+#define CS1_PAY_TLV_OFF           16
+#define CS1_PAY_DATA_OFF          24
+#define CS1_PAY_DATA_LEN          32
+#define CS1_SIG_DATA_OFF          40
+#define CS1_TBS_LEN               48
+#define CS1_FLAGS                 56
+
+/* CRL verification status & MakoRegCertEntry (64 bytes, stride <<6) */
+#define REG_CRL_CLEAN             0
+#define REG_CRL_REVOKED           1
+#define REG_CRL_ERR_HOST          2
+#define REG_CRL_ERR_FETCH         3
+
+#define RCERT_SIZE                64
+#define RCERT_REV_ID              0
+#define RCERT_KIND                32
+#define RCERT_CRL_STATUS          40
+#define RCERT_EXP_TS              48
+#define RCERT_FLAGS               56
+
+/* SignerReconciler observation states, actions, and MakoRegSlot (64B, <<6) */
+#define REG_OBS_RESOLVED          0
+#define REG_OBS_UNREACHABLE       1
+#define REG_OBS_FAILED            2
+#define REG_OBS_NO_ATTEST         3
+
+#define REG_ACT_KEEP              0
+#define REG_ACT_REGISTER          1
+#define REG_ACT_DEREGISTER        2
+#define REG_ACT_GRACE_HOLD        3
+#define REG_ACT_DEFER_UNRESOLVED  4
+
+#define RSLOT_SIZE                64
+#define RSLOT_SIGNER              0
+#define RSLOT_INSTANCE_ID         24
+#define RSLOT_ONCHAIN_REG         32
+#define RSLOT_OBS_STATE           40
+#define RSLOT_GRACE_AGE           48
+#define RSLOT_ACTION              56
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
