@@ -198,4 +198,36 @@
 #define REGD_REVOKED_FINAL  72
 #define REGD_DIGEST         80
 
+/* MakoPipeDstState (128 bytes): end-to-end Proposer Dispatcher -> Collector ->
+ * L1 Anchor-Lag -> Challenger ProofAdapter + DelayedWETH batch-claim DST state:
+ *  [0]   seed            (u64 deterministic PRNG seed)
+ *  [8]   rounds          (u64 total intervals executed)
+ *  [16]  dispatched      (u64 intervals dispatched through MakoPropWindow)
+ *  [24]  collected       (u64 intervals collected & submitted)
+ *  [32]  lag_paused      (u64 intervals paused by anchor-lag or L1 drift)
+ *  [40]  disputes_won    (u64 Byzantine proposals challenged via ProofAdapter)
+ *  [48]  bonds_resolved  (u64 DelayedWETH resolve() calls planned)
+ *  [56]  bonds_unlocked  (u64 DelayedWETH unlock claimCredit() calls planned)
+ *  [64]  bonds_withdrawn (u64 DelayedWETH withdraw claimCredit() calls planned)
+ *  [72]  last_checkpoint (u64 last submitted L2 block — strictly monotonic)
+ *  [80]  skipped_count   (u64 — safety invariant: MUST stay 0)
+ *  [88]  bond_leak       (u64 — safety invariant: MUST stay 0)
+ *  [96]  digest          (u64 deterministic state commitment)
+ *  [104..127] reserved */
+#define PIPED_SIZE            128
+#define PIPED_SEED            0
+#define PIPED_ROUNDS          8
+#define PIPED_DISPATCHED      16
+#define PIPED_COLLECTED       24
+#define PIPED_LAG_PAUSED      32
+#define PIPED_DISPUTES_WON    40
+#define PIPED_BONDS_RESOLVED  48
+#define PIPED_BONDS_UNLOCKED  56
+#define PIPED_BONDS_WITHDRAWN 64
+#define PIPED_LAST_CHECKPOINT 72
+#define PIPED_SKIPPED_COUNT   80
+#define PIPED_BOND_LEAK       88
+#define PIPED_DIGEST          96
+#define PIPED_INTERVAL_STEP   100
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */

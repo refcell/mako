@@ -21,6 +21,7 @@ L_sc_equiv: .ascii "mako-sim: equivocation first="
 L_sc_e2e:   .ascii "mako-sim: e2e first="
 L_sc_zkw:   .ascii "mako-sim: zkworker first="
 L_sc_reg:   .ascii "mako-sim: registrar first="
+L_sc_pipe:  .ascii "mako-sim: pipeline first="
 
 /* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
 FN_BEGIN mako_sim_parse_u64_cstr
@@ -199,7 +200,7 @@ FN_BEGIN mako_sim_write_u64_dec
     ret
 FN_END mako_sim_write_u64_dec
 
-/* u64 mako_sim_parse_mode(u64 ch0, u64 *out_v2_def, u64 ch1, u64 ch2) -> 0..10. */
+/* u64 mako_sim_parse_mode(u64 ch0, u64 *out_v2_def, u64 ch1, u64 ch2) -> 0..11. */
 FN_BEGIN mako_sim_parse_mode
     mov     x4, x2                             /* ch1 */
     mov     x6, x3                             /* ch2 */
@@ -233,10 +234,13 @@ FN_BEGIN mako_sim_parse_mode
     csel    x3, x5, x3, eq
     b       .Lspm_done
 .Lspm_p:
-    cmp     x0, #112                           /* 'p' -> partition */
+    cmp     x0, #112                           /* 'p' -> partition or pipeline */
     b.ne    .Lspm_c
     mov     x2, #8
+    cmp     x4, #105                           /* 'i' -> pipeline (mode 11) */
     mov     x3, #5
+    mov     x5, #11
+    csel    x3, x5, x3, eq
     b       .Lspm_done
 .Lspm_c:
     cmp     x0, #99                            /* 'c' -> challenge */
@@ -290,6 +294,8 @@ FN_BEGIN mako_sim_print_banner
     b.eq    .Lspb_zkw
     cmp     x3, #10
     b.eq    .Lspb_reg
+    cmp     x3, #11
+    b.eq    .Lspb_pipe
     ADR_PAGE(x1, L_sc_seed)
     ADD_PAGEOFF(x1, L_sc_seed)
     mov     x2, #15
@@ -343,6 +349,11 @@ FN_BEGIN mako_sim_print_banner
     ADR_PAGE(x1, L_sc_reg)
     ADD_PAGEOFF(x1, L_sc_reg)
     mov     x2, #26
+    b       .Lspb_wr
+.Lspb_pipe:
+    ADR_PAGE(x1, L_sc_pipe)
+    ADD_PAGEOFF(x1, L_sc_pipe)
+    mov     x2, #25
 .Lspb_wr:
     bl      SYM(mako_os_write)
     ldp     x29, x30, [sp], #16
@@ -378,6 +389,8 @@ FN_BEGIN mako_sim_dispatch_pair
     b.eq    .Lsdp_zkw
     cmp     x4, #10
     b.eq    .Lsdp_reg
+    cmp     x4, #11
+    b.eq    .Lsdp_pipe
     bl      SYM(mako_sim_run_swarm)
     b       .Lsdp_ret
 .Lsdp_min:
@@ -409,6 +422,9 @@ FN_BEGIN mako_sim_dispatch_pair
     b       .Lsdp_ret
 .Lsdp_reg:
     bl      SYM(mako_sim_registrar_swarm)
+    b       .Lsdp_ret
+.Lsdp_pipe:
+    bl      SYM(mako_sim_pipeline_swarm)
 .Lsdp_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
