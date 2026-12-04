@@ -431,4 +431,32 @@
 #define DB_INIT_KV_KLEN        4
 #define DB_INIT_KV_VLEN        256
 
+/* Ordered key-range, prefix, and versioned cursor over MakoKvStore (src/execution/db/kv_cursor.S):
+ * Matches base/base crates/execution/trie/src/db/cursor.rs (BlockNumberVersionedCursor,
+ * tombstone-skipping ordered reads, zero-alloc caller-owned sorted slot view).
+ *
+ * MakoKvCursor (160 bytes, 16-byte aligned):
+ *   +0:  const MakoKvStore *kv      +8:  u64 *order_ptr
+ *   +16: u64 order_cap              +24: u64 order_len
+ *   +32: u64 pos                    +40: u64 positioned (0 or 1)
+ *   +48: u64 prefix_len (0..64)     +56: u64 snap_seq
+ *   +64: u64 tombstones_skipped     +72: u64 seeks
+ *   +80: u64 nexts                  +88: u64 reserved0
+ *   +96: u8  prefix[64]
+ */
+#define KVC_KV                 0
+#define KVC_ORDER_PTR          8
+#define KVC_ORDER_CAP          16
+#define KVC_ORDER_LEN          24
+#define KVC_POS                32
+#define KVC_POSITIONED         40
+#define KVC_PREFIX_LEN         48
+#define KVC_SNAP_SEQ           56
+#define KVC_TOMB_SKIPPED       64
+#define KVC_SEEKS              72
+#define KVC_NEXTS              80
+#define KVC_PREFIX             96
+#define KVC_SIZE               160
+#define KVC_MAX_BASE_KEY       56       /* 64 - 8B BE block_number suffix */
+
 #endif /* MAKO_DB_INC */
