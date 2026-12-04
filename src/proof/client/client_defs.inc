@@ -117,4 +117,43 @@
 #define PROL_PROCEED          0     /* claimed > safe_head: run derivation */
 #define PROL_TRACE_EXT        1     /* claimed == safe_head && roots match: trace ext */
 
+/* MakoTrieStorageRoot (64 bytes, stride << 6): cached account storage root in TrieDB.
+ *  [0..19]  addr[20]
+ *  [24]     valid (u64: 1 if live)
+ *  [32..63] storage_root[32] */
+#define TDB_SR_SIZE           64
+#define TDB_SR_ADDR           0
+#define TDB_SR_VALID          24
+#define TDB_SR_ROOT           32
+
+/* MakoTrieDb (128 bytes): stateless fault-proof TrieDB overlay over MakoWitnessStore.
+ *  [0..31]  state_root[32]
+ *  [32..63] parent_hash[32]
+ *  [64]     parent_num (u64)
+ *  [72]     parent_ts  (u64)
+ *  [80]     store      (MakoWitnessStore *)
+ *  [88]     sroots     (MakoTrieStorageRoot *)
+ *  [96]     sroots_cap (u64: 1..64)
+ *  [104]    sroots_len (u64: 0..sroots_cap)
+ *  [112]    flags      (u64) */
+#define TDB_SIZE              128
+#define TDB_STATE_ROOT        0
+#define TDB_PARENT_HASH       32
+#define TDB_PARENT_NUM        64
+#define TDB_PARENT_TS         72
+#define TDB_STORE             80
+#define TDB_SROOTS            88
+#define TDB_SROOTS_CAP        96
+#define TDB_SROOTS_LEN        104
+#define TDB_FLAGS             112
+#define TDB_MAX_SROOTS        64
+
+/* Holocene / Jovian EIP-1559 header extra_data versions & sizes. */
+#define EXEC_HOLOCENE_VER     0
+#define EXEC_HOLOCENE_LEN     9
+#define EXEC_JOVIAN_VER       1
+#define EXEC_JOVIAN_LEN       17
+#define EXEC_HDR_MIN_RLP      64
+#define EXEC_HDR_MAX_RLP      4096
+
 #endif /* MAKO_PROOF_CLIENT_DEFS_INC */
