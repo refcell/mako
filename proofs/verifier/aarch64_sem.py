@@ -1204,6 +1204,7 @@ class SymState:
     sym_addrs: Dict[str, z3.BitVecRef] = dataclasses.field(default_factory=dict)
     rodata_bases: Dict[str, Tuple[z3.BitVecRef, int]] = dataclasses.field(default_factory=dict)
     vregs: Dict[int, z3.BitVecRef] = dataclasses.field(default_factory=dict)
+    obj_format: str = "macho"
 
     def sync_mem_conds(self) -> None:
         self.mem = self.mem.with_conds(self.path_conds)
@@ -1226,6 +1227,7 @@ class SymState:
             sym_addrs=dict(self.sym_addrs),
             rodata_bases=dict(self.rodata_bases),
             vregs=dict(self.vregs),
+            obj_format=self.obj_format,
         )
 
     def read_reg(self, r: int, sf: int = 1, sp_ok: bool = False) -> z3.BitVecRef:

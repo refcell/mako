@@ -452,6 +452,7 @@ def _fresh_state(func: FuncImage, stack_limit: int) -> SymState:
         stack_top=sp0,
         stack_limit=stack_limit,
         vregs=vregs,
+        obj_format=func.obj_format,
     )
 
 

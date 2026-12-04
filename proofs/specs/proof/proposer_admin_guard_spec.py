@@ -390,12 +390,13 @@ def _call_anc_lookup(st, sym, obligations):
         return True
     if sym == "mako_bytes_copy":
         dst, src, ln = st.regs[0], st.regs[1], st.regs[2]
-        n = ln.as_long() if z3.is_bv_value(ln) else 20
+        n = ln.as_long() if (z3.is_bv_value(ln) and ln.as_long() <= 64) else 20
         check_mem_access(st, dst, n, True, obligations, f"cp_d_{cid}")
         check_mem_access(st, src, n, False, obligations, f"cp_s_{cid}")
         clobber_caller_saved(st, f"cp_{cid}")
+        orig_mem = st.mem
         for k in range(n):
-            st.mem = store_le(st.mem, dst + bv64(k), load_le(st.mem, src + bv64(k), 1), 1)
+            st.mem = store_le(st.mem, dst + bv64(k), load_le(orig_mem, src + bv64(k), 1), 1)
         return True
     return False
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import platform
 from typing import List, Tuple
 
 import z3
@@ -352,7 +351,7 @@ register_spec(
 
 # 3. mako_ipc_build_sockaddr_un(sa_112, path, len)
 def _post_build_sa(e, r):
-    is_darwin = platform.system() == "Darwin"
+    is_darwin = e.obj_format == "macho"
     sa, plen = e.regs[0], e.regs[2]
     alen = plen + bv64(3)
     if is_darwin:

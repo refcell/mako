@@ -1,6 +1,5 @@
 """100% formal machine-code proofs for src/utilities/net/{tcp,udp}.S."""
 
-import platform
 from typing import List, Tuple
 import z3
 
@@ -31,7 +30,6 @@ _UDP_MAX_FRAME = 1288
 _ERR_INVALID = -1
 _ERR_BOUNDS = -4
 _ERR_IO = -12
-_IS_DARWIN = platform.system() == "Darwin"
 
 
 def _disjoint(
@@ -326,7 +324,7 @@ def _post_sockaddr_ipv4(e: SymState, r: SymState) -> z3.BoolRef:
             load_le(r.mem, out + bv64(0), 1) == z3.BitVecVal(_SOCKADDR_SIZE, 8),
             load_le(r.mem, out + bv64(1), 1) == z3.BitVecVal(_AF_INET, 8),
         )
-        if _IS_DARWIN
+        if e.obj_format == "macho"
         else load_le(r.mem, out + bv64(0), 2) == z3.BitVecVal(_AF_INET, 16)
     )
     return z3.And(
@@ -368,7 +366,7 @@ def _post_sockaddr_parse(e: SymState, r: SymState) -> z3.BoolRef:
             load_le(e.mem, sa + bv64(0), 1) == z3.BitVecVal(_SOCKADDR_SIZE, 8),
             load_le(e.mem, sa + bv64(1), 1) == z3.BitVecVal(_AF_INET, 8),
         )
-        if _IS_DARWIN
+        if e.obj_format == "macho"
         else load_le(e.mem, sa + bv64(0), 2) == z3.BitVecVal(_AF_INET, 16)
     )
     ok_case = z3.And(

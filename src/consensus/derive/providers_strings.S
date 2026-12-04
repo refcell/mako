@@ -2,7 +2,7 @@
  * Kept separate so providers_cache.S stays zero-.rodata for instant Z3 symbolic execution. */
 #include "mako/abi.inc"
 
-.section __TEXT,__const
+SECTION_RODATA
 .p2align 3
 
 .globl SYM(mako_prv_k_hash)

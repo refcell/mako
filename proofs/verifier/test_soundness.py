@@ -1869,6 +1869,34 @@ def run_soundness_suite(td: Path | None = None) -> int:
     assert verify_cert_archive(rt_arc1, _check_smt2_dir, "", 1, False) == 0
     n += 1
 
+    # 78. SymState.obj_format accurately drives Darwin Mach-O vs Linux ELF64 ABI specs, and
+    #     forging obj_format="macho" on a Linux ELF64 sockaddr binary fails closed.
+    import dataclasses as _dc78
+    import subprocess as _sp78
+    from obj_loader import load_object as _load_obj78
+
+    inc78 = REPO_ROOT / "include"
+    for rel78, fn78 in (
+        ("src/utilities/net/udp.S", "mako_net_sockaddr_ipv4"),
+        ("src/utilities/net/udp.S", "mako_net_sockaddr_parse"),
+        ("src/utilities/io/ipc.S", "mako_ipc_build_sockaddr_un"),
+    ):
+        elf78_o = td / f"snd78_{fn78}.o"
+        _sp78.check_call([
+            "clang", "--target=aarch64-linux-gnu", "-Wa,-L", f"-I{inc78}",
+            "-c", str(REPO_ROOT / rel78), "-o", str(elf78_o),
+        ])
+        elf_img = _load_obj78(elf78_o)[fn78]
+        assert elf_img.obj_format == "elf"
+        assert verify_function(real_funcs[fn78], real_specs[fn78]) > 0
+        assert verify_function(elf_img, real_specs[fn78]) > 0
+        forged = _dc78.replace(elf_img, obj_format="macho")
+        _expect_fail(
+            f"snd78_forged_macho_{fn78}",
+            lambda f=forged, s=real_specs[fn78]: verify_function(f, s),
+        )
+    n += 1
+
     return n
 
 

@@ -98,6 +98,7 @@ def collect_elf_functions(jobs: int = 0) -> Tuple[Dict[str, FuncImage], int]:
 _PLATFORM_ABI_FUNCS = frozenset((
     "mako_net_sockaddr_ipv4",
     "mako_net_sockaddr_parse",
+    "mako_ipc_build_sockaddr_un",
     "mako_keccak_f1600",
     "mako_sha256_compress",
     "mako_sha512_compress",
@@ -151,17 +152,32 @@ def run_elf_parity(jobs_arg: int = 0) -> int:
 
     t0 = time.monotonic()
     specs_root = REPO_ROOT / "proofs" / "specs"
-    vmod._load_specs(specs_root)
+    _, spec_sources, contract_sources = vmod._load_specs(specs_root)
     macho_funcs = vmod._collect_functions()
     elf_funcs, n_objs = collect_elf_functions(jobs_arg)
     specs = get_registry()
-    macho_cache = vmod._load_cache(vmod.CACHE_PATH)
-    elf_cache = vmod._load_cache(ELF_CACHE_PATH)
-    elf_res = {
-        k: (v["obligations"], 0.0, True)
-        for k, v in elf_cache.items()
-        if isinstance(v, dict) and isinstance(v.get("obligations"), int)
-    }
+    file_memo: Dict[Path, str] = {}
+    engine_hash = vmod._compute_engine_hash(specs_root, file_memo)
+    raw_macho = vmod._load_cache(vmod.CACHE_PATH)
+    raw_elf = vmod._load_cache(ELF_CACHE_PATH)
+    macho_cache: Dict[str, dict] = {}
+    elf_res: Dict[str, Tuple[int, float, bool]] = {}
+    for name in sorted(set(macho_funcs) & set(elf_funcs) & set(spec_sources)):
+        sp_path = spec_sources[name]
+        mc = raw_macho.get(name)
+        if isinstance(mc, dict) and isinstance(mc.get("obligations"), int):
+            md = vmod._func_digest(
+                name, macho_funcs[name], sp_path, contract_sources, engine_hash, file_memo
+            )
+            if mc.get("digest") == md:
+                macho_cache[name] = mc
+        ec = raw_elf.get(name)
+        if isinstance(ec, dict) and isinstance(ec.get("obligations"), int):
+            ed = vmod._func_digest(
+                name, elf_funcs[name], sp_path, contract_sources, engine_hash, file_memo
+            )
+            if ec.get("digest") == ed:
+                elf_res[name] = (ec["obligations"], 0.0, True)
     try:
         n_struct, n_obs = check_macho_elf_parity(
             macho_funcs, elf_funcs, specs, elf_res, macho_cache, sorted(elf_funcs.keys())

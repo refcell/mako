@@ -196,6 +196,7 @@ def _make_ret_state(entry: SymState) -> SymState:
         stack_top=entry.stack_top,
         stack_limit=entry.stack_limit,
         vregs=vregs,
+        obj_format=entry.obj_format,
     )
 
 
@@ -412,10 +413,12 @@ def check_all_contracts(
         sp = specs[caller]
         if sp.os_boundary_shim or sp.call_handler is None:
             continue
+        base_st = _fresh_state(funcs[caller], sp.stack_limit)
+        if sp.setup is not None:
+            sp.setup(base_st)
+        base_st.sync_mem_conds()
         for callee in anas[caller].direct_callees:
-            st = _fresh_state(funcs[caller], sp.stack_limit)
-            if sp.setup is not None:
-                sp.setup(st)
+            st = base_st.clone()
             sp0 = st.sp
             cs0 = {r: st.regs[r] for r in range(19, 31)}
             vs0 = {d: st.vregs[d] for d in range(8, 16)}
