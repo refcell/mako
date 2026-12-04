@@ -174,7 +174,9 @@ def _cstep_call_handler(
     if target == "mako_secp_affine_select16":
         check_mem_access(st, st.regs[0], 64, True, obligations, f"scs_sd_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 1024, False, obligations, f"scs_st_0x{st.pc:x}")
-        obligations.append((f"scs_idx_0x{st.pc:x}", z3.Implies(pcond, z3.ULT(st.regs[2], bv64(16)))))
+        obligations.append(
+            (f"scs_idx_0x{st.pc:x}", z3.Implies(pcond, z3.ULT(st.regs[2], bv64(16))))
+        )
         clobber_caller_saved(st, f"scs_s_{st.steps}")
         return
     if target == "mako_secp_jac_madd_nz":
