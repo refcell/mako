@@ -10,8 +10,9 @@
  *   void mako_secp_fp_sub(U256 *dst, const U256 *a, const U256 *b)
  *   void mako_secp_fp_neg(U256 *dst, const U256 *a)
  *   void mako_secp_fp_reduce512(U256 *dst, const U512 *prod)
- *   void mako_secp_fp_mul(U256 *dst, const U256 *a, const U256 *b)
- *   void mako_secp_fp_sqr(U256 *dst, const U256 *a)
+ *   void mako_secp_fp_reduce_regs(U256 *dst, <unused x1>, u64 r0..r7 in x2..x9)
+ *   void mako_secp_fp_mul(U256 *dst, const U256 *a, const U256 *b)  (in secp256k1_fp_mul.S)
+ *   void mako_secp_fp_sqr(U256 *dst, const U256 *a)                 (in secp256k1_fp_mul.S)
  *   void mako_secp_fp_sqrn(U256 *dst, const U256 *a, u64 n)
  *   void mako_secp_fp_sqrn_mul(U256 *dst, const U256 *a, u64 n, const U256 *b)
  *   void mako_secp_fp_pow_223(U256 *x223, U256 *x22, U256 *x2, const U256 *a)
@@ -134,103 +135,104 @@ FN_BEGIN mako_secp_fp_neg
 FN_END mako_secp_fp_neg
 
 /* void mako_secp_fp_reduce512(U256 *dst, const U512 *prod).
- * Constant-time exact reduction of any 512-bit integer prod mod p = 2^256 - C. */
+ * Constant-time 0-frame exact reduction of any 512-bit integer prod mod p = 2^256 - C.
+ * Uses 2^256 == C = 2^32 + 977 (mod p) in registers with zero stack spills. Alias-safe. */
 FN_BEGIN mako_secp_fp_reduce512
-    /* Preload low 256 bits L[0..3] before stack writes. */
-    ldp     x2, x3, [x1, #0]
-    ldp     x4, x5, [x1, #16]
-    stp     x29, x30, [sp, #-112]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    /* L[0..3] at [sp,#32], row[5] at [sp,#64..103] */
-    mov     x19, x0
-    stp     x2, x3, [sp, #32]
-    stp     x4, x5, [sp, #48]
-
-    /* row[0..4] = H * C where H = prod[32..63], C = 0x1000003d1. */
-    add     x0, sp, #64
-    add     x1, x1, #32
-    movz    x2, #0x03d1
-    movk    x2, #0x0001, lsl #32
-    bl      SYM(mako_u256_mul_u64)
-
-    /* s[0..3] + h2*2^256 = L + row, then (lo, hi) = h2 * C via mako_u64_mul128. */
-    ldp     x2, x3, [sp, #32]
-    ldp     x4, x5, [sp, #48]
-    ldp     x6, x7, [sp, #64]
-    ldp     x8, x9, [sp, #80]
-    ldr     x10, [sp, #96]
-    adds    x2, x2, x6
-    adcs    x3, x3, x7
-    adcs    x4, x4, x8
-    adcs    x5, x5, x9
-    adc     x0, x10, xzr               /* h2 = row[4] + c1 <= C */
-    stp     x2, x3, [sp, #32]
-    stp     x4, x5, [sp, #48]
-
-    movz    x1, #0x03d1
-    movk    x1, #0x0001, lsl #32
-    bl      SYM(mako_u64_mul128)       /* x0=lo, x1=hi of h2 * C (< 2^65) */
-    mov     x6, x0
-    mov     x7, x1
-
-    ldp     x2, x3, [sp, #32]
-    ldp     x4, x5, [sp, #48]
-    mov     x0, x19
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #112
-
-    movz    x11, #0x03d1
-    movk    x11, #0x0001, lsl #32
-    adds    x2, x2, x6
-    adcs    x3, x3, x7
-    adcs    x4, x4, xzr
-    adcs    x5, x5, xzr
-    adc     x12, xzr, xzr              /* c2 in {0, 1} */
-
-    /* Final branchless conditional subtraction of p (add C mod 2^256). */
-    adds    x6, x2, x11
-    adcs    x7, x3, xzr
-    adcs    x8, x4, xzr
-    adcs    x9, x5, xzr
+    ldp     x2,  x3,  [x1, #0]
+    ldp     x4,  x5,  [x1, #16]
+    ldp     x6,  x7,  [x1, #32]
+    ldp     x8,  x9,  [x1, #48]
+    movz    x16, #0x03d1
+    movk    x16, #0x0001, lsl #32      /* C = 2^32 + 977 */
+    mul     x10, x6,  x16
+    umulh   x6,  x6,  x16
+    mul     x11, x7,  x16
+    umulh   x7,  x7,  x16
+    mul     x12, x8,  x16
+    umulh   x8,  x8,  x16
+    mul     x13, x9,  x16
+    umulh   x9,  x9,  x16
+    /* Chain 1: L[0..3] + p_lo[0..3], carry into x9 */
+    adds    x2,  x2,  x10
+    adcs    x3,  x3,  x11
+    adcs    x4,  x4,  x12
+    adcs    x5,  x5,  x13
+    adc     x9,  x9,  xzr
+    /* Chain 2: add p_hi[0..2] shifted by 64 bits, carry into x9 (total x9 <= C) */
+    adds    x3,  x3,  x6
+    adcs    x4,  x4,  x7
+    adcs    x5,  x5,  x8
+    adc     x9,  x9,  xzr
+    /* Pass 2: fold x9 * C (< 2^65, hi <= 1) into (x2..x5), carry c2 in {0, 1} */
+    mul     x10, x9,  x16
+    umulh   x11, x9,  x16
+    adds    x2,  x2,  x10
+    adcs    x3,  x3,  x11
+    adcs    x4,  x4,  xzr
+    adcs    x5,  x5,  xzr
+    adc     x12, xzr, xzr
+    /* Pass 3: branchless conditional subtraction of p (add C mod 2^256 if >= p) */
+    adds    x6,  x2,  x16
+    adcs    x7,  x3,  xzr
+    adcs    x8,  x4,  xzr
+    adcs    x9,  x5,  xzr
     adc     x13, xzr, xzr
     orr     x12, x12, x13
     cmp     x12, #0
-    csel    x2, x6, x2, ne
-    csel    x3, x7, x3, ne
-    csel    x4, x8, x4, ne
-    csel    x5, x9, x5, ne
-    stp     x2, x3, [x0, #U256_W0]
-    stp     x4, x5, [x0, #U256_W2]
+    csel    x2,  x6,  x2,  ne
+    csel    x3,  x7,  x3,  ne
+    csel    x4,  x8,  x4,  ne
+    csel    x5,  x9,  x5,  ne
+    stp     x2,  x3,  [x0, #U256_W0]
+    stp     x4,  x5,  [x0, #U256_W2]
     ret
 FN_END mako_secp_fp_reduce512
 
-/* void mako_secp_fp_mul(U256 *dst, const U256 *a, const U256 *b). Alias-safe. */
-FN_BEGIN mako_secp_fp_mul
-    stp     x29, x30, [sp, #-96]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    mov     x19, x0
-    /* prod[8] at [sp,#32] */
-    add     x0, sp, #32
-    bl      SYM(mako_u256_mul_wide)
-    mov     x0, x19
-    add     x1, sp, #32
-    bl      SYM(mako_secp_fp_reduce512)
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #96
+/* void mako_secp_fp_reduce_regs(U256 *dst, <unused x1>, u64 r0..r7 in x2..x9).
+ * Register-resident canonical reduction of 512-bit value in x2..x9 mod p = 2^256 - 2^32 - 977.
+ * Zero stack frame; tail-called directly from mako_secp_fp_mul and mako_secp_fp_sqr. */
+FN_BEGIN mako_secp_fp_reduce_regs
+    movz    x16, #0x03d1
+    movk    x16, #0x0001, lsl #32      /* C = 2^32 + 977 */
+    mul     x10, x6,  x16
+    umulh   x6,  x6,  x16
+    mul     x11, x7,  x16
+    umulh   x7,  x7,  x16
+    mul     x12, x8,  x16
+    umulh   x8,  x8,  x16
+    mul     x13, x9,  x16
+    umulh   x9,  x9,  x16
+    adds    x2,  x2,  x10
+    adcs    x3,  x3,  x11
+    adcs    x4,  x4,  x12
+    adcs    x5,  x5,  x13
+    adc     x9,  x9,  xzr
+    adds    x3,  x3,  x6
+    adcs    x4,  x4,  x7
+    adcs    x5,  x5,  x8
+    adc     x9,  x9,  xzr
+    mul     x10, x9,  x16
+    umulh   x11, x9,  x16
+    adds    x2,  x2,  x10
+    adcs    x3,  x3,  x11
+    adcs    x4,  x4,  xzr
+    adcs    x5,  x5,  xzr
+    adc     x12, xzr, xzr
+    adds    x6,  x2,  x16
+    adcs    x7,  x3,  xzr
+    adcs    x8,  x4,  xzr
+    adcs    x9,  x5,  xzr
+    adc     x13, xzr, xzr
+    orr     x12, x12, x13
+    cmp     x12, #0
+    csel    x2,  x6,  x2,  ne
+    csel    x3,  x7,  x3,  ne
+    csel    x4,  x8,  x4,  ne
+    csel    x5,  x9,  x5,  ne
+    stp     x2,  x3,  [x0, #U256_W0]
+    stp     x4,  x5,  [x0, #U256_W2]
     ret
-FN_END mako_secp_fp_mul
-
-/* void mako_secp_fp_sqr(U256 *dst, const U256 *a). Alias-safe. */
-FN_BEGIN mako_secp_fp_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_secp_fp_mul)
-    ldp     x29, x30, [sp], #16
-    ret
-FN_END mako_secp_fp_sqr
+FN_END mako_secp_fp_reduce_regs
 
 /* void mako_secp_fp_sqrn(U256 *dst, const U256 *a, u64 n).
  * Computes dst = a^(2^n) mod p for n >= 1. Alias-safe for dst == a. */

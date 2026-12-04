@@ -182,7 +182,67 @@ register_spec(ProofSpec(
 ))
 
 
-# --- 3. mako_secp_fp_reduce512 ----------------------------------------------
+# --- 3. mako_secp_fp_reduce512 & mako_secp_fp_reduce_regs -------------------
+
+
+def _mul_lo64(a: z3.BitVecRef, b: z3.BitVecRef) -> z3.BitVecRef:
+    return bv64(0) + a * b
+
+
+def _umulh64(a: z3.BitVecRef, b: z3.BitVecRef) -> z3.BitVecRef:
+    return z3.Extract(127, 64, z3.ZeroExt(64, a) * z3.ZeroExt(64, b))
+
+
+def _adds64(a: z3.BitVecRef, b: z3.BitVecRef) -> Tuple[z3.BitVecRef, z3.BoolRef]:
+    res = a + b
+    return res, z3.ULT(res, a)
+
+
+def _adcs64(
+    a: z3.BitVecRef, b: z3.BitVecRef, cin: z3.BoolRef,
+) -> Tuple[z3.BitVecRef, z3.BoolRef]:
+    ce = z3.If(cin, z3.BitVecVal(1, 65), z3.BitVecVal(0, 65))
+    s = z3.ZeroExt(1, a) + z3.ZeroExt(1, b) + ce
+    return z3.Extract(63, 0, s), z3.Extract(64, 64, s) == z3.BitVecVal(1, 1)
+
+
+def _store_u256_limbs(mem: SymMem, addr: z3.BitVecRef, val: z3.BitVecRef) -> SymMem:
+    m = mem
+    for i in range(4):
+        m = _store_ov(m, addr + bv64(8 * i), z3.Extract(64 * i + 63, 64 * i, val), 8)
+    return m
+
+
+def _reduce512_limbs(lo: List[z3.BitVecRef], hi: List[z3.BitVecRef]) -> z3.BitVecRef:
+    c_val = bv64(SECP_C)
+    pl = [_mul_lo64(hi[i], c_val) for i in range(4)]
+    ph = [_umulh64(hi[i], c_val) for i in range(4)]
+    s0, c = _adds64(lo[0], pl[0])
+    s1, c = _adcs64(lo[1], pl[1], c)
+    s2, c = _adcs64(lo[2], pl[2], c)
+    s3, c = _adcs64(lo[3], pl[3], c)
+    c1, _ = _adcs64(ph[3], bv64(0), c)
+    t1, c = _adds64(s1, ph[0])
+    t2, c = _adcs64(s2, ph[1], c)
+    t3, c = _adcs64(s3, ph[2], c)
+    h2, _ = _adcs64(c1, bv64(0), c)
+    p2l = _mul_lo64(h2, c_val)
+    p2h = _umulh64(h2, c_val)
+    u0, c = _adds64(s0, p2l)
+    u1, c = _adcs64(t1, p2h, c)
+    u2, c = _adcs64(t2, bv64(0), c)
+    u3, c = _adcs64(t3, bv64(0), c)
+    c2, _ = _adcs64(bv64(0), bv64(0), c)
+    v0, c = _adds64(u0, c_val)
+    v1, c = _adcs64(u1, bv64(0), c)
+    v2, c = _adcs64(u2, bv64(0), c)
+    v3, c = _adcs64(u3, bv64(0), c)
+    c3, _ = _adcs64(bv64(0), bv64(0), c)
+    sel = (c2 | c3) != bv64(0)
+    return z3.Concat(
+        z3.If(sel, v3, u3), z3.If(sel, v2, u2), z3.If(sel, v1, u1), z3.If(sel, v0, u0),
+    )
+
 
 def _setup_reduce512(st: SymState) -> None:
     st.regions.extend([
@@ -195,115 +255,161 @@ def _setup_reduce512(st: SymState) -> None:
     ))
 
 
-def _reduce512_call_handler(
-    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
-) -> None:
-    pcond = z3.And(*st.path_conds)
-    if target == "mako_u256_mul_u64":
-        dp, ap, m = st.regs[0], st.regs[1], st.regs[2]
-        check_mem_access(st, dp, 40, True, obligations, f"r512_d_0x{st.pc:x}")
-        check_mem_access(st, ap, 32, False, obligations, f"r512_a_0x{st.pc:x}")
-        obligations.append((f"r512_c_0x{st.pc:x}", z3.Implies(pcond, m == bv64(SECP_C))))
-        h = load_u256_le(st.mem, ap)
-        row = _UF_MUL_C(h)
-        st.path_conds.append(z3.ULT(z3.Extract(319, 256, row), bv64(SECP_C)))
-        st.mem = _store_ov(st.mem, dp, row, 40)
-        clobber_caller_saved(st, f"r512_{st.steps}")
-        return
-    if target == "mako_u64_mul128":
-        a, b = st.regs[0], st.regs[1]
-        obligations.append((f"r512_h2_0x{st.pc:x}", z3.Implies(pcond, z3.ULE(a, bv64(SECP_C)))))
-        obligations.append((f"r512_mc_0x{st.pc:x}", z3.Implies(pcond, b == bv64(SECP_C))))
-        prod = _UF_MUL128(a, b)
-        # Since a <= C = 2^32+977 and b = C, a*b <= C^2 < 2^65 => hi <= 1.
-        st.path_conds.append(z3.ULE(z3.Extract(127, 64, prod), bv64(1)))
-        clobber_caller_saved(st, f"r512_m_{st.steps}")
-        st.regs[0] = z3.Extract(63, 0, prod)
-        st.regs[1] = z3.Extract(127, 64, prod)
-        return
-    raise AssertionError(f"unexpected call target {target} in mako_secp_fp_reduce512")
-
-
 def _post_reduce512(e: SymState, r: SymState) -> z3.BoolRef:
-    lo = load_u256_le(e.mem, e.regs[1])
-    hi = load_u256_le(e.mem, e.regs[1] + bv64(32))
-    s_full = z3.ZeroExt(64, lo) + _UF_MUL_C(hi)
-    s = z3.Extract(255, 0, s_full)
-    h2 = z3.Extract(319, 256, s_full)
-    prod_h2c = _UF_MUL128(h2, bv64(SECP_C))
-    t_full = z3.ZeroExt(2, s) + z3.ZeroExt(130, prod_h2c)
-    p258 = z3.BitVecVal(SECP_P, 258)
-    expected = z3.Extract(255, 0, z3.If(z3.UGE(t_full, p258), t_full - p258, t_full))
-    dst = load_u256_le(r.mem, e.regs[0])
-    return z3.And(z3.ULT(dst, P_BV256), dst == expected)
+    lo = [load_le(e.mem, e.regs[1] + bv64(8 * i), 8) for i in range(4)]
+    hi = [load_le(e.mem, e.regs[1] + bv64(32 + 8 * i), 8) for i in range(4)]
+    dst = z3.Concat(*[load_le(r.mem, e.regs[0] + bv64(8 * i), 8) for i in (3, 2, 1, 0)])
+    return dst == _reduce512_limbs(lo, hi)
+
+
+def _setup_reduce_regs(st: SymState) -> None:
+    st.regions.append(MemRegion("dst", st.regs[0], bv64(32), writable=True))
+
+
+def _post_reduce_regs(e: SymState, r: SymState) -> z3.BoolRef:
+    lo = [e.regs[2 + i] for i in range(4)]
+    hi = [e.regs[6 + i] for i in range(4)]
+    dst = z3.Concat(*[load_le(r.mem, e.regs[0] + bv64(8 * i), 8) for i in (3, 2, 1, 0)])
+    return dst == _reduce512_limbs(lo, hi)
 
 
 register_spec(ProofSpec(
     name="mako_secp_fp_reduce512",
     setup=_setup_reduce512,
-    call_handler=_reduce512_call_handler,
     postcond=_post_reduce512,
+))
+register_spec(ProofSpec(
+    name="mako_secp_fp_reduce_regs",
+    setup=_setup_reduce_regs,
+    postcond=_post_reduce_regs,
 ))
 
 
-# --- 4. mako_secp_fp_mul, sqr, sqrn -----------------------------------------
+# --- 4. mako_secp_fp_mul, sqr (in secp256k1_fp_mul.S), sqrn -----------------
+
+
+def _mul_wide_ast(a: List[z3.BitVecRef], b: List[z3.BitVecRef]) -> z3.BitVecRef:
+    # Exact 4x4 schoolbook 512-bit product AST matching secp256k1_fp_mul.S rows 0..3.
+    r = [bv64(0)] * 8
+    r[0] = _mul_lo64(a[0], b[0])
+    h0 = _umulh64(a[0], b[0])
+    r[1] = _mul_lo64(a[1], b[0])
+    h1 = _umulh64(a[1], b[0])
+    r[2] = _mul_lo64(a[2], b[0])
+    h2 = _umulh64(a[2], b[0])
+    r[3] = _mul_lo64(a[3], b[0])
+    r[4] = _umulh64(a[3], b[0])
+    r[1], c = _adds64(r[1], h0)
+    r[2], c = _adcs64(r[2], h1, c)
+    r[3], c = _adcs64(r[3], h2, c)
+    r[4], _ = _adcs64(r[4], bv64(0), c)
+    for j in range(1, 4):
+        l0 = _mul_lo64(a[0], b[j])
+        l1 = _mul_lo64(a[1], b[j])
+        l2 = _mul_lo64(a[2], b[j])
+        l3 = _mul_lo64(a[3], b[j])
+        r[j + 0], c = _adds64(r[j + 0], l0)
+        r[j + 1], c = _adcs64(r[j + 1], l1, c)
+        r[j + 2], c = _adcs64(r[j + 2], l2, c)
+        r[j + 3], c = _adcs64(r[j + 3], l3, c)
+        r[j + 4], _ = _adcs64(bv64(0), bv64(0), c)
+        h0 = _umulh64(a[0], b[j])
+        h1 = _umulh64(a[1], b[j])
+        h2 = _umulh64(a[2], b[j])
+        h3 = _umulh64(a[3], b[j])
+        r[j + 1], c = _adds64(r[j + 1], h0)
+        r[j + 2], c = _adcs64(r[j + 2], h1, c)
+        r[j + 3], c = _adcs64(r[j + 3], h2, c)
+        r[j + 4], _ = _adcs64(r[j + 4], h3, c)
+    return z3.Concat(*reversed(r))
+
+
+def _sqr_wide_ast(a: List[z3.BitVecRef]) -> z3.BitVecRef:
+    # Exact symmetric 10-mul 512-bit squaring AST matching mako_secp_fp_sqr.
+    r1 = _mul_lo64(a[0], a[1])
+    h01 = _umulh64(a[0], a[1])
+    r2 = _mul_lo64(a[0], a[2])
+    h02 = _umulh64(a[0], a[2])
+    r3 = _mul_lo64(a[0], a[3])
+    r4 = _umulh64(a[0], a[3])
+    r2, c = _adds64(r2, h01)
+    r3, c = _adcs64(r3, h02, c)
+    r4, _ = _adcs64(r4, bv64(0), c)
+    l12 = _mul_lo64(a[1], a[2])
+    h12 = _umulh64(a[1], a[2])
+    l13 = _mul_lo64(a[1], a[3])
+    r5 = _umulh64(a[1], a[3])
+    l13, c = _adds64(l13, h12)
+    r5, _ = _adcs64(r5, bv64(0), c)
+    r3, c = _adds64(r3, l12)
+    r4, c = _adcs64(r4, l13, c)
+    r5, _ = _adcs64(r5, bv64(0), c)
+    l23 = _mul_lo64(a[2], a[3])
+    r6 = _umulh64(a[2], a[3])
+    r5, c = _adds64(r5, l23)
+    r6, _ = _adcs64(r6, bv64(0), c)
+    r1, c = _adds64(r1, r1)
+    r2, c = _adcs64(r2, r2, c)
+    r3, c = _adcs64(r3, r3, c)
+    r4, c = _adcs64(r4, r4, c)
+    r5, c = _adcs64(r5, r5, c)
+    r6, c = _adcs64(r6, r6, c)
+    r7, _ = _adcs64(bv64(0), bv64(0), c)
+    r0 = _mul_lo64(a[0], a[0])
+    d0h = _umulh64(a[0], a[0])
+    d1l = _mul_lo64(a[1], a[1])
+    d1h = _umulh64(a[1], a[1])
+    d2l = _mul_lo64(a[2], a[2])
+    d2h = _umulh64(a[2], a[2])
+    d3l = _mul_lo64(a[3], a[3])
+    d3h = _umulh64(a[3], a[3])
+    r1, c = _adds64(r1, d0h)
+    r2, c = _adcs64(r2, d1l, c)
+    r3, c = _adcs64(r3, d1h, c)
+    r4, c = _adcs64(r4, d2l, c)
+    r5, c = _adcs64(r5, d2h, c)
+    r6, c = _adcs64(r6, d3l, c)
+    r7, _ = _adcs64(r7, d3h, c)
+    return z3.Concat(r7, r6, r5, r4, r3, r2, r1, r0)
+
 
 def _mul_call_handler(
     st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
 ) -> None:
-    if target == "mako_u256_mul_wide":
-        dp, ap, bp = st.regs[0], st.regs[1], st.regs[2]
-        check_mem_access(st, dp, 64, True, obligations, f"fm_w_d_0x{st.pc:x}")
-        check_mem_access(st, ap, 32, False, obligations, f"fm_w_a_0x{st.pc:x}")
-        check_mem_access(st, bp, 32, False, obligations, f"fm_w_b_0x{st.pc:x}")
-        av = load_u256_le(st.mem, ap)
-        bv = load_u256_le(st.mem, bp)
-        st.mem = _store_ov(st.mem, dp, _UF_MUL_WIDE(av, bv), 64)
-        clobber_caller_saved(st, f"fm_w_{st.steps}")
+    if target == "mako_secp_fp_reduce_regs":
+        dp = st.regs[0]
+        check_mem_access(st, dp, 32, True, obligations, f"rreg_d_0x{st.pc:x}")
+        prod = z3.Concat(*[st.regs[i] for i in (9, 8, 7, 6, 5, 4, 3, 2)])
+        st.mem = _store_u256_limbs(st.mem, dp, _UF_RED512(prod))
+        clobber_caller_saved(st, f"rreg_{st.steps}")
         return
-    if target == "mako_secp_fp_reduce512":
-        dp, pp = st.regs[0], st.regs[1]
-        check_mem_access(st, dp, 32, True, obligations, f"fm_r_d_0x{st.pc:x}")
-        check_mem_access(st, pp, 64, False, obligations, f"fm_r_p_0x{st.pc:x}")
-        pv = load_le(st.mem, pp, 64)
-        st.mem = _store_ov(st.mem, dp, _UF_RED512(pv), 32)
-        clobber_caller_saved(st, f"fm_r_{st.steps}")
-        return
-    raise AssertionError(f"unexpected call target {target} in mako_secp_fp_mul")
+    raise AssertionError(f"unexpected call target {target} in secp256k1_fp_mul")
+
+
+def _post_mul(e: SymState, r: SymState) -> z3.BoolRef:
+    a = [load_le(e.mem, e.regs[1] + bv64(8 * i), 8) for i in range(4)]
+    b = [load_le(e.mem, e.regs[2] + bv64(8 * i), 8) for i in range(4)]
+    dst = z3.Concat(*[load_le(r.mem, e.regs[0] + bv64(8 * i), 8) for i in (3, 2, 1, 0)])
+    return dst == _UF_RED512(_mul_wide_ast(a, b))
+
+
+def _post_sqr(e: SymState, r: SymState) -> z3.BoolRef:
+    a = [load_le(e.mem, e.regs[1] + bv64(8 * i), 8) for i in range(4)]
+    dst = z3.Concat(*[load_le(r.mem, e.regs[0] + bv64(8 * i), 8) for i in (3, 2, 1, 0)])
+    return dst == _UF_RED512(_sqr_wide_ast(a))
 
 
 register_spec(ProofSpec(
     name="mako_secp_fp_mul",
     setup=_setup_ternary,
     call_handler=_mul_call_handler,
-    postcond=lambda e, r: (
-        load_u256_le(r.mem, e.regs[0])
-        == _UF_RED512(_UF_MUL_WIDE(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[2])))
-    ),
+    postcond=_post_mul,
 ))
-
-
-def _sqr_call_handler(
-    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
-) -> None:
-    if target != "mako_secp_fp_mul":
-        raise AssertionError(f"unexpected call target {target} in mako_secp_fp_sqr")
-    dp, ap, bp = st.regs[0], st.regs[1], st.regs[2]
-    check_mem_access(st, dp, 32, True, obligations, f"fs_d_0x{st.pc:x}")
-    check_mem_access(st, ap, 32, False, obligations, f"fs_a_0x{st.pc:x}")
-    check_mem_access(st, bp, 32, False, obligations, f"fs_b_0x{st.pc:x}")
-    st.mem = _store_ov(st.mem, dp, _UF_FMUL(load_u256_le(st.mem, ap), load_u256_le(st.mem, bp)), 32)
-    clobber_caller_saved(st, f"fs_{st.steps}")
-
-
 register_spec(ProofSpec(
     name="mako_secp_fp_sqr",
     setup=_setup_binary_rw,
-    call_handler=_sqr_call_handler,
-    postcond=lambda e, r: (
-        load_u256_le(r.mem, e.regs[0])
-        == _UF_FMUL(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[1]))
-    ),
+    call_handler=_mul_call_handler,
+    postcond=_post_sqr,
 ))
 
 
