@@ -525,4 +525,111 @@
 #define KVB_SIZE               128
 
 
+/* Bounded incremental history pruner & watermark scheduler (src/execution/db/pruner.S):
+ * Matches base/base crates/execution/trie/src/prune/{pruner.rs,error.rs,task.rs}:
+ * batched retention pruning across MakoProofHistory, MakoTrieHistory, and optional MakoKvStore
+ * WAL, respecting min_block_interval, min_time_interval_ns, max_blocks_per_run, and ProofWindow
+ * floor-pin safety with structured MakoPruneRunStats telemetry.
+ */
+#define PRUNE_DEFAULT_BATCH    2000
+
+#define PRUNE_CFG_F_FLOOR_PIN  1        /* Clamp target <= floor_pin_block */
+#define PRUNE_CFG_F_STRICT_SYNC 2       /* Reject diverged hist/trie latest_block */
+#define PRUNE_CFG_F_VALID_MASK 3
+
+/* MakoPruneConfig (64 bytes, 16-byte aligned):
+ *   +0:  u64 retention_blocks       +8:  u64 prune_batch_size (> 0)
+ *   +16: u64 min_block_interval     +24: u64 max_blocks_per_run (0 = unlimited)
+ *   +32: u64 min_time_interval_ns   +40: u64 compact_dead_thresh (0 = disabled)
+ *   +48: u64 floor_pin_block        +56: u64 flags (PRUNE_CFG_F_*)
+ */
+#define PRUNE_CFG_RETENTION    0
+#define PRUNE_CFG_BATCH_SIZE   8
+#define PRUNE_CFG_MIN_BLOCKS   16
+#define PRUNE_CFG_MAX_PER_RUN  24
+#define PRUNE_CFG_MIN_TIME_NS  32
+#define PRUNE_CFG_COMPACT_THR  40
+#define PRUNE_CFG_FLOOR_PIN    48
+#define PRUNE_CFG_FLAGS        56
+#define PRUNE_CFG_SIZE         64
+
+/* MakoPruneRunStats / PrunerOutput (96 bytes, 16-byte aligned):
+ *   +0:  u64 start_block            +8:  u64 end_block
+ *   +16: u64 target_block           +24: u64 blocks_pruned
+ *   +32: u64 batches_executed       +40: u64 hist_entries_pruned
+ *   +48: u64 trie_entries_pruned    +56: u64 total_entries_pruned
+ *   +64: u64 duration_ns            +72: u64 dead_wal_bytes
+ *   +80: u64 flags (PRUNE_OUT_F_*)  +88: u64 remaining_blocks
+ */
+#define PRUNE_OUT_F_RAN        1        /* At least one batch committed */
+#define PRUNE_OUT_F_CAPPED     2        /* Stopped at max_blocks_per_run; backlog remains */
+#define PRUNE_OUT_F_COMPACT_DUE 4       /* kv dead_wal_bytes >= compact_dead_thresh */
+#define PRUNE_OUT_F_PIN_CLAMPED 8       /* Target clamped by floor_pin_block */
+#define PRUNE_OUT_F_SKIPPED    16       /* Run/tick skipped (paused, cadence, or up-to-date) */
+
+#define PRUNE_ST_START_BLK     0
+#define PRUNE_ST_END_BLK       8
+#define PRUNE_ST_TARGET_BLK    16
+#define PRUNE_ST_BLOCKS_PRUNED 24
+#define PRUNE_ST_BATCHES       32
+#define PRUNE_ST_HIST_PRUNED   40
+#define PRUNE_ST_TRIE_PRUNED   48
+#define PRUNE_ST_TOTAL_ENTRIES 56
+#define PRUNE_ST_DURATION_NS   64
+#define PRUNE_ST_DEAD_WAL      72
+#define PRUNE_ST_FLAGS         80
+#define PRUNE_ST_REMAINING     88
+#define PRUNE_ST_SIZE          96
+
+/* MakoPruneWindow (32 bytes, 16-byte aligned): */
+#define PRUNE_WIN_F_HIST       1
+#define PRUNE_WIN_F_TRIE       2
+#define PRUNE_WIN_F_MISMATCH   4
+
+#define PRUNE_WIN_EARLIEST     0
+#define PRUNE_WIN_LATEST       8
+#define PRUNE_WIN_HAS          16
+#define PRUNE_WIN_FLAGS        24
+#define PRUNE_WIN_SIZE         32
+
+/* MakoPrunePlan (48 bytes, 16-byte aligned): */
+#define PRUNE_PLAN_F_NEEDED    1        /* run_end_block > start_block */
+#define PRUNE_PLAN_START       0
+#define PRUNE_PLAN_RUN_END     8
+#define PRUNE_PLAN_FULL_TARGET 16
+#define PRUNE_PLAN_LATEST      24
+#define PRUNE_PLAN_REMAINING   32
+#define PRUNE_PLAN_FLAGS       40
+#define PRUNE_PLAN_SIZE        48
+
+/* MakoHistoryPruner (192 bytes, 16-byte aligned):
+ *   +0:   MakoProofHistory *hist      +8:   MakoTrieHistory *trie_hist
+ *   +16:  MakoKvStore *kv             +24:  const IoVtable *io
+ *   +32:  MakoPruneConfig cfg (64B)   +96:  u64 has_run
+ *   +104: u64 last_run_head           +112: u64 last_run_ns
+ *   +120: u64 last_watermark          +128: u64 total_runs
+ *   +136: u64 total_batches           +144: u64 total_blocks_pruned
+ *   +152: u64 total_hist_pruned       +160: u64 total_trie_pruned
+ *   +168: u64 total_skips             +176: u64 paused
+ *   +184: u64 reserved
+ */
+#define PRUNE_HIST             0
+#define PRUNE_TRIE_HIST        8
+#define PRUNE_KV               16
+#define PRUNE_IO               24
+#define PRUNE_CFG              32
+#define PRUNE_HAS_RUN          96
+#define PRUNE_LAST_HEAD        104
+#define PRUNE_LAST_NS          112
+#define PRUNE_WATERMARK        120
+#define PRUNE_TOTAL_RUNS       128
+#define PRUNE_TOTAL_BATCHES    136
+#define PRUNE_TOTAL_BLOCKS     144
+#define PRUNE_TOTAL_HIST       152
+#define PRUNE_TOTAL_TRIE       160
+#define PRUNE_TOTAL_SKIPS      168
+#define PRUNE_PAUSED           176
+#define PRUNE_RESERVED         184
+#define PRUNE_SIZE             192
+
 #endif /* MAKO_DB_INC */
