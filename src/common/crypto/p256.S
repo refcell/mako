@@ -116,75 +116,77 @@ SYM(mako_p256_n_r2):
 
 /* u64 mako_p256_fp_is_canonical(const U256 *a) -> 1 if a < p else 0 (constant-time). */
 FN_BEGIN mako_p256_fp_is_canonical
-    stp     x29, x30, [sp, #-48]!
-    mov     x29, sp
-    mov     x1, x0
-    add     x0, sp, #16
-    ADR_PAGE(x2, SYM(mako_p256_p))
-    ADD_PAGEOFF(x2, SYM(mako_p256_p))
-    bl      SYM(mako_u256_sub)
-    ldp     x29, x30, [sp], #48
+    ldp     x1, x2, [x0, #U256_W0]
+    ldp     x3, x4, [x0, #U256_W2]
+    ADR_PAGE(x5, SYM(mako_p256_p))
+    ADD_PAGEOFF(x5, SYM(mako_p256_p))
+    ldp     x6, x7, [x5, #U256_W2]
+    ldp     x5, x8, [x5, #U256_W0]
+    subs    xzr, x1, x5
+    sbcs    xzr, x2, x8
+    sbcs    xzr, x3, x6
+    sbcs    xzr, x4, x7
+    cset    x0, cc
     ret
 FN_END mako_p256_fp_is_canonical
 
 /* void mako_p256_fp_add(U256 *dst, const U256 *a, const U256 *b).
- * Exact (a + b) mod p for canonical a, b < p (handles 256-bit carry). Constant-time, alias-safe. */
+ * 0-frame constant-time (a + b) mod p for canonical a, b < p. Alias-safe. */
 FN_BEGIN mako_p256_fp_add
-    stp     x29, x30, [sp, #-96]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    /* sum=#32, diff=#64 */
-    mov     x19, x0
-    add     x0, sp, #32
-    bl      SYM(mako_u256_add)
-    mov     x20, x0                        /* carry = (a + b) >> 256 */
-    add     x0, sp, #64
-    add     x1, sp, #32
-    ADR_PAGE(x2, SYM(mako_p256_p))
-    ADD_PAGEOFF(x2, SYM(mako_p256_p))
-    bl      SYM(mako_u256_sub)             /* borrow = (sum < p) */
-    eor     x2, x0, #1
-    orr     x2, x2, x20                    /* need_sub = carry | (1 - borrow) */
-    add     x0, sp, #32
-    add     x1, sp, #64
-    bl      SYM(mako_secp_fp_cmov)
-    ldp     x2, x3, [sp, #32]
-    ldp     x4, x5, [sp, #48]
-    mov     x0, x19
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #96
-    stp     x2, x3, [x0, #U256_W0]
-    stp     x4, x5, [x0, #U256_W2]
+    ldp     x3, x4, [x1, #U256_W0]
+    ldp     x5, x6, [x1, #U256_W2]
+    ldp     x7, x8, [x2, #U256_W0]
+    ldp     x9, x10, [x2, #U256_W2]
+    adds    x3, x3, x7
+    adcs    x4, x4, x8
+    adcs    x5, x5, x9
+    adcs    x6, x6, x10
+    adc     x7, xzr, xzr
+    ADR_PAGE(x8, SYM(mako_p256_p))
+    ADD_PAGEOFF(x8, SYM(mako_p256_p))
+    ldp     x10, x11, [x8, #U256_W2]
+    ldp     x8, x9, [x8, #U256_W0]
+    subs    x12, x3, x8
+    sbcs    x13, x4, x9
+    sbcs    x14, x5, x10
+    sbcs    x15, x6, x11
+    sbcs    xzr, x7, xzr
+    csel    x3, x12, x3, cs
+    csel    x4, x13, x4, cs
+    csel    x5, x14, x5, cs
+    csel    x6, x15, x6, cs
+    stp     x3, x4, [x0, #U256_W0]
+    stp     x5, x6, [x0, #U256_W2]
     ret
 FN_END mako_p256_fp_add
 
 /* void mako_p256_fp_sub(U256 *dst, const U256 *a, const U256 *b).
- * Exact (a - b) mod p for canonical a, b < p. Constant-time, alias-safe. */
+ * 0-frame constant-time (a - b) mod p for canonical a, b < p. Alias-safe. */
 FN_BEGIN mako_p256_fp_sub
-    stp     x29, x30, [sp, #-96]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    /* diff=#32, fixed=#64 */
-    mov     x19, x0
-    add     x0, sp, #32
-    bl      SYM(mako_u256_sub)
-    mov     x20, x0
-    add     x0, sp, #64
-    add     x1, sp, #32
-    ADR_PAGE(x2, SYM(mako_p256_p))
-    ADD_PAGEOFF(x2, SYM(mako_p256_p))
-    bl      SYM(mako_u256_add)
-    add     x0, sp, #32
-    add     x1, sp, #64
-    mov     x2, x20
-    bl      SYM(mako_secp_fp_cmov)
-    ldp     x2, x3, [sp, #32]
-    ldp     x4, x5, [sp, #48]
-    mov     x0, x19
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #96
-    stp     x2, x3, [x0, #U256_W0]
-    stp     x4, x5, [x0, #U256_W2]
+    ldp     x3, x4, [x1, #U256_W0]
+    ldp     x5, x6, [x1, #U256_W2]
+    ldp     x7, x8, [x2, #U256_W0]
+    ldp     x9, x10, [x2, #U256_W2]
+    subs    x3, x3, x7
+    sbcs    x4, x4, x8
+    sbcs    x5, x5, x9
+    sbcs    x6, x6, x10
+    cset    x7, cc
+    ADR_PAGE(x8, SYM(mako_p256_p))
+    ADD_PAGEOFF(x8, SYM(mako_p256_p))
+    ldp     x10, x11, [x8, #U256_W2]
+    ldp     x8, x9, [x8, #U256_W0]
+    adds    x12, x3, x8
+    adcs    x13, x4, x9
+    adcs    x14, x5, x10
+    adc     x15, x6, x11
+    cmp     x7, #0
+    csel    x3, x12, x3, ne
+    csel    x4, x13, x4, ne
+    csel    x5, x14, x5, ne
+    csel    x6, x15, x6, ne
+    stp     x3, x4, [x0, #U256_W0]
+    stp     x5, x6, [x0, #U256_W2]
     ret
 FN_END mako_p256_fp_sub
 
@@ -205,150 +207,124 @@ FN_BEGIN mako_p256_fp_sqr
     b       SYM(mako_mont4_sqr)
 FN_END mako_p256_fp_sqr
 
-/* void mako_p256_fp_to_mont(U256 *dst, const U256 *a). Computes a * R mod p. */
+/* void mako_p256_fp_to_mont(U256 *dst, const U256 *a). 0-frame tail-call: a * R mod p. */
 FN_BEGIN mako_p256_fp_to_mont
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
     ADR_PAGE(x2, SYM(mako_p256_p_r2))
     ADD_PAGEOFF(x2, SYM(mako_p256_p_r2))
-    bl      SYM(mako_p256_fp_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    ADR_PAGE(x3, SYM(mako_p256_p))
+    ADD_PAGEOFF(x3, SYM(mako_p256_p))
+    mov     x4, #1
+    b       SYM(mako_mont4_mul)
 FN_END mako_p256_fp_to_mont
 
-/* void mako_p256_fp_from_mont(U256 *dst, const U256 *a). Computes a * R^(-1) mod p. */
+/* void mako_p256_fp_from_mont(U256 *dst, const U256 *a). 0-frame tail-call: a * R^(-1) mod p. */
 FN_BEGIN mako_p256_fp_from_mont
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
     ADR_PAGE(x2, SYM(mako_p256_one))
     ADD_PAGEOFF(x2, SYM(mako_p256_one))
-    bl      SYM(mako_p256_fp_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    ADR_PAGE(x3, SYM(mako_p256_p))
+    ADD_PAGEOFF(x3, SYM(mako_p256_p))
+    mov     x4, #1
+    b       SYM(mako_mont4_mul)
 FN_END mako_p256_fp_from_mont
 
-/* void mako_p256_fp_inv(U256 *dst, const U256 *a).
- * Constant-time Montgomery Fermat inversion a^(p-2) mod p (maps 0 -> 0). Alias-safe. */
-FN_BEGIN mako_p256_fp_inv
-    ldp     x2, x3, [x1, #U256_W0]
-    ldp     x4, x5, [x1, #U256_W2]
-    stp     x29, x30, [sp, #-144]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    /* base=#48, res=#80, tmp=#112 */
-    mov     x19, x0
-    stp     x2, x3, [sp, #48]
-    stp     x4, x5, [sp, #64]
-    ADR_PAGE(x6, SYM(mako_p256_p_r1))
-    ADD_PAGEOFF(x6, SYM(mako_p256_p_r1))
-    ldp     x2, x3, [x6, #0]
-    ldp     x4, x5, [x6, #16]
-    stp     x2, x3, [sp, #80]
-    stp     x4, x5, [sp, #96]
-    ADR_PAGE(x20, SYM(mako_p256_pm2))
-    ADD_PAGEOFF(x20, SYM(mako_p256_pm2))
-    mov     x21, #256
-
-.Lp256_fpinv_loop:
-    cbz     x21, .Lp256_fpinv_done
-    sub     x21, x21, #1
-    add     x0, sp, #80
-    add     x1, sp, #80
-    bl      SYM(mako_p256_fp_sqr)
-    add     x0, sp, #112
-    add     x1, sp, #80
-    add     x2, sp, #48
-    bl      SYM(mako_p256_fp_mul)
-    lsr     x3, x21, #6
-    ldr     x4, [x20, x3, lsl #3]
-    and     x5, x21, #63
-    lsr     x4, x4, x5
-    and     x2, x4, #1
-    add     x0, sp, #80
-    add     x1, sp, #112
-    bl      SYM(mako_secp_fp_cmov)
-    b       .Lp256_fpinv_loop
-
-.Lp256_fpinv_done:
-    ldp     x2, x3, [sp, #80]
-    ldp     x4, x5, [sp, #96]
-    mov     x0, x19
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #144
-    stp     x2, x3, [x0, #U256_W0]
-    stp     x4, x5, [x0, #U256_W2]
-    ret
-FN_END mako_p256_fp_inv
-
-/* void mako_p256_fp_mul8(U256 *dst, const U256 *a). Computes 8 * a mod p. */
+/* void mako_p256_fp_mul8(U256 *dst, const U256 *a).
+ * 0-frame constant-time 8 * a mod p for canonical a < p (3 inline doublings). Alias-safe. */
 FN_BEGIN mako_p256_fp_mul8
-    stp     x29, x30, [sp, #-32]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    mov     x19, x0
-    mov     x2, x1
-    bl      SYM(mako_p256_fp_add)
-    mov     x0, x19
-    mov     x1, x19
-    mov     x2, x19
-    bl      SYM(mako_p256_fp_add)
-    mov     x0, x19
-    mov     x1, x19
-    mov     x2, x19
-    bl      SYM(mako_p256_fp_add)
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #32
+    ldp     x3, x4, [x1, #U256_W0]
+    ldp     x5, x6, [x1, #U256_W2]
+    ADR_PAGE(x8, SYM(mako_p256_p))
+    ADD_PAGEOFF(x8, SYM(mako_p256_p))
+    ldp     x10, x11, [x8, #U256_W2]
+    ldp     x8, x9, [x8, #U256_W0]
+    /* 2 * a mod p */
+    adds    x3, x3, x3
+    adcs    x4, x4, x4
+    adcs    x5, x5, x5
+    adcs    x6, x6, x6
+    adc     x7, xzr, xzr
+    subs    x12, x3, x8
+    sbcs    x13, x4, x9
+    sbcs    x14, x5, x10
+    sbcs    x15, x6, x11
+    sbcs    xzr, x7, xzr
+    csel    x3, x12, x3, cs
+    csel    x4, x13, x4, cs
+    csel    x5, x14, x5, cs
+    csel    x6, x15, x6, cs
+    /* 4 * a mod p */
+    adds    x3, x3, x3
+    adcs    x4, x4, x4
+    adcs    x5, x5, x5
+    adcs    x6, x6, x6
+    adc     x7, xzr, xzr
+    subs    x12, x3, x8
+    sbcs    x13, x4, x9
+    sbcs    x14, x5, x10
+    sbcs    x15, x6, x11
+    sbcs    xzr, x7, xzr
+    csel    x3, x12, x3, cs
+    csel    x4, x13, x4, cs
+    csel    x5, x14, x5, cs
+    csel    x6, x15, x6, cs
+    /* 8 * a mod p */
+    adds    x3, x3, x3
+    adcs    x4, x4, x4
+    adcs    x5, x5, x5
+    adcs    x6, x6, x6
+    adc     x7, xzr, xzr
+    subs    x12, x3, x8
+    sbcs    x13, x4, x9
+    sbcs    x14, x5, x10
+    sbcs    x15, x6, x11
+    sbcs    xzr, x7, xzr
+    csel    x3, x12, x3, cs
+    csel    x4, x13, x4, cs
+    csel    x5, x14, x5, cs
+    csel    x6, x15, x6, cs
+    stp     x3, x4, [x0, #U256_W0]
+    stp     x5, x6, [x0, #U256_W2]
     ret
 FN_END mako_p256_fp_mul8
 
-/* u64 mako_p256_fn_is_valid(const U256 *a) -> 1 if 1 <= a < n else 0 (constant-time). */
+/* u64 mako_p256_fn_is_valid(const U256 *a) -> 1 if 1 <= a < n else 0 (0-frame constant-time). */
 FN_BEGIN mako_p256_fn_is_valid
-    stp     x29, x30, [sp, #-64]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    /* tmp=#32 */
-    mov     x19, x0
-    bl      SYM(mako_u256_is_zero)
-    mov     x20, x0
-    add     x0, sp, #32
-    mov     x1, x19
-    ADR_PAGE(x2, SYM(mako_p256_n))
-    ADD_PAGEOFF(x2, SYM(mako_p256_n))
-    bl      SYM(mako_u256_sub)             /* 1 iff a < n */
-    bic     x0, x0, x20                    /* (a < n) & ~(a == 0) */
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ldp     x1, x2, [x0, #U256_W0]
+    ldp     x3, x4, [x0, #U256_W2]
+    orr     x9, x1, x2
+    orr     x10, x3, x4
+    orr     x9, x9, x10
+    cmp     x9, #0
+    cset    x9, ne
+    ADR_PAGE(x5, SYM(mako_p256_n))
+    ADD_PAGEOFF(x5, SYM(mako_p256_n))
+    ldp     x6, x7, [x5, #U256_W2]
+    ldp     x5, x8, [x5, #U256_W0]
+    subs    xzr, x1, x5
+    sbcs    xzr, x2, x8
+    sbcs    xzr, x3, x6
+    sbcs    xzr, x4, x7
+    cset    x10, cc
+    and     x0, x9, x10
     ret
 FN_END mako_p256_fn_is_valid
 
 /* void mako_p256_fn_reduce(U256 *dst, const U256 *a).
- * Exact a mod n for any 256-bit a (valid because 2^256 < 2*n). Constant-time, alias-safe. */
+ * 0-frame constant-time a mod n for any 256-bit a (2^256 < 2*n). Alias-safe. */
 FN_BEGIN mako_p256_fn_reduce
     ldp     x2, x3, [x1, #U256_W0]
     ldp     x4, x5, [x1, #U256_W2]
-    stp     x29, x30, [sp, #-96]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    /* orig=#32, diff=#64 */
-    mov     x19, x0
-    stp     x2, x3, [sp, #32]
-    stp     x4, x5, [sp, #48]
-    add     x0, sp, #64
-    add     x1, sp, #32
-    ADR_PAGE(x2, SYM(mako_p256_n))
-    ADD_PAGEOFF(x2, SYM(mako_p256_n))
-    bl      SYM(mako_u256_sub)             /* borrow = 1 iff a < n */
-    eor     x2, x0, #1                     /* 1 iff a >= n */
-    add     x0, sp, #32
-    add     x1, sp, #64
-    bl      SYM(mako_secp_fp_cmov)
-    ldp     x2, x3, [sp, #32]
-    ldp     x4, x5, [sp, #48]
-    mov     x0, x19
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #96
+    ADR_PAGE(x6, SYM(mako_p256_n))
+    ADD_PAGEOFF(x6, SYM(mako_p256_n))
+    ldp     x8, x9, [x6, #U256_W2]
+    ldp     x6, x7, [x6, #U256_W0]
+    subs    x10, x2, x6
+    sbcs    x11, x3, x7
+    sbcs    x12, x4, x8
+    sbcs    x13, x5, x9
+    csel    x2, x10, x2, cs
+    csel    x3, x11, x3, cs
+    csel    x4, x12, x4, cs
+    csel    x5, x13, x5, cs
     stp     x2, x3, [x0, #U256_W0]
     stp     x4, x5, [x0, #U256_W2]
     ret
@@ -376,61 +352,6 @@ FN_BEGIN mako_p256_fn_sqr
     movk    x3, #0xccd1, lsl #48           /* P256_N_N0INV = 0xccd1c8aaee00bc4f */
     b       SYM(mako_mont4_sqr)
 FN_END mako_p256_fn_sqr
-
-/* void mako_p256_fn_inv(U256 *dst, const U256 *a).
- * Constant-time Montgomery Fermat inversion a^(n-2) mod n. Alias-safe. */
-FN_BEGIN mako_p256_fn_inv
-    ldp     x2, x3, [x1, #U256_W0]
-    ldp     x4, x5, [x1, #U256_W2]
-    stp     x29, x30, [sp, #-144]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    /* base=#48, res=#80, tmp=#112 */
-    mov     x19, x0
-    stp     x2, x3, [sp, #48]
-    stp     x4, x5, [sp, #64]
-    ADR_PAGE(x6, SYM(mako_p256_n_r1))
-    ADD_PAGEOFF(x6, SYM(mako_p256_n_r1))
-    ldp     x2, x3, [x6, #0]
-    ldp     x4, x5, [x6, #16]
-    stp     x2, x3, [sp, #80]
-    stp     x4, x5, [sp, #96]
-    ADR_PAGE(x20, SYM(mako_p256_nm2))
-    ADD_PAGEOFF(x20, SYM(mako_p256_nm2))
-    mov     x21, #256
-
-.Lp256_fninv_loop:
-    cbz     x21, .Lp256_fninv_done
-    sub     x21, x21, #1
-    add     x0, sp, #80
-    add     x1, sp, #80
-    bl      SYM(mako_p256_fn_sqr)
-    add     x0, sp, #112
-    add     x1, sp, #80
-    add     x2, sp, #48
-    bl      SYM(mako_p256_fn_mul)
-    lsr     x3, x21, #6
-    ldr     x4, [x20, x3, lsl #3]
-    and     x5, x21, #63
-    lsr     x4, x4, x5
-    and     x2, x4, #1
-    add     x0, sp, #80
-    add     x1, sp, #112
-    bl      SYM(mako_secp_fp_cmov)
-    b       .Lp256_fninv_loop
-
-.Lp256_fninv_done:
-    ldp     x2, x3, [sp, #80]
-    ldp     x4, x5, [sp, #96]
-    mov     x0, x19
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #144
-    stp     x2, x3, [x0, #U256_W0]
-    stp     x4, x5, [x0, #U256_W2]
-    ret
-FN_END mako_p256_fn_inv
 
 /* void mako_p256_jac_double(SecpJac *dst, const SecpJac *p).
  * Complete constant-time P-256 doubling (a = -3, dbl-2001-b) in Montgomery F_p. Alias-safe. */
@@ -959,12 +880,14 @@ FN_BEGIN mako_p256_ecdsa_scalars
     ret
 FN_END mako_p256_ecdsa_scalars
 
-/* u64 mako_p256_jac_x_eq_r(const SecpJac *R, const U256 *r) -> 1 iff R != O && (R.x mod n) == r. */
+/* u64 mako_p256_jac_x_eq_r(const SecpJac *R, const U256 *r) -> 1 iff R != O && (R.x mod n) == r.
+ * Inversion-free: since n < p < 2*n and Z != 0, (X/Z^2 mod p) mod n == r iff r < n and
+ * X == r*Z^2 (mod p) or (r + n < p and X == (r + n)*Z^2 (mod p)). */
 FN_BEGIN mako_p256_jac_x_eq_r
-    stp     x29, x30, [sp, #-128]!
+    stp     x29, x30, [sp, #-160]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
-    /* zinv=#32, zinv2=#64, xr=#96 */
+    /* z2=#32, rm=#64, rhs=#96, rn=#128 */
     mov     x19, x0
     mov     x20, x1
 
@@ -972,24 +895,47 @@ FN_BEGIN mako_p256_jac_x_eq_r
     bl      SYM(mako_u256_is_zero)
     cbnz    x0, .Lp256_x_inf
 
+    add     x0, sp, #128
+    mov     x1, x20
+    ADR_PAGE(x2, SYM(mako_p256_n))
+    ADD_PAGEOFF(x2, SYM(mako_p256_n))
+    bl      SYM(mako_u256_sub)             /* 1 iff r < n */
+    cbz     x0, .Lp256_x_inf
+
     add     x0, sp, #32
     add     x1, x19, #SECP_JAC_Z
-    bl      SYM(mako_p256_fp_inv)          /* Z^(-1) * R mod p */
+    bl      SYM(mako_p256_fp_sqr)          /* z2 = Z^2 * R mod p */
     add     x0, sp, #64
-    add     x1, sp, #32
-    bl      SYM(mako_p256_fp_sqr)          /* Z^(-2) * R mod p */
-    add     x0, sp, #96
-    add     x1, x19, #SECP_JAC_X
-    add     x2, sp, #64
-    bl      SYM(mako_p256_fp_mul)          /* X * Z^(-2) * R mod p */
-    add     x0, sp, #96
-    add     x1, sp, #96
-    bl      SYM(mako_p256_fp_from_mont)    /* x_R in [0, p-1] */
-    add     x0, sp, #96
-    add     x1, sp, #96
-    bl      SYM(mako_p256_fn_reduce)       /* x_R mod n */
-    add     x0, sp, #96
     mov     x1, x20
+    bl      SYM(mako_p256_fp_to_mont)      /* rm = r * R mod p */
+    add     x0, sp, #96
+    add     x1, sp, #64
+    add     x2, sp, #32
+    bl      SYM(mako_p256_fp_mul)          /* rhs = r * Z^2 * R mod p */
+    add     x0, x19, #SECP_JAC_X
+    add     x1, sp, #96
+    bl      SYM(mako_u256_eq)
+    cbnz    x0, .Lp256_x_done
+
+    add     x0, sp, #128
+    mov     x1, x20
+    ADR_PAGE(x2, SYM(mako_p256_n))
+    ADD_PAGEOFF(x2, SYM(mako_p256_n))
+    bl      SYM(mako_u256_add)             /* rn = r + n; x0 = carry */
+    cbnz    x0, .Lp256_x_inf
+    add     x0, sp, #128
+    bl      SYM(mako_p256_fp_is_canonical) /* 1 iff r + n < p */
+    cbz     x0, .Lp256_x_inf
+
+    add     x0, sp, #64
+    add     x1, sp, #128
+    bl      SYM(mako_p256_fp_to_mont)      /* rm = (r + n) * R mod p */
+    add     x0, sp, #96
+    add     x1, sp, #64
+    add     x2, sp, #32
+    bl      SYM(mako_p256_fp_mul)          /* rhs = (r + n) * Z^2 * R mod p */
+    add     x0, x19, #SECP_JAC_X
+    add     x1, sp, #96
     bl      SYM(mako_u256_eq)
     b       .Lp256_x_done
 
@@ -997,7 +943,7 @@ FN_BEGIN mako_p256_jac_x_eq_r
     mov     x0, #0
 .Lp256_x_done:
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #128
+    ldp     x29, x30, [sp], #160
     ret
 FN_END mako_p256_jac_x_eq_r
 

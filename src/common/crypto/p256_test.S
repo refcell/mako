@@ -541,3 +541,170 @@ FN_BEGIN mako_test_p256_fuzz
     add     sp, sp, #640
     ret
 FN_END mako_test_p256_fuzz
+
+/* i64 mako_test_p256_inv_and_eqr(void) -> 0 on pass.
+ * Tests fp_inv/fn_inv(0)==0, 32 seeded fuzz rounds with aliasing, and jac_x_eq_r wrap-around. */
+FN_BEGIN mako_test_p256_inv_and_eqr
+    sub     sp, sp, #352
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    /* prng=#32, a=#64, inv=#96, prod=#128, R_jac=#160(96), r=#256, z=#288 */
+    stp     xzr, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    add     x0, sp, #96
+    add     x1, sp, #64
+    bl      SYM(mako_p256_fp_inv)
+    add     x0, sp, #96
+    bl      SYM(mako_u256_is_zero)
+    cbz     x0, .Ltie_fail
+
+    add     x0, sp, #96
+    add     x1, sp, #64
+    bl      SYM(mako_p256_fn_inv)
+    add     x0, sp, #96
+    bl      SYM(mako_u256_is_zero)
+    cbz     x0, .Ltie_fail
+
+    add     x0, sp, #32
+    movz    x1, #0x2561
+    movk    x1, #0x1337, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    mov     x19, #32
+.Ltie_loop:
+    cbz     x19, .Ltie_eqr
+    sub     x19, x19, #1
+    mov     x20, #0
+.Ltie_gen:
+    cmp     x20, #4
+    b.hs    .Ltie_gen_done
+    add     x0, sp, #32
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #64
+    str     x0, [x1, x20, lsl #3]
+    add     x20, x20, #1
+    b       .Ltie_gen
+.Ltie_gen_done:
+    ldr     x0, [sp, #88]
+    and     x0, x0, #0x00ffffffffffffff
+    str     x0, [sp, #88]
+    ldr     x0, [sp, #64]
+    orr     x0, x0, #1
+    str     x0, [sp, #64]
+
+    /* fp_inv in-place aliasing: inv = fp_inv(a_m), check a_m * inv == R mod p */
+    add     x0, sp, #64
+    add     x1, sp, #64
+    bl      SYM(mako_p256_fp_to_mont)
+    ldp     x2, x3, [sp, #64]
+    ldp     x4, x5, [sp, #80]
+    stp     x2, x3, [sp, #96]
+    stp     x4, x5, [sp, #112]
+    add     x0, sp, #96
+    add     x1, sp, #96
+    bl      SYM(mako_p256_fp_inv)
+    add     x0, sp, #128
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_p256_fp_mul)
+    add     x0, sp, #128
+    ADR_PAGE(x1, SYM(mako_p256_p_r1))
+    ADD_PAGEOFF(x1, SYM(mako_p256_p_r1))
+    bl      SYM(mako_u256_eq)
+    cbz     x0, .Ltie_fail
+
+    /* fn_inv in-place aliasing: a_nm = a * R mod n, inv = fn_inv(a_nm), check product == R mod n */
+    add     x0, sp, #64
+    add     x1, sp, #64
+    bl      SYM(mako_p256_fn_reduce)
+    add     x0, sp, #64
+    add     x1, sp, #64
+    ADR_PAGE(x2, SYM(mako_p256_n_r2))
+    ADD_PAGEOFF(x2, SYM(mako_p256_n_r2))
+    bl      SYM(mako_p256_fn_mul)
+    ldp     x2, x3, [sp, #64]
+    ldp     x4, x5, [sp, #80]
+    stp     x2, x3, [sp, #96]
+    stp     x4, x5, [sp, #112]
+    add     x0, sp, #96
+    add     x1, sp, #96
+    bl      SYM(mako_p256_fn_inv)
+    add     x0, sp, #128
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_p256_fn_mul)
+    add     x0, sp, #128
+    ADR_PAGE(x1, SYM(mako_p256_n_r1))
+    ADD_PAGEOFF(x1, SYM(mako_p256_n_r1))
+    bl      SYM(mako_u256_eq)
+    cbz     x0, .Ltie_fail
+    b       .Ltie_loop
+
+.Ltie_eqr:
+    /* Construct Jacobian R with x_R = n + 1 (< p) and Z = 7*R mod p: X = (n+1)*Z^2 mod p. */
+    mov     x0, #1
+    stp     x0, xzr, [sp, #256]            /* r = 1 */
+    stp     xzr, xzr, [sp, #272]
+    add     x0, sp, #64
+    add     x1, sp, #256
+    ADR_PAGE(x2, SYM(mako_p256_n))
+    ADD_PAGEOFF(x2, SYM(mako_p256_n))
+    bl      SYM(mako_u256_add)             /* a = n + 1 */
+    add     x0, sp, #64
+    add     x1, sp, #64
+    bl      SYM(mako_p256_fp_to_mont)      /* (n+1)*R */
+    mov     x0, #7
+    stp     x0, xzr, [sp, #288]
+    stp     xzr, xzr, [sp, #304]
+    add     x0, sp, #224                   /* R.Z */
+    add     x1, sp, #288
+    bl      SYM(mako_p256_fp_to_mont)      /* R.Z = 7*R */
+    add     x0, sp, #96
+    add     x1, sp, #224
+    bl      SYM(mako_p256_fp_sqr)          /* Z^2 * R */
+    add     x0, sp, #160                   /* R.X = (n+1)*Z^2*R */
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_p256_fp_mul)
+    stp     xzr, xzr, [sp, #192]
+    stp     xzr, xzr, [sp, #208]
+    /* (x_R mod n) == 1 must match r = 1! */
+    add     x0, sp, #160
+    add     x1, sp, #256
+    bl      SYM(mako_p256_jac_x_eq_r)
+    cmp     x0, #1
+    b.ne    .Ltie_fail
+    /* r = 2 must reject! */
+    mov     x0, #2
+    str     x0, [sp, #256]
+    add     x0, sp, #160
+    add     x1, sp, #256
+    bl      SYM(mako_p256_jac_x_eq_r)
+    cbnz    x0, .Ltie_fail
+    /* r = n must reject even if x_R == n! */
+    add     x0, sp, #160
+    ADR_PAGE(x1, SYM(mako_p256_n))
+    ADD_PAGEOFF(x1, SYM(mako_p256_n))
+    bl      SYM(mako_p256_jac_x_eq_r)
+    cbnz    x0, .Ltie_fail
+    /* Z = 0 must reject! */
+    stp     xzr, xzr, [sp, #224]
+    stp     xzr, xzr, [sp, #240]
+    mov     x0, #1
+    str     x0, [sp, #256]
+    add     x0, sp, #160
+    add     x1, sp, #256
+    bl      SYM(mako_p256_jac_x_eq_r)
+    cbnz    x0, .Ltie_fail
+
+    mov     x0, #0
+    b       .Ltie_done
+.Ltie_fail:
+    mov     x0, #1
+.Ltie_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #352
+    ret
+FN_END mako_test_p256_inv_and_eqr

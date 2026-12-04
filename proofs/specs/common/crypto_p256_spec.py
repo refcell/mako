@@ -100,6 +100,13 @@ def _p256_field_handler(
         clobber_caller_saved(st, f"p2_iz_{st.steps}")
         st.regs[0] = z3.If(av == z3.BitVecVal(0, 256), bv64(1), bv64(0))
         return
+    if target == "mako_p256_fp_is_canonical":
+        ap = st.regs[0]
+        check_mem_access(st, ap, 32, False, obligations, f"p2_ica_0x{st.pc:x}")
+        av = load_le(st.mem, ap, 32)
+        clobber_caller_saved(st, f"p2_ic_{st.steps}")
+        st.regs[0] = z3.If(z3.ULT(av, P_BV256), bv64(1), bv64(0))
+        return
     if target == "mako_u256_eq":
         ap, bp = st.regs[0], st.regs[1]
         check_mem_access(st, ap, 32, False, obligations, f"p2_eqa_0x{st.pc:x}")
@@ -417,7 +424,7 @@ register_spec(ProofSpec(
     precond=_pre_u2,
     call_handler=_p256_field_handler,
     postcond=lambda e, st: load_u256_le(st.mem, e.regs[0])
-    == _UF_FP_MUL(load_u256_le(e.mem, e.regs[1]), PR2_BV256),
+    == _UF_PMONT(load_u256_le(e.mem, e.regs[1]), PR2_BV256),
 ))
 
 register_spec(ProofSpec(
@@ -427,57 +434,33 @@ register_spec(ProofSpec(
     precond=_pre_u2,
     call_handler=_p256_field_handler,
     postcond=lambda e, st: load_u256_le(st.mem, e.regs[0])
-    == _UF_FP_MUL(load_u256_le(e.mem, e.regs[1]), ONE_BV256),
+    == _UF_PMONT(load_u256_le(e.mem, e.regs[1]), ONE_BV256),
 ))
 
 
-def _make_inv_spec(fn_name: str, label: str, exp_sym: str) -> ProofSpec:
-    def _inv(e: SymState, st: SymState) -> z3.BoolRef:
-        return z3.And(
-            _saved_frame(e, st, 144, (19, 20, 21, 22)),
-            st.regs[19] == e.regs[0],
-            st.regs[20] == e.sym_addrs[exp_sym],
-            z3.ULE(st.regs[21], bv64(256)),
-        )
-
-    return ProofSpec(
-        name=fn_name,
-        stack_limit=256,
-        setup=_setup_u2,
-        precond=_pre_u2,
-        call_handler=_p256_flow_handler,
-        loops=(
-            LoopInvariant(
-                label=label,
-                invariant=_inv,
-                variant=lambda e, st: st.regs[21],
-                havoc_regs=(
-                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21,
-                ),
-                havoc_mem=True,
-                havoc_sp=True,
-            ),
-        ),
-        postcond=lambda e, st: z3.BoolVal(True),
+def _pre_u2_canon_p(st: SymState) -> z3.BoolRef:
+    return z3.And(
+        _disjoint_or_eq(st.regs[0], st.regs[1], 32),
+        z3.ULT(load_u256_le(st.mem, st.regs[1]), P_BV256),
     )
 
 
-register_spec(_make_inv_spec("mako_p256_fp_inv", ".Lp256_fpinv_loop", "mako_p256_pm2"))
+def _dbl_mod_p(x: z3.BitVecRef) -> z3.BitVecRef:
+    p257 = z3.BitVecVal(P256_P, 257)
+    s = z3.ZeroExt(1, x) + z3.ZeroExt(1, x)
+    return z3.Extract(255, 0, z3.If(z3.UGE(s, p257), s - p257, s))
 
 
 def _post_fp_mul8(e: SymState, st: SymState) -> z3.BoolRef:
     a = load_u256_le(e.mem, e.regs[1])
-    c2 = _UF_FP_ADD(a, a)
-    c4 = _UF_FP_ADD(c2, c2)
-    return load_u256_le(st.mem, e.regs[0]) == _UF_FP_ADD(c4, c4)
+    return load_u256_le(st.mem, e.regs[0]) == _dbl_mod_p(_dbl_mod_p(_dbl_mod_p(a)))
 
 
 register_spec(ProofSpec(
     name="mako_p256_fp_mul8",
     stack_limit=128,
     setup=_setup_u2,
-    precond=_pre_u2,
-    call_handler=_p256_field_handler,
+    precond=_pre_u2_canon_p,
     postcond=_post_fp_mul8,
 ))
 
@@ -528,8 +511,6 @@ register_spec(ProofSpec(
     postcond=lambda e, st: load_u256_le(st.mem, e.regs[0])
     == _UF_NMONT(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[1])),
 ))
-
-register_spec(_make_inv_spec("mako_p256_fn_inv", ".Lp256_fninv_loop", "mako_p256_nm2"))
 
 
 # --- 2. P-256 Jacobian curve proofs ------------------------------------------
@@ -822,11 +803,14 @@ def _post_jac_x_eq_r(e: SymState, st: SymState) -> z3.BoolRef:
     rx = load_u256_le(e.mem, e.regs[0])
     rz = load_u256_le(e.mem, e.regs[0] + bv64(64))
     r = load_u256_le(e.mem, e.regs[1])
-    zinv2 = _UF_FP_SQR(_UF_FP_INV(rz))
-    xr = _UF_FN_RED(_UF_FP_FRM(_UF_FP_MUL(rx, zinv2)))
-    return st.regs[0] == z3.If(
-        rz == z3.BitVecVal(0, 256), bv64(0), z3.If(xr == r, bv64(1), bv64(0))
-    )
+    z2 = _UF_FP_SQR(rz)
+    eq1 = rx == _UF_FP_MUL(_UF_FP_TOM(r), z2)
+    rn_ext = z3.ZeroExt(1, r) + z3.ZeroExt(1, N_BV256)
+    rn = z3.Extract(255, 0, rn_ext)
+    rn_ok = z3.And(z3.Extract(256, 256, rn_ext) == z3.BitVecVal(0, 1), z3.ULT(rn, P_BV256))
+    eq2 = z3.And(rn_ok, rx == _UF_FP_MUL(_UF_FP_TOM(rn), z2))
+    want = z3.And(rz != z3.BitVecVal(0, 256), z3.ULT(r, N_BV256), z3.Or(eq1, eq2))
+    return st.regs[0] == z3.If(want, bv64(1), bv64(0))
 
 
 register_spec(ProofSpec(
