@@ -270,6 +270,56 @@ def _aes_flow_handler(
         check_mem_access(st, st.regs[2], 16, False, obligations, f"a_e256i_0x{st.pc:x}")
         clobber_caller_saved(st, f"a_e256_{st.steps}")
         return
+    if target == "mako_aes128_ctr_xor_4blocks":
+        check_mem_access(st, st.regs[0], 64, True, obligations, f"a_c41o_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 64, False, obligations, f"a_c41i_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 176, False, obligations, f"a_c41r_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 16, True, obligations, f"a_c41c_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_c41_{st.steps}")
+        return
+    if target == "mako_aes256_ctr_xor_4blocks":
+        check_mem_access(st, st.regs[0], 64, True, obligations, f"a_c42o_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 64, False, obligations, f"a_c42i_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 240, False, obligations, f"a_c42r_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 16, True, obligations, f"a_c42c_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_c42_{st.steps}")
+        return
+    if target == "mako_aes128_gcm_gctr_4blocks":
+        check_mem_access(st, st.regs[0], 64, True, obligations, f"a_gg4o_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 64, False, obligations, f"a_gg4i_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 176, False, obligations, f"a_gg4r_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 12, False, obligations, f"a_gg4n_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_gg4_{st.steps}")
+        return
+    if target == "mako_ghash_precompute_hpow":
+        check_mem_access(st, st.regs[0], 96, True, obligations, f"a_hpw_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 16, False, obligations, f"a_hph_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_hp_{st.steps}")
+        return
+    if target == "mako_ghash_update_padded_x4":
+        check_mem_access(st, st.regs[0], 16, True, obligations, f"a_g4uy_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 16, False, obligations, f"a_g4uh_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 96, False, obligations, f"a_g4up_0x{st.pc:x}")
+        _check_sym_access(st, st.regs[3], st.regs[4], False, obligations, f"a_g4ud_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_g4u_{st.steps}")
+        return
+    if target == "mako_aes128_gcm_finalize_tag":
+        check_mem_access(st, st.regs[0], 16, True, obligations, f"a_ftt_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 176, False, obligations, f"a_ftr_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 12, False, obligations, f"a_ftn_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 16, False, obligations, f"a_fth_0x{st.pc:x}")
+        check_mem_access(st, st.regs[4], 16, True, obligations, f"a_fty_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_ft_{st.steps}")
+        return
+    if target == "mako_aes128_gcm_seal_stitched":
+        _check_sym_access(st, st.regs[0], st.regs[7], True, obligations, f"a_gsc_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 16, True, obligations, f"a_gst_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 176, False, obligations, f"a_gsr_0x{st.pc:x}")
+        check_mem_access(st, st.regs[3], 12, False, obligations, f"a_gsn_0x{st.pc:x}")
+        _check_sym_access(st, st.regs[4], st.regs[5], False, obligations, f"a_gsa_0x{st.pc:x}")
+        _check_sym_access(st, st.regs[6], st.regs[7], False, obligations, f"a_gsp_0x{st.pc:x}")
+        clobber_caller_saved(st, f"a_gs_{st.steps}")
+        return
     if target == "mako_aes_inc128_be":
         check_mem_access(st, st.regs[0], 16, True, obligations, f"a_inc_0x{st.pc:x}")
         clobber_caller_saved(st, f"a_inc_{st.steps}")
@@ -362,6 +412,17 @@ register_spec(ProofSpec(
     setup=_setup_ctr_blocks,
     call_handler=_aes_flow_handler,
     loops=(
+        LoopInvariant(
+            label=".Laes_ctr_loop4",
+            invariant=_inv_ctr_blocks,
+            variant=lambda e, st: st.regs[21],
+            havoc_regs=(
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+                19, 20, 21, 22, 23, 24, 25, 26,
+            ),
+            havoc_mem=True,
+            havoc_sp=True,
+        ),
         LoopInvariant(
             label=".Laes_ctr_loop",
             invariant=_inv_ctr_blocks,
@@ -474,6 +535,17 @@ register_spec(ProofSpec(
     call_handler=_aes_flow_handler,
     loops=(
         LoopInvariant(
+            label=".Lgcm_gctr_loop4",
+            invariant=_inv_gcm_gctr,
+            variant=lambda e, st: st.regs[21],
+            havoc_regs=(
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+                19, 20, 21, 22, 23, 24,
+            ),
+            havoc_mem=True,
+            havoc_sp=True,
+        ),
+        LoopInvariant(
             label=".Lgcm_gctr_loop",
             invariant=_inv_gcm_gctr,
             variant=lambda e, st: st.regs[21],
@@ -504,7 +576,7 @@ def _setup_gcm_tag(st: SymState) -> None:
 
 register_spec(ProofSpec(
     name="mako_aes128_gcm_tag",
-    stack_limit=240,
+    stack_limit=272,
     setup=_setup_gcm_tag,
     call_handler=_aes_flow_handler,
 ))

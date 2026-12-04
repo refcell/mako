@@ -269,6 +269,25 @@ FN_BEGIN mako_aes_ctr_blocks
     mov     x22, x3
     mov     x23, x4
     mov     x24, x5
+    /* 4-block parallel hardware AES-CTR fast path (64 bytes/iter) */
+.Laes_ctr_loop4:
+    cmp     x21, #64
+    b.lo    .Laes_ctr_loop
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x22
+    mov     x3, x24
+    cbnz    x23, .Laes_ctr4_256
+    bl      SYM(mako_aes128_ctr_xor_4blocks)
+    b       .Laes_ctr4_next
+.Laes_ctr4_256:
+    bl      SYM(mako_aes256_ctr_xor_4blocks)
+.Laes_ctr4_next:
+    add     x19, x19, #64
+    add     x20, x20, #64
+    sub     x21, x21, #64
+    b       .Laes_ctr_loop4
+
 
 .Laes_ctr_loop:
     cbz     x21, .Laes_ctr_done
@@ -488,6 +507,22 @@ FN_BEGIN mako_aes128_gcm_gctr
     ldr     w7, [x4, #8]
     str     x6, [sp, #64]
     str     w7, [sp, #72]
+    /* 4-block parallel hardware GCM GCTR fast path (64 bytes/iter) */
+.Lgcm_gctr_loop4:
+    cmp     x21, #64
+    b.lo    .Lgcm_gctr_loop
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x22
+    add     x3, sp, #64
+    mov     w4, w23
+    bl      SYM(mako_aes128_gcm_gctr_4blocks)
+    add     x19, x19, #64
+    add     x20, x20, #64
+    sub     x21, x21, #64
+    add     w23, w23, #4
+    b       .Lgcm_gctr_loop4
+
 
 .Lgcm_gctr_loop:
     cbz     x21, .Lgcm_gctr_done
@@ -528,13 +563,13 @@ FN_END mako_aes128_gcm_gctr
 /* void mako_aes128_gcm_tag(u8 tag16[16], const u8 rk[176], const u8 iv12[12],
  *                          const u8 *aad, u64 alen, const u8 *ct, u64 clen). */
 FN_BEGIN mako_aes128_gcm_tag
-    stp     x29, x30, [sp, #-176]!
+    stp     x29, x30, [sp, #-208]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
     stp     x23, x24, [sp, #48]
     stp     x25, x26, [sp, #64]
-    /* H=#80(16), Y=#96(16), J0=#112(16), E0=#128(16), lens=#144(16) */
+    /* H=#80(16), Y=#96(16), hpow=#112(96) */
     mov     x19, x0
     mov     x20, x1
     mov     x21, x2
@@ -549,55 +584,54 @@ FN_BEGIN mako_aes128_gcm_tag
     add     x2, sp, #96
     bl      SYM(mako_aes128_encrypt_block)
 
+    orr     x4, x23, x25
+    cmp     x4, #64
+    b.lo    .Lgcm_tag_short
+    add     x0, sp, #112
+    add     x1, sp, #80
+    bl      SYM(mako_ghash_precompute_hpow)
+    add     x0, sp, #96
+    add     x1, sp, #80
+    add     x2, sp, #112
+    mov     x3, x22
+    mov     x4, x23
+    bl      SYM(mako_ghash_update_padded_x4)
+    add     x0, sp, #96
+    add     x1, sp, #80
+    add     x2, sp, #112
+    mov     x3, x24
+    mov     x4, x25
+    bl      SYM(mako_ghash_update_padded_x4)
+    b       .Lgcm_tag_fin
+.Lgcm_tag_short:
     add     x0, sp, #96
     add     x1, sp, #80
     mov     x2, x22
     mov     x3, x23
     bl      SYM(mako_ghash_update_padded)
-
     add     x0, sp, #96
     add     x1, sp, #80
     mov     x2, x24
     mov     x3, x25
     bl      SYM(mako_ghash_update_padded)
-
-    lsl     x4, x23, #3
-    lsl     x5, x25, #3
-    rev     x4, x4
-    rev     x5, x5
-    stp     x4, x5, [sp, #144]
-    add     x0, sp, #96
-    add     x1, sp, #80
-    add     x2, sp, #144
-    mov     x3, #16
-    bl      SYM(mako_ghash_update_padded)
-
-    ldr     x4, [x21, #0]
-    ldr     w5, [x21, #8]
-    mov     w6, #1
-    rev     w6, w6
-    str     x4, [sp, #112]
-    str     w5, [sp, #120]
-    str     w6, [sp, #124]
-    add     x0, sp, #128
+.Lgcm_tag_fin:
+    mov     x0, x19
     mov     x1, x20
-    add     x2, sp, #112
-    bl      SYM(mako_aes128_encrypt_block)
-
-    ldp     x4, x5, [sp, #96]
-    ldp     x6, x7, [sp, #128]
-    eor     x4, x4, x6
-    eor     x5, x5, x7
-    stp     x4, x5, [x19, #0]
+    mov     x2, x21
+    add     x3, sp, #80
+    add     x4, sp, #96
+    mov     x5, x23
+    mov     x6, x25
+    bl      SYM(mako_aes128_gcm_finalize_tag)
 
     add     x0, sp, #80
-    mov     x1, #80
+    mov     x1, #128
     bl      SYM(mako_sha256_zero_bytes)
     ldp     x25, x26, [sp, #64]
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #176
+    ldp     x29, x30, [sp], #208
     ret
 FN_END mako_aes128_gcm_tag
 
@@ -623,6 +657,19 @@ FN_BEGIN mako_aes128_gcm_seal
     mov     x1, x2
     bl      SYM(mako_aes128_expand_key)
 
+    cmp     x25, #64
+    b.lo    .Lgcm_seal_short
+    mov     x0, x19
+    mov     x1, x20
+    add     x2, sp, #80
+    mov     x3, x21
+    mov     x4, x22
+    mov     x5, x23
+    mov     x6, x24
+    mov     x7, x25
+    bl      SYM(mako_aes128_gcm_seal_stitched)
+    b       .Lgcm_seal_done
+.Lgcm_seal_short:
     mov     x0, x19
     mov     x1, x24
     mov     x2, x25
@@ -639,6 +686,7 @@ FN_BEGIN mako_aes128_gcm_seal
     mov     x5, x19
     mov     x6, x25
     bl      SYM(mako_aes128_gcm_tag)
+.Lgcm_seal_done:
 
     add     x0, sp, #80
     mov     x1, #176
