@@ -160,6 +160,11 @@
 #define CAR_ENG_ACCT_NODES       507280  /* 65536B (128 * 512B MakoMptNode) */
 #define CAR_ENG_STOR_NODES       572816  /* 65536B (128 * 512B MakoMptNode) */
 #define CAR_ENG_MPT_NODES_CAP    128
-#define CAR_SIZE                 638976
+#define CAR_JWT_SECRET           638976  /* 32B   (parsed HS256 JWT secret) */
+#define CAR_JWT_RAW              639008  /* 128B  (raw hex file read scratch) */
+#define CAR_JWT_RAW_CAP          128
+#define CAR_RPC_BLOCKS           639136  /* 3328B (4 * 832B MakoEthBlockRec, matches ENG) */
+#define CAR_RPC_BLOCKS_CAP       4
+#define CAR_SIZE                 642464
 
 #endif /* MAKO_EXEC_NODE_RUNTIME_INC */

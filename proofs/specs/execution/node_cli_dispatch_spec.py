@@ -1,4 +1,4 @@
-"""100% formal machine-code Z3 specs for src/execution/node/cli_dispatch.S (29 functions).
+"""100% formal machine-code Z3 specs for src/execution/node/cli_dispatch.S (36 functions).
 
 Verifies:
   - Extended CLI parsing (`--dev-l1` + standard subcommands + bounded flags loop),
@@ -29,6 +29,12 @@ SPEC_BASE = 0x1A00_0000
 NRUN_BASE = 0x1B00_0000
 ARENA_BASE = 0x1C00_0000
 HASH_BASE = 0x1D00_0000
+ENG_BASE = 0x1E00_0000
+RPC_BASE = 0x1F00_0000
+EBLK_BASE = 0x2000_0000
+RAW_BASE = 0x2100_0000
+SEC_BASE = 0x2200_0000
+EBLKS_BASE = 0x2300_0000
 
 CLI_MAX_ARGC = 64
 CLI_CFG_SIZE = 96
@@ -124,8 +130,19 @@ CAR_ENG_STOR_MPT = 501728
 CAR_ENG_ACCT_NODES = 507280
 CAR_ENG_STOR_NODES = 572816
 CAR_ENG_MPT_NODES_CAP = 128
-CAR_SIZE = 638976
+CAR_JWT_SECRET = 638976
+CAR_JWT_RAW = 639008
+CAR_JWT_RAW_CAP = 128
+CAR_RPC_BLOCKS = 639136
+CAR_RPC_BLOCKS_CAP = 4
+CAR_SIZE = 642464
 ENGS_SIZE = 400
+ENGBLK_SIZE = 800
+ENGBLK_HASH = 720
+ENGBLK_VALID = 752
+ENG_MAX_BLOCKS = 64
+ENG_F_REQUIRE_JWT = 1
+ETHS_SIZE = 320
 ENG_FLAGS_DEFAULT = 30
 MAKO_UPG_JOVIAN = 9
 
@@ -133,6 +150,8 @@ MAKO_OK = 0
 MAKO_ERR_INVALID = (1 << 64) - 1
 MAKO_ERR_BOUNDS = (1 << 64) - 4
 MAKO_ERR_IO = (1 << 64) - 12
+MAKO_ERR_NOT_FOUND = (1 << 64) - 13
+MAKO_ERR_FULL = (1 << 64) - 14
 
 CLI_CMD_NONE = 0
 CLI_CMD_NODE = 1
@@ -571,6 +590,14 @@ def _ch_serve_client(
         n = z3.BitVec(f"nhh_{st.steps}", 64)
         st.path_conds.append(z3.Or(z3.ULE(n, bv64(4096)), n == bv64(MAKO_ERR_INVALID)))
         st.regs[0] = n
+        return
+    if target == "mako_node_sync_eng_to_rpc":
+        obligations.append((
+            f"sync_args_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(st.regs[0] != bv64(0), st.regs[1] != bv64(0))),
+        ))
+        clobber_caller_saved(st, f"sync_{st.steps}")
+        st.regs[0] = z3.BitVec(f"sync_n_{st.steps}", 64)
         return
     if target == "mako_io_clock_ns":
         clobber_caller_saved(st, f"clk_{st.steps}")
@@ -1082,6 +1109,349 @@ register_spec(ProofSpec(
 ))
 
 # ----------------------------------------------------------------------------
+# 17f. mako_node_load_jwt_secret
+# ----------------------------------------------------------------------------
+def _setup_load_jwt(st: SymState) -> None:
+    st.regs[0] = bv64(IO_BASE)
+    st.regs[1] = bv64(CFG_BASE)
+    st.regs[2] = bv64(RAW_BASE)
+    st.regs[3] = bv64(CAR_JWT_RAW_CAP)
+    st.regs[4] = bv64(SEC_BASE)
+    st.regions.extend([
+        MemRegion("io", bv64(IO_BASE), bv64(IO_VT_SIZE), writable=False),
+        MemRegion("cfg", bv64(CFG_BASE), bv64(CLI_CFG_SIZE), writable=False),
+        MemRegion("raw", bv64(RAW_BASE), bv64(CAR_JWT_RAW_CAP), writable=True),
+        MemRegion("sec", bv64(SEC_BASE), bv64(32), writable=True),
+    ])
+
+def _ch_load_jwt(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target == "mako_jwt_parse_secret_hex":
+        obligations.append((
+            f"jwt_out_0x{st.pc:x}",
+            z3.Implies(_pcond(st), st.regs[2] == bv64(SEC_BASE)),
+        ))
+        clobber_caller_saved(st, f"jps_{st.steps}")
+        st.regs[0] = _ret_err_or_ok(st, "jps_rc")
+        return
+    if target == "mako_io_disk_read":
+        obligations.append((
+            f"jwt_dr_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(IO_BASE),
+                st.regs[2] == bv64(RAW_BASE),
+                st.regs[3] == bv64(CAR_JWT_RAW_CAP),
+            )),
+        ))
+        clobber_caller_saved(st, f"jdr_{st.steps}")
+        st.regs[0] = _ret_signed_nonneg_or_err(st, "jdr_n", CAR_JWT_RAW_CAP)
+        return
+    raise AssertionError(f"unexpected call {target} in mako_node_load_jwt_secret")
+
+register_spec(ProofSpec(
+    name="mako_node_load_jwt_secret",
+    setup=_setup_load_jwt,
+    call_handler=_ch_load_jwt,
+    postcond=lambda e, r: z3.If(
+        z3.Or(
+            load_le(e.mem, bv64(CFG_BASE + 64), 8) == bv64(0),
+            load_le(e.mem, bv64(CFG_BASE + 72), 8) == bv64(0),
+        ),
+        r.regs[0] == bv64(0),
+        z3.Or(r.regs[0] == bv64(1), r.regs[0] == bv64(MAKO_ERR_INVALID)),
+    ),
+))
+
+# ----------------------------------------------------------------------------
+# 17g. mako_node_apply_jwt
+# ----------------------------------------------------------------------------
+def _setup_apply_jwt(st: SymState) -> None:
+    st.regs[0] = bv64(ENG_BASE)
+    st.regs[1] = bv64(SEC_BASE)
+    st.regions.extend([
+        MemRegion("eng", bv64(ENG_BASE), bv64(ENGS_SIZE), writable=True),
+        MemRegion("sec", bv64(SEC_BASE), bv64(32), writable=False),
+    ])
+
+register_spec(ProofSpec(
+    name="mako_node_apply_jwt",
+    setup=_setup_apply_jwt,
+    postcond=lambda e, r: z3.And(
+        load_le(r.mem, bv64(ENG_BASE + 56), 8) == bv64(SEC_BASE),
+        load_le(r.mem, bv64(ENG_BASE + 208), 8)
+        == (load_le(e.mem, bv64(ENG_BASE + 208), 8) | bv64(ENG_F_REQUIRE_JWT)),
+    ),
+))
+
+# ----------------------------------------------------------------------------
+# 17h. mako_node_eng_block_count
+# ----------------------------------------------------------------------------
+def _setup_eng_ro(st: SymState) -> None:
+    st.regs[0] = bv64(ENG_BASE)
+    st.regions.append(MemRegion("eng", bv64(ENG_BASE), bv64(ENGS_SIZE), writable=False))
+
+def _post_eng_block_count(e: SymState, r: SymState) -> z3.BoolRef:
+    ptr = load_le(e.mem, bv64(ENG_BASE + 64), 8)
+    cap = load_le(e.mem, bv64(ENG_BASE + 72), 8)
+    blen = load_le(e.mem, bv64(ENG_BASE + 80), 8)
+    ok = z3.And(ptr != bv64(0), z3.ULE(blen, cap), z3.ULE(blen, bv64(ENG_MAX_BLOCKS)))
+    return z3.And(
+        z3.ULE(r.regs[0], bv64(ENG_MAX_BLOCKS)),
+        r.regs[0] == z3.If(ok, blen, bv64(0)),
+    )
+
+register_spec(ProofSpec(
+    name="mako_node_eng_block_count",
+    setup=_setup_eng_ro,
+    postcond=_post_eng_block_count,
+))
+
+# ----------------------------------------------------------------------------
+# 17i. mako_node_eng_block_at
+# ----------------------------------------------------------------------------
+def _setup_eng_block_at(st: SymState) -> None:
+    st.regs[0] = bv64(ENG_BASE)
+    cap = z3.BitVec("eng_bcap", 64)
+    blen = z3.BitVec("eng_blen", 64)
+    st.path_conds.append(z3.ULE(cap, bv64(ENG_MAX_BLOCKS)))
+    st.path_conds.append(z3.ULE(blen, cap))
+    st.regions.extend([
+        MemRegion("eng", bv64(ENG_BASE), bv64(ENGS_SIZE), writable=False),
+        MemRegion("blks", bv64(EBLKS_BASE), bv64(ENG_MAX_BLOCKS * ENGBLK_SIZE), writable=False),
+    ])
+    st.sym_addrs["__eng_bcap"] = cap
+    st.sym_addrs["__eng_blen"] = blen
+
+def _pre_eng_block_at(st: SymState) -> z3.BoolRef:
+    ptr = load_le(st.mem.base, bv64(ENG_BASE + 64), 8)
+    return z3.And(
+        z3.Or(ptr == bv64(0), ptr == bv64(EBLKS_BASE)),
+        load_le(st.mem.base, bv64(ENG_BASE + 72), 8) == st.sym_addrs["__eng_bcap"],
+        load_le(st.mem.base, bv64(ENG_BASE + 80), 8) == st.sym_addrs["__eng_blen"],
+    )
+
+def _post_eng_block_at(e: SymState, r: SymState) -> z3.BoolRef:
+    ptr = load_le(e.mem, bv64(ENG_BASE + 64), 8)
+    blen = load_le(e.mem, bv64(ENG_BASE + 80), 8)
+    idx = e.regs[1]
+    slot = bv64(EBLKS_BASE) + idx * bv64(ENGBLK_SIZE)
+    in_rng = z3.And(ptr == bv64(EBLKS_BASE), z3.ULT(idx, blen))
+    valid = load_le(e.mem, slot + bv64(ENGBLK_VALID), 8) != bv64(0)
+    return r.regs[0] == z3.If(z3.And(in_rng, valid), slot, bv64(0))
+
+register_spec(ProofSpec(
+    name="mako_node_eng_block_at",
+    setup=_setup_eng_block_at,
+    precond=_pre_eng_block_at,
+    postcond=_post_eng_block_at,
+))
+
+# ----------------------------------------------------------------------------
+# 17j. mako_node_sync_one_eng_block
+# ----------------------------------------------------------------------------
+def _setup_sync_one(st: SymState) -> None:
+    st.regs[0] = bv64(RPC_BASE)
+    st.regs[1] = bv64(EBLK_BASE)
+    st.regions.extend([
+        MemRegion("rpc", bv64(RPC_BASE), bv64(ETHS_SIZE), writable=True),
+        MemRegion("eblk", bv64(EBLK_BASE), bv64(ENGBLK_SIZE), writable=False),
+    ])
+
+def _ch_sync_one(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target == "mako_ethrpc_find_block_by_hash":
+        obligations.append((
+            f"sob_find_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(RPC_BASE),
+                st.regs[1] == bv64(EBLK_BASE + ENGBLK_HASH),
+            )),
+        ))
+        clobber_caller_saved(st, f"sf_{st.steps}")
+        r = z3.BitVec(f"sf_rc_{st.steps}", 64)
+        st.path_conds.append(z3.Or(z3.ULE(r, bv64(ENG_MAX_BLOCKS)), r == bv64(MAKO_ERR_NOT_FOUND)))
+        st.regs[0] = r
+        return
+    if target == "mako_ethrpc_store_block":
+        obligations.append((
+            f"sob_store_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(RPC_BASE),
+                st.regs[1] == bv64(EBLK_BASE),
+                st.regs[2] == bv64(EBLK_BASE + ENGBLK_HASH),
+                st.regs[3] == bv64(0),
+                st.regs[4] == bv64(0),
+                st.regs[5] == bv64(512),
+            )),
+        ))
+        clobber_caller_saved(st, f"ss_{st.steps}")
+        r = z3.BitVec(f"ss_rc_{st.steps}", 64)
+        st.path_conds.append(z3.Or(z3.ULE(r, bv64(ENG_MAX_BLOCKS)), r == bv64(MAKO_ERR_FULL)))
+        st.regs[0] = r
+        return
+    raise AssertionError(f"unexpected call {target} in mako_node_sync_one_eng_block")
+
+register_spec(ProofSpec(
+    name="mako_node_sync_one_eng_block",
+    setup=_setup_sync_one,
+    call_handler=_ch_sync_one,
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_FULL)),
+))
+
+# ----------------------------------------------------------------------------
+# 17k. mako_node_sync_eng_tags
+# ----------------------------------------------------------------------------
+def _setup_sync_eng_rpc(st: SymState) -> None:
+    st.regs[0] = bv64(ENG_BASE)
+    st.regs[1] = bv64(RPC_BASE)
+    st.regions.extend([
+        MemRegion("eng", bv64(ENG_BASE), bv64(ENGS_SIZE), writable=False),
+        MemRegion("rpc", bv64(RPC_BASE), bv64(ETHS_SIZE), writable=True),
+    ])
+
+def _ch_sync_tags(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target == "mako_ethrpc_find_block_by_hash":
+        obligations.append((
+            f"st_find_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(RPC_BASE),
+                z3.Or(
+                    st.regs[1] == bv64(ENG_BASE + 216),
+                    st.regs[1] == bv64(ENG_BASE + 248),
+                    st.regs[1] == bv64(ENG_BASE + 280),
+                ),
+            )),
+        ))
+        clobber_caller_saved(st, f"stf_{st.steps}")
+        r = z3.BitVec(f"stf_rc_{st.steps}", 64)
+        st.path_conds.append(z3.Or(z3.ULE(r, bv64(ENG_MAX_BLOCKS)), r == bv64(MAKO_ERR_NOT_FOUND)))
+        st.regs[0] = r
+        return
+    if target == "mako_ethrpc_set_tags":
+        obligations.append((
+            f"st_set_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(RPC_BASE),
+                z3.ULE(st.regs[1], bv64(ENG_MAX_BLOCKS)),
+                z3.ULE(st.regs[2], bv64(ENG_MAX_BLOCKS)),
+                z3.ULE(st.regs[3], bv64(ENG_MAX_BLOCKS)),
+            )),
+        ))
+        clobber_caller_saved(st, f"sts_{st.steps}")
+        return
+    raise AssertionError(f"unexpected call {target} in mako_node_sync_eng_tags")
+
+register_spec(ProofSpec(
+    name="mako_node_sync_eng_tags",
+    setup=_setup_sync_eng_rpc,
+    call_handler=_ch_sync_tags,
+    postcond=lambda e, r: z3.BoolVal(True),
+))
+
+# ----------------------------------------------------------------------------
+# 17l. mako_node_sync_eng_to_rpc
+# ----------------------------------------------------------------------------
+def _setup_sync_eng_to_rpc(st: SymState) -> None:
+    eng = z3.BitVec("ser_eng", 64)
+    rpc = z3.BitVec("ser_rpc", 64)
+    st.path_conds.append(z3.Or(eng == bv64(0), eng == bv64(ENG_BASE)))
+    st.path_conds.append(z3.Or(rpc == bv64(0), rpc == bv64(RPC_BASE)))
+    st.regs[0] = eng
+    st.regs[1] = rpc
+    st.regions.extend([
+        MemRegion("eng", bv64(ENG_BASE), bv64(ENGS_SIZE), writable=False),
+        MemRegion("rpc", bv64(RPC_BASE), bv64(ETHS_SIZE), writable=True),
+    ])
+
+def _ch_sync_eng_to_rpc(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    if target == "mako_node_eng_block_count":
+        obligations.append((
+            f"ser_cnt_0x{st.pc:x}",
+            z3.Implies(_pcond(st), st.regs[0] == bv64(ENG_BASE)),
+        ))
+        clobber_caller_saved(st, f"serc_{st.steps}")
+        n = z3.BitVec(f"ser_n_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(n, bv64(ENG_MAX_BLOCKS)))
+        st.regs[0] = n
+        return
+    if target == "mako_node_eng_block_at":
+        obligations.append((
+            f"ser_at_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(ENG_BASE),
+                z3.ULT(st.regs[1], bv64(ENG_MAX_BLOCKS)),
+            )),
+        ))
+        clobber_caller_saved(st, f"sera_{st.steps}")
+        p = z3.BitVec(f"ser_p_{st.steps}", 64)
+        st.path_conds.append(z3.Or(p == bv64(0), p == bv64(EBLK_BASE)))
+        st.regs[0] = p
+        return
+    if target == "mako_node_sync_one_eng_block":
+        obligations.append((
+            f"ser_one_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(RPC_BASE),
+                st.regs[1] == bv64(EBLK_BASE),
+            )),
+        ))
+        clobber_caller_saved(st, f"sero_{st.steps}")
+        st.regs[0] = _ret_err_or_ok(st, "sero_rc")
+        return
+    if target == "mako_node_sync_eng_tags":
+        obligations.append((
+            f"ser_tags_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(ENG_BASE),
+                st.regs[1] == bv64(RPC_BASE),
+            )),
+        ))
+        clobber_caller_saved(st, f"sert_{st.steps}")
+        return
+    raise AssertionError(f"unexpected call {target} in mako_node_sync_eng_to_rpc")
+
+register_spec(ProofSpec(
+    name="mako_node_sync_eng_to_rpc",
+    setup=_setup_sync_eng_to_rpc,
+    call_handler=_ch_sync_eng_to_rpc,
+    loops=[LoopInvariant(
+        label=".Lnser_loop",
+        invariant=lambda e, s: z3.And(
+            s.sp == e.sp - bv64(48),
+            e.regs[0] == bv64(ENG_BASE),
+            e.regs[1] == bv64(RPC_BASE),
+            s.regs[19] == bv64(ENG_BASE),
+            s.regs[20] == bv64(RPC_BASE),
+            z3.ULE(s.regs[21], bv64(ENG_MAX_BLOCKS)),
+            z3.ULE(s.regs[22], s.regs[21]),
+            load_le(s.mem, s.sp + bv64(0), 8) == e.regs[29],
+            load_le(s.mem, s.sp + bv64(8), 8) == e.regs[30],
+            load_le(s.mem, s.sp + bv64(16), 8) == e.regs[19],
+            load_le(s.mem, s.sp + bv64(24), 8) == e.regs[20],
+            load_le(s.mem, s.sp + bv64(32), 8) == e.regs[21],
+            load_le(s.mem, s.sp + bv64(40), 8) == e.regs[22],
+        ),
+        variant=lambda e, s: z3.If(
+            z3.ULT(s.regs[22], s.regs[21]), s.regs[21] - s.regs[22], bv64(0)
+        ),
+        havoc_regs=tuple(range(23)) + (29, 30),
+        havoc_mem=True,
+        havoc_sp=True,
+    )],
+    postcond=lambda e, r: z3.If(
+        z3.Or(e.regs[0] == bv64(0), e.regs[1] == bv64(0)),
+        r.regs[0] == bv64(0),
+        z3.ULE(r.regs[0], bv64(ENG_MAX_BLOCKS)),
+    ),
+))
+
+# ----------------------------------------------------------------------------
 # 17. mako_node_boot_el
 # ----------------------------------------------------------------------------
 
@@ -1195,6 +1565,32 @@ def _ch_cmd_sub(
     ):
         clobber_caller_saved(st, f"init_{st.steps}")
         st.regs[0] = _ret_err_or_ok(st, "init_rc")
+        return
+    if target == "mako_node_load_jwt_secret":
+        obligations.append((
+            f"cmd_jwt_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(IO_BASE),
+                st.regs[1] == bv64(CFG_BASE),
+                st.regs[2] == bv64(ARENA_BASE + CAR_JWT_RAW),
+                st.regs[3] == bv64(CAR_JWT_RAW_CAP),
+                st.regs[4] == bv64(ARENA_BASE + CAR_JWT_SECRET),
+            )),
+        ))
+        clobber_caller_saved(st, f"cjwt_{st.steps}")
+        r = z3.BitVec(f"cjwt_rc_{st.steps}", 64)
+        st.path_conds.append(z3.Or(r == bv64(0), r == bv64(1), r == bv64(MAKO_ERR_INVALID)))
+        st.regs[0] = r
+        return
+    if target == "mako_node_apply_jwt":
+        obligations.append((
+            f"cmd_ajwt_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(ARENA_BASE + CAR_ENG_SRV),
+                st.regs[1] == bv64(ARENA_BASE + CAR_JWT_SECRET),
+            )),
+        ))
+        clobber_caller_saved(st, f"caj_{st.steps}")
         return
     raise AssertionError(f"unexpected call {target} in subcommand handler")
 

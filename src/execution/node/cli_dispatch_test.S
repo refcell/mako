@@ -64,6 +64,38 @@ L_ct_gp_http:
     .ascii "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 87\r\n\r\n"
     .ascii "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"engine_getPayloadV4\","
     .ascii "\"params\":[\"0x0300000000000000\"]}"
+L_ct_http_p1:   .ascii "POST / HTTP/1.1\r\nHost: localhost\r\n"
+L_ct_http_auth: .ascii "Authorization: Bearer "
+L_ct_http_crlf: .ascii "\r\n"
+L_ct_http_cl:   .ascii "Content-Length: "
+L_ct_http_end:  .ascii "\r\n\r\n"
+L_ct_jwt_hex:
+    .ascii "0x00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+L_ct_jwt_bad:   .ascii "not-a-hex-secret"
+L_ct_jwt_path:  .ascii "/tmp/jwt.hex"
+L_ct_expect_401:.ascii "401"
+L_ct_expect_200:.ascii "200 OK"
+L_ct_expect_r1: .ascii "\"result\":\"0x1\""
+L_ct_expect_fh0:.ascii "\"oldestBlock\":\"0x0\""
+L_ct_k_res:     .ascii "result"
+L_ct_k_ep:      .ascii "executionPayload"
+L_ct_k_bh:      .ascii "blockHash"
+L_ct_np4_pfx:
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"engine_newPayloadV4\",\"params\":["
+L_ct_np4_sfx:
+    .ascii ",[],\"0x0000000000000000000000000000000000000000000000000000000000000003\",[]]}"
+L_ct_fcu2_p1:
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"engine_forkchoiceUpdatedV3\","
+    .ascii "\"params\":[{\"headBlockHash\":"
+L_ct_fcu2_p2:   .ascii ",\"safeBlockHash\":"
+L_ct_fcu2_p3:   .ascii ",\"finalizedBlockHash\":"
+L_ct_fcu2_p4:   .ascii "},null]}"
+L_ct_batch_body:
+    .ascii "[{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"eth_blockNumber\",\"params\":[]},"
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"eth_getBlockByNumber\","
+    .ascii "\"params\":[\"finalized\",false]},"
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"eth_feeHistory\","
+    .ascii "\"params\":[2,\"latest\"]}]"
 
 SECTION_BSS
 .p2align 4
@@ -79,6 +111,14 @@ B_ct_tx:        .skip 4096
 B_ct_tmp:       .skip 4096
 B_ct_resp:      .skip 4096
 B_ct_prng:      .skip PRNG_SIZE
+B_ct_jwt_sec:   .skip 32
+B_ct_jwt_bad_s: .skip 32
+B_ct_jwt_raw:   .skip 128
+B_ct_jwt_tok:   .skip 160
+B_ct_http_req:  .skip 4096
+B_ct_body_buf:  .skip 4096
+B_ct_ep_buf:    .skip 4096
+B_ct_bhash_q:   .skip 80
 
 .text
 
@@ -819,3 +859,729 @@ FN_BEGIN mako_test_cli_dispatch_fuzz
     ldp     x29, x30, [sp], #64
     ret
 FN_END mako_test_cli_dispatch_fuzz
+
+/* Mock IoVtable disk_read(ctx, off_or_path, buf, len): serves L_ct_jwt_hex (66B). */
+L_ct_mock_disk_read:
+    cmp     x3, #66
+    b.lo    .Lmdr_err
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    mov     x0, x2
+    ADR_PAGE(x1, L_ct_jwt_hex)
+    ADD_PAGEOFF(x1, L_ct_jwt_hex)
+    mov     x2, #66
+    bl      SYM(mako_bytes_copy)
+    mov     x0, #66
+    ldp     x29, x30, [sp], #16
+    ret
+.Lmdr_err:
+    mov     x0, #MAKO_ERR_IO
+    ret
+
+/* Helper: build HTTP/1.1 POST into B_ct_http_req with optional Bearer JWT.
+ * x0=jwt_ptr, x1=jwt_len, x2=body_ptr, x3=body_len -> total_len or -1. */
+L_ct_build_http:
+    stp     x29, x30, [sp, #-96]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0                         /* jwt_ptr */
+    mov     x20, x1                         /* jwt_len */
+    mov     x21, x2                         /* body_ptr */
+    mov     x22, x3                         /* body_len */
+    add     x0, sp, #48                     /* JsonWriter (32B) */
+    ADR_PAGE(x1, B_ct_http_req)
+    ADD_PAGEOFF(x1, B_ct_http_req)
+    mov     x2, #4096
+    bl      SYM(mako_json_w_init)
+    add     x0, sp, #48
+    ADR_PAGE(x1, L_ct_http_p1)
+    ADD_PAGEOFF(x1, L_ct_http_p1)
+    mov     x2, #34
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+    cbz     x20, .Lbh_cl
+    add     x0, sp, #48
+    ADR_PAGE(x1, L_ct_http_auth)
+    ADD_PAGEOFF(x1, L_ct_http_auth)
+    mov     x2, #22
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+    add     x0, sp, #48
+    mov     x1, x19
+    mov     x2, x20
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+    add     x0, sp, #48
+    ADR_PAGE(x1, L_ct_http_crlf)
+    ADD_PAGEOFF(x1, L_ct_http_crlf)
+    mov     x2, #2
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+.Lbh_cl:
+    add     x0, sp, #48
+    ADR_PAGE(x1, L_ct_http_cl)
+    ADD_PAGEOFF(x1, L_ct_http_cl)
+    mov     x2, #16
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+    add     x0, sp, #48
+    mov     x1, x22
+    bl      SYM(mako_json_w_u64)
+    cbnz    x0, .Lbh_err
+    add     x0, sp, #48
+    ADR_PAGE(x1, L_ct_http_end)
+    ADD_PAGEOFF(x1, L_ct_http_end)
+    mov     x2, #4
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+    add     x0, sp, #48
+    mov     x1, x21
+    mov     x2, x22
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lbh_err
+    ldr     x0, [sp, #64]                   /* jw.len (offset 16) */
+    b       .Lbh_ret
+.Lbh_err:
+    mov     x0, #-1
+.Lbh_ret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    ret
+
+/* Helper: exchange one live TCP HTTP request on port x1 against runtime x0.
+ * Sends B_ct_http_req[0..x2), ticks run_loop(1, 200), reads into B_ct_resp -> resp_len or -1. */
+L_ct_tcp_rpc:
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0                         /* nrun */
+    mov     x20, x2                         /* req_len */
+    mov     x0, x1                          /* port */
+    bl      L_ct_tcp_connect
+    cmp     x0, #0
+    b.lt    .Ltr_err
+    mov     x21, x0                         /* fd */
+    ADR_PAGE(x1, B_ct_http_req)
+    ADD_PAGEOFF(x1, B_ct_http_req)
+    mov     x2, x20
+    bl      SYM(mako_os_write)
+    cmp     x0, x20
+    b.ne    .Ltr_close_err
+    mov     x0, x19
+    mov     x1, #1
+    mov     x2, #200
+    bl      SYM(mako_node_run_loop)
+    cbnz    x0, .Ltr_close_err
+    mov     x0, x21
+    ADR_PAGE(x1, B_ct_resp)
+    ADD_PAGEOFF(x1, B_ct_resp)
+    mov     x2, #4096
+    bl      SYM(mako_os_read)
+    mov     x22, x0
+    mov     x0, x21
+    bl      SYM(mako_os_close)
+    mov     x0, x22
+    b       .Ltr_ret
+.Ltr_close_err:
+    mov     x0, x21
+    bl      SYM(mako_os_close)
+.Ltr_err:
+    mov     x0, #-1
+.Ltr_ret:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+
+/* Helper: find "\r\n\r\n" in buf[0..len) -> offset of HTTP body or -1. */
+L_ct_http_body_off:
+    mov     x9, #0
+.Lhbo_loop:
+    add     x10, x9, #4
+    cmp     x10, x1
+    b.hi    .Lhbo_none
+    ldrb    w11, [x0, x9]
+    cmp     w11, #13
+    b.ne    .Lhbo_next
+    add     x12, x9, #1
+    ldrb    w11, [x0, x12]
+    cmp     w11, #10
+    b.ne    .Lhbo_next
+    add     x12, x9, #2
+    ldrb    w11, [x0, x12]
+    cmp     w11, #13
+    b.ne    .Lhbo_next
+    add     x12, x9, #3
+    ldrb    w11, [x0, x12]
+    cmp     w11, #10
+    b.ne    .Lhbo_next
+    add     x0, x9, #4
+    ret
+.Lhbo_next:
+    add     x9, x9, #1
+    b       .Lhbo_loop
+.Lhbo_none:
+    mov     x0, #-1
+    ret
+
+/* Test 5: Live AuthRPC HS256 JWT enforcement (401 -> 200) and automatic Engine -> EthRpc
+ * canonical block & forkchoice tag sync over real loopback TCP/kqueue sockets. */
+FN_BEGIN mako_test_cli_live_jwt_and_eng_rpc_sync
+    stp     x29, x30, [sp, #-112]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    /* [sp,#80..111] = scratch JsonWriter / (off, len) pairs. */
+    bl      L_ct_reset_mock_io
+    ADR_PAGE(x19, B_ct_io_vt)
+    ADD_PAGEOFF(x19, B_ct_io_vt)
+    ADR_PAGE(x0, L_ct_mock_disk_read)
+    ADD_PAGEOFF(x0, L_ct_mock_disk_read)
+    str     x0, [x19, #IO_VT_DISK_READ]
+    ADR_PAGE(x20, B_ct_cfg)
+    ADD_PAGEOFF(x20, B_ct_cfg)
+    mov     x0, x20
+    bl      SYM(mako_cli_config_default)
+    /* A1. Empty jwt config -> 0. */
+    mov     x0, x19
+    mov     x1, x20
+    ADR_PAGE(x2, B_ct_jwt_raw)
+    ADD_PAGEOFF(x2, B_ct_jwt_raw)
+    mov     x3, #128
+    ADR_PAGE(x4, B_ct_jwt_sec)
+    ADD_PAGEOFF(x4, B_ct_jwt_sec)
+    bl      SYM(mako_node_load_jwt_secret)
+    cbnz    x0, .Lj_fail_nobind
+    /* A2. Invalid inline jwt with null io -> MAKO_ERR_INVALID. */
+    ADR_PAGE(x8, L_ct_jwt_bad)
+    ADD_PAGEOFF(x8, L_ct_jwt_bad)
+    mov     x9, #16
+    stp     x8, x9, [x20, #CLI_CFG_JWT_PTR]
+    mov     x0, #0
+    mov     x1, x20
+    ADR_PAGE(x2, B_ct_jwt_raw)
+    ADD_PAGEOFF(x2, B_ct_jwt_raw)
+    mov     x3, #128
+    ADR_PAGE(x4, B_ct_jwt_sec)
+    ADD_PAGEOFF(x4, B_ct_jwt_sec)
+    bl      SYM(mako_node_load_jwt_secret)
+    cmn     x0, #1
+    b.ne    .Lj_fail_nobind
+    /* A3. Disk-backed path via mock IoVtable -> returns 1 and parses 32B secret. */
+    ADR_PAGE(x8, L_ct_jwt_path)
+    ADD_PAGEOFF(x8, L_ct_jwt_path)
+    mov     x9, #12
+    stp     x8, x9, [x20, #CLI_CFG_JWT_PTR]
+    mov     x0, x19
+    mov     x1, x20
+    ADR_PAGE(x2, B_ct_jwt_raw)
+    ADD_PAGEOFF(x2, B_ct_jwt_raw)
+    mov     x3, #128
+    ADR_PAGE(x4, B_ct_jwt_sec)
+    ADD_PAGEOFF(x4, B_ct_jwt_sec)
+    bl      SYM(mako_node_load_jwt_secret)
+    cmp     x0, #1
+    b.ne    .Lj_fail_nobind
+    ADR_PAGE(x8, B_ct_jwt_sec)
+    ADD_PAGEOFF(x8, B_ct_jwt_sec)
+    ldrb    w9, [x8, #1]
+    cmp     w9, #0x11
+    b.ne    .Lj_fail_nobind
+    ldrb    w9, [x8, #15]
+    cmp     w9, #0xff
+    b.ne    .Lj_fail_nobind
+    /* A4. Inline 66B 0x-prefixed hex secret -> returns 1 (no disk I/O needed). */
+    ADR_PAGE(x8, L_ct_jwt_hex)
+    ADD_PAGEOFF(x8, L_ct_jwt_hex)
+    mov     x9, #66
+    stp     x8, x9, [x20, #CLI_CFG_JWT_PTR]
+    mov     x0, #0
+    mov     x1, x20
+    ADR_PAGE(x2, B_ct_jwt_raw)
+    ADD_PAGEOFF(x2, B_ct_jwt_raw)
+    mov     x3, #128
+    ADR_PAGE(x4, B_ct_jwt_sec)
+    ADD_PAGEOFF(x4, B_ct_jwt_sec)
+    bl      SYM(mako_node_load_jwt_secret)
+    cmp     x0, #1
+    b.ne    .Lj_fail_nobind
+    /* B. Boot live EL + apply JWT enforcement + bind ephemeral TCP ports. */
+    bl      SYM(mako_node_get_arena)
+    mov     x21, x0                         /* arena */
+    movz    x0, #NODE_MAINNET_CHAIN_ID
+    bl      SYM(mako_genesis_by_chain_id)
+    mov     x2, x0
+    mov     x0, x21
+    movz    x1, #NODE_MAINNET_CHAIN_ID
+    bl      SYM(mako_node_boot_el)
+    cbnz    x0, .Lj_fail_nobind
+    movz    x9, #(CAR_ENG_SRV & 0xffff)
+    movk    x9, #((CAR_ENG_SRV >> 16) & 0xffff), lsl #16
+    add     x25, x21, x9                    /* eng_srv */
+    mov     x0, x25
+    ADR_PAGE(x1, B_ct_jwt_sec)
+    ADD_PAGEOFF(x1, B_ct_jwt_sec)
+    bl      SYM(mako_node_apply_jwt)
+    ADR_PAGE(x22, B_ct_nrun)
+    ADD_PAGEOFF(x22, B_ct_nrun)
+    mov     x0, x22
+    mov     x1, #NRUN_SIZE
+    bl      SYM(mako_bytes_zero)
+    movn    x8, #0
+    stp     x8, x8, [x22, #NRUN_HTTP_FD]
+    str     x8, [x22, #NRUN_KQ_FD]
+    add     x1, x21, #CAR_RPC_SRV
+    stp     x1, x25, [x22, #NRUN_RPC_SRV]
+    str     x19, [x22, #NRUN_IO_VT]
+    mov     x2, #4096
+    ADR_PAGE(x1, B_ct_rx)
+    ADD_PAGEOFF(x1, B_ct_rx)
+    stp     x1, x2, [x22, #NRUN_RX_BUF]
+    ADR_PAGE(x1, B_ct_tx)
+    ADD_PAGEOFF(x1, B_ct_tx)
+    stp     x1, x2, [x22, #NRUN_TX_BUF]
+    ADR_PAGE(x1, B_ct_tmp)
+    ADD_PAGEOFF(x1, B_ct_tmp)
+    stp     x1, x2, [x22, #NRUN_TMP_BUF]
+    mov     x0, x22
+    mov     x1, #0                          /* ephemeral HTTP port */
+    mov     x2, #0                          /* ephemeral AuthRPC port */
+    bl      SYM(mako_node_server_bind)
+    cbnz    x0, .Lj_fail_nobind
+    /* B1. Unauthenticated engine_exchangeCapabilities -> HTTP 401 Unauthorized. */
+    mov     x0, #0
+    mov     x1, #0
+    ADR_PAGE(x2, L_ct_eng_http)
+    ADD_PAGEOFF(x2, L_ct_eng_http)
+    add     x2, x2, #56                     /* JSON body (77B) */
+    mov     x3, #77
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #16
+    b.lt    .Lj_fail
+    mov     x1, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    ADR_PAGE(x2, L_ct_expect_401)
+    ADD_PAGEOFF(x2, L_ct_expect_401)
+    mov     x3, #3
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    /* B2. Wrong-secret HS256 JWT -> HTTP 401 Unauthorized. */
+    ADR_PAGE(x0, B_ct_jwt_bad_s)
+    ADD_PAGEOFF(x0, B_ct_jwt_bad_s)
+    ADR_PAGE(x1, B_ct_jwt_sec)
+    ADD_PAGEOFF(x1, B_ct_jwt_sec)
+    mov     x2, #32
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x8, B_ct_jwt_bad_s)
+    ADD_PAGEOFF(x8, B_ct_jwt_bad_s)
+    ldrb    w9, [x8]
+    eor     w9, w9, #0xff
+    strb    w9, [x8]
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, #160
+    mov     x2, x8
+    mov     x3, #1000                       /* matches L_ct_mock_clock = 1000s */
+    bl      SYM(mako_jwt_sign_hs256)
+    cmp     x0, #40
+    b.lt    .Lj_fail
+    mov     x1, x0
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    ADR_PAGE(x2, L_ct_eng_http)
+    ADD_PAGEOFF(x2, L_ct_eng_http)
+    add     x2, x2, #56
+    mov     x3, #77
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #16
+    b.lt    .Lj_fail
+    mov     x1, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    ADR_PAGE(x2, L_ct_expect_401)
+    ADD_PAGEOFF(x2, L_ct_expect_401)
+    mov     x3, #3
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    /* B3. Sign valid HS256 JWT (iat=1000s) -> engine_exchangeCapabilities gets 200 OK. */
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, #160
+    ADR_PAGE(x2, B_ct_jwt_sec)
+    ADD_PAGEOFF(x2, B_ct_jwt_sec)
+    mov     x3, #1000
+    bl      SYM(mako_jwt_sign_hs256)
+    cmp     x0, #40
+    b.lt    .Lj_fail
+    mov     x23, x0                         /* jwt_len */
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, x23
+    ADR_PAGE(x2, L_ct_eng_http)
+    ADD_PAGEOFF(x2, L_ct_eng_http)
+    add     x2, x2, #56
+    mov     x3, #77
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #40
+    b.lt    .Lj_fail
+    mov     x24, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_200)
+    ADD_PAGEOFF(x2, L_ct_expect_200)
+    mov     x3, #6
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_cap)
+    ADD_PAGEOFF(x2, L_ct_expect_cap)
+    mov     x3, #26
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    /* C1. Authenticated FCU V3 (attrs) -> VALID + extract payloadId. */
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, x23
+    ADR_PAGE(x2, L_ct_fcu_http)
+    ADD_PAGEOFF(x2, L_ct_fcu_http)
+    add     x2, x2, #57                     /* JSON body (862B) */
+    mov     x3, #862
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #40
+    b.lt    .Lj_fail
+    mov     x24, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_val)
+    ADD_PAGEOFF(x2, L_ct_expect_val)
+    mov     x3, #7
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    /* Prepare getPayloadV4 JSON body in B_ct_body_buf (87B) and patch payloadId at +66. */
+    ADR_PAGE(x0, B_ct_body_buf)
+    ADD_PAGEOFF(x0, B_ct_body_buf)
+    ADR_PAGE(x1, L_ct_gp_http)
+    ADD_PAGEOFF(x1, L_ct_gp_http)
+    add     x1, x1, #56
+    mov     x2, #87
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x9, B_ct_resp)
+    ADD_PAGEOFF(x9, B_ct_resp)
+    ADR_PAGE(x10, L_ct_expect_pid)
+    ADD_PAGEOFF(x10, L_ct_expect_pid)
+    mov     x11, #0
+.Lj_fpid:
+    add     x12, x11, #31
+    cmp     x12, x24
+    b.hi    .Lj_fail
+    mov     x13, #0
+.Lj_fpid_c:
+    cmp     x13, #17
+    b.hs    .Lj_fpid_hit
+    add     x14, x11, x13
+    ldrb    w15, [x9, x14]
+    ldrb    w16, [x10, x13]
+    cmp     w15, w16
+    b.ne    .Lj_fpid_n
+    add     x13, x13, #1
+    b       .Lj_fpid_c
+.Lj_fpid_n:
+    add     x11, x11, #1
+    b       .Lj_fpid
+.Lj_fpid_hit:
+    ADR_PAGE(x0, B_ct_body_buf)
+    ADD_PAGEOFF(x0, B_ct_body_buf)
+    add     x0, x0, #66
+    add     x1, x9, x11
+    add     x1, x1, #13
+    mov     x2, #18
+    bl      SYM(mako_bytes_copy)
+    /* C2. Authenticated engine_getPayloadV4 -> extract executionPayload and blockHash. */
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, x23
+    ADR_PAGE(x2, B_ct_body_buf)
+    ADD_PAGEOFF(x2, B_ct_body_buf)
+    mov     x3, #87
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #120
+    b.lt    .Lj_fail
+    mov     x24, x0                         /* resp_len */
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    bl      L_ct_http_body_off
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x25, x0                         /* json root off */
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x25
+    mov     x2, x24
+    ADR_PAGE(x3, L_ct_k_res)
+    ADD_PAGEOFF(x3, L_ct_k_res)
+    mov     x4, #6
+    add     x5, sp, #80
+    add     x6, sp, #88
+    bl      SYM(mako_json_obj_get)
+    cbnz    x0, .Lj_fail
+    ldr     x25, [sp, #80]                  /* result obj off */
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x25
+    mov     x2, x24
+    ADR_PAGE(x3, L_ct_k_ep)
+    ADD_PAGEOFF(x3, L_ct_k_ep)
+    mov     x4, #16
+    add     x5, sp, #80
+    add     x6, sp, #88
+    bl      SYM(mako_json_obj_get)
+    cbnz    x0, .Lj_fail
+    ldp     x25, x26, [sp, #80]             /* ep_off, ep_len */
+    cmp     x26, #3500
+    b.hi    .Lj_fail
+    ADR_PAGE(x0, B_ct_ep_buf)
+    ADD_PAGEOFF(x0, B_ct_ep_buf)
+    ADR_PAGE(x1, B_ct_resp)
+    ADD_PAGEOFF(x1, B_ct_resp)
+    add     x1, x1, x25
+    mov     x2, x26
+    bl      SYM(mako_bytes_copy)
+    /* Extract quoted 68-byte blockHash ("0x...") from B_ct_ep_buf. */
+    ADR_PAGE(x0, B_ct_ep_buf)
+    ADD_PAGEOFF(x0, B_ct_ep_buf)
+    mov     x1, #0
+    mov     x2, x26
+    ADR_PAGE(x3, L_ct_k_bh)
+    ADD_PAGEOFF(x3, L_ct_k_bh)
+    mov     x4, #9
+    add     x5, sp, #80
+    add     x6, sp, #88
+    bl      SYM(mako_json_obj_get)
+    cbnz    x0, .Lj_fail
+    ldp     x1, x2, [sp, #80]               /* bh_off, bh_len */
+    cmp     x2, #68                         /* quoted 0x + 64 hex */
+    b.ne    .Lj_fail
+    ADR_PAGE(x0, B_ct_bhash_q)
+    ADD_PAGEOFF(x0, B_ct_bhash_q)
+    ADR_PAGE(x3, B_ct_ep_buf)
+    ADD_PAGEOFF(x3, B_ct_ep_buf)
+    add     x1, x3, x1
+    mov     x2, #68
+    bl      SYM(mako_bytes_copy)
+    /* C3. Authenticated engine_newPayloadV4 commits Block 1 and auto-syncs into EthRpc. */
+    add     x0, sp, #80
+    ADR_PAGE(x1, B_ct_body_buf)
+    ADD_PAGEOFF(x1, B_ct_body_buf)
+    mov     x2, #4096
+    bl      SYM(mako_json_w_init)
+    add     x0, sp, #80
+    ADR_PAGE(x1, L_ct_np4_pfx)
+    ADD_PAGEOFF(x1, L_ct_np4_pfx)
+    mov     x2, #65
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, B_ct_ep_buf)
+    ADD_PAGEOFF(x1, B_ct_ep_buf)
+    mov     x2, x26
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, L_ct_np4_sfx)
+    ADD_PAGEOFF(x1, L_ct_np4_sfx)
+    mov     x2, #77
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    ldr     x3, [sp, #96]                   /* body_len */
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, x23
+    ADR_PAGE(x2, B_ct_body_buf)
+    ADD_PAGEOFF(x2, B_ct_body_buf)
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #40
+    b.lt    .Lj_fail
+    mov     x1, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    ADR_PAGE(x2, L_ct_expect_val)
+    ADD_PAGEOFF(x2, L_ct_expect_val)
+    mov     x3, #7
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    /* C4. Authenticated FCU V3 (head=safe=finalized=B1) auto-syncs EthRpc canonical tags. */
+    add     x0, sp, #80
+    ADR_PAGE(x1, B_ct_body_buf)
+    ADD_PAGEOFF(x1, B_ct_body_buf)
+    mov     x2, #4096
+    bl      SYM(mako_json_w_init)
+    add     x0, sp, #80
+    ADR_PAGE(x1, L_ct_fcu2_p1)
+    ADD_PAGEOFF(x1, L_ct_fcu2_p1)
+    mov     x2, #89
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, B_ct_bhash_q)
+    ADD_PAGEOFF(x1, B_ct_bhash_q)
+    mov     x2, #68
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, L_ct_fcu2_p2)
+    ADD_PAGEOFF(x1, L_ct_fcu2_p2)
+    mov     x2, #17
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, B_ct_bhash_q)
+    ADD_PAGEOFF(x1, B_ct_bhash_q)
+    mov     x2, #68
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, L_ct_fcu2_p3)
+    ADD_PAGEOFF(x1, L_ct_fcu2_p3)
+    mov     x2, #22
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, B_ct_bhash_q)
+    ADD_PAGEOFF(x1, B_ct_bhash_q)
+    mov     x2, #68
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    add     x0, sp, #80
+    ADR_PAGE(x1, L_ct_fcu2_p4)
+    ADD_PAGEOFF(x1, L_ct_fcu2_p4)
+    mov     x2, #8
+    bl      SYM(mako_json_w_raw)
+    cbnz    x0, .Lj_fail
+    ldr     x3, [sp, #96]                   /* 340B */
+    ADR_PAGE(x0, B_ct_jwt_tok)
+    ADD_PAGEOFF(x0, B_ct_jwt_tok)
+    mov     x1, x23
+    ADR_PAGE(x2, B_ct_body_buf)
+    ADD_PAGEOFF(x2, B_ct_body_buf)
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #40
+    b.lt    .Lj_fail
+    mov     x1, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    ADR_PAGE(x2, L_ct_expect_val)
+    ADD_PAGEOFF(x2, L_ct_expect_val)
+    mov     x3, #7
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    /* D. Live HTTP JSON-RPC 2.0 batch on NRUN_HTTP_PORT (zero manual sync calls!):
+     * verifies eth_blockNumber==0x1, finalized blockHash==B1, eth_feeHistory oldestBlock==0x0. */
+    mov     x0, #0
+    mov     x1, #0
+    ADR_PAGE(x2, L_ct_batch_body)
+    ADD_PAGEOFF(x2, L_ct_batch_body)
+    mov     x3, #227
+    bl      L_ct_build_http
+    cmp     x0, #0
+    b.lt    .Lj_fail
+    mov     x2, x0
+    mov     x0, x22
+    ldr     x1, [x22, #NRUN_HTTP_PORT]
+    bl      L_ct_tcp_rpc
+    cmp     x0, #200
+    b.lt    .Lj_fail
+    mov     x24, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_r1)
+    ADD_PAGEOFF(x2, L_ct_expect_r1)
+    mov     x3, #14
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, B_ct_bhash_q)
+    ADD_PAGEOFF(x2, B_ct_bhash_q)
+    mov     x3, #68
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_fh0)
+    ADD_PAGEOFF(x2, L_ct_expect_fh0)
+    mov     x3, #19
+    bl      L_ct_contains
+    cbz     x0, .Lj_fail
+    mov     x0, x22
+    bl      SYM(mako_node_server_close)
+    mov     x0, #0
+    b       .Lj_ret
+.Lj_fail:
+    mov     x0, x22
+    bl      SYM(mako_node_server_close)
+.Lj_fail_nobind:
+    mov     x0, #1
+.Lj_ret:
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #112
+    ret
+FN_END mako_test_cli_live_jwt_and_eng_rpc_sync

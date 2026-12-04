@@ -478,13 +478,22 @@ FN_BEGIN mako_node_serve_client_fd
     ldp     x4, x5, [x19, #NRUN_TX_BUF]
     ldp     x6, x7, [x19, #NRUN_TMP_BUF]
     bl      SYM(mako_exec_eng_handle_http)
+    mov     x24, x0
     ldr     x8, [x19, #NRUN_AUTH_REQS]
     add     x8, x8, #1
     str     x8, [x19, #NRUN_AUTH_REQS]
+    cmp     x24, #0
+    b.le    .Lnsc_close
+    ldr     x1, [x19, #NRUN_RPC_SRV]
+    cbz     x1, .Lnsc_send
+    mov     x0, x23
+    bl      SYM(mako_node_sync_eng_to_rpc)
+    b       .Lnsc_send
 .Lnsc_write:
     mov     x24, x0
     cmp     x24, #0
     b.le    .Lnsc_close
+.Lnsc_send:
     mov     x0, x20
     ldr     x1, [x19, #NRUN_TX_BUF]
     mov     x2, x24
@@ -955,6 +964,217 @@ FN_BEGIN mako_node_boot_engine
     ret
 FN_END mako_node_boot_engine
 
+/* 17f. i64 mako_node_load_jwt_secret(const IoVtable *io, const MakoCliConfig *cfg,
+ *                                    u8 *raw_buf, u64 raw_cap, u8 out_secret[32])
+ *        -> 0 (no JWT configured), 1 (secret parsed), or MAKO_ERR_INVALID.
+ * Accepts either an inline 64-hex secret or a path readable via mako_io_disk_read. */
+FN_BEGIN mako_node_load_jwt_secret
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    mov     x19, x0                         /* io */
+    mov     x20, x1                         /* cfg */
+    mov     x21, x2                         /* raw_buf */
+    mov     x22, x3                         /* raw_cap */
+    mov     x23, x4                         /* out_secret */
+    ldp     x0, x1, [x20, #CLI_CFG_JWT_PTR]
+    cbz     x0, .Lnj_none
+    cbz     x1, .Lnj_none
+    mov     x24, x0                         /* jwt_ptr */
+    mov     x2, x23
+    bl      SYM(mako_jwt_parse_secret_hex)
+    cbz     x0, .Lnj_loaded
+    cbz     x19, .Lnj_inv
+    cbz     x22, .Lnj_inv
+    mov     x0, x19
+    mov     x1, x24
+    mov     x2, x21
+    mov     x3, x22
+    bl      SYM(mako_io_disk_read)
+    cmp     x0, #0
+    b.le    .Lnj_inv
+    cmp     x0, x22
+    b.hi    .Lnj_inv
+    mov     x1, x0
+    mov     x0, x21
+    mov     x2, x23
+    bl      SYM(mako_jwt_parse_secret_hex)
+    cbnz    x0, .Lnj_inv
+.Lnj_loaded:
+    mov     x0, #1
+    b       .Lnj_ret
+.Lnj_none:
+    mov     x0, #0
+    b       .Lnj_ret
+.Lnj_inv:
+    mov     x0, #MAKO_ERR_INVALID
+.Lnj_ret:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_node_load_jwt_secret
+
+/* 17g. void mako_node_apply_jwt(MakoEngineServer *eng, const u8 secret[32]).
+ * Binds 32B HS256 secret pointer and enables ENG_F_REQUIRE_JWT on eng. */
+FN_BEGIN mako_node_apply_jwt
+    str     x1, [x0, #ENGS_JWT_SECRET]
+    ldr     x8, [x0, #ENGS_FLAGS]
+    orr     x8, x8, #ENG_F_REQUIRE_JWT
+    str     x8, [x0, #ENGS_FLAGS]
+    ret
+FN_END mako_node_apply_jwt
+
+/* 17h. u64 mako_node_eng_block_count(const MakoEngineServer *eng) -> valid count <= 64. */
+FN_BEGIN mako_node_eng_block_count
+    ldp     x1, x2, [x0, #ENGS_BLOCKS]      /* blocks_ptr, block_cap */
+    ldr     x3, [x0, #ENGS_BLOCK_LEN]
+    cbz     x1, .Lnbc_zero
+    cmp     x3, x2
+    b.hi    .Lnbc_zero
+    cmp     x3, #ENG_MAX_BLOCKS
+    b.hi    .Lnbc_zero
+    mov     x0, x3
+    ret
+.Lnbc_zero:
+    mov     x0, #0
+    ret
+FN_END mako_node_eng_block_count
+
+/* 17i. const MakoEngineBlock *mako_node_eng_block_at(const MakoEngineServer *eng, u64 idx)
+ *        -> pointer to valid MakoEngineBlock or 0 if out of range / invalid. */
+FN_BEGIN mako_node_eng_block_at
+    ldp     x2, x3, [x0, #ENGS_BLOCKS]      /* blocks_ptr, block_cap */
+    ldr     x4, [x0, #ENGS_BLOCK_LEN]
+    cbz     x2, .Lnba_null
+    cmp     x4, x3
+    b.hi    .Lnba_null
+    cmp     x4, #ENG_MAX_BLOCKS
+    b.hi    .Lnba_null
+    cmp     x1, x4
+    b.hs    .Lnba_null
+    movz    x5, #ENGBLK_SIZE
+    mul     x6, x1, x5
+    add     x7, x2, x6
+    ldr     x8, [x7, #ENGBLK_VALID]
+    cbz     x8, .Lnba_null
+    mov     x0, x7
+    ret
+.Lnba_null:
+    mov     x0, #0
+    ret
+FN_END mako_node_eng_block_at
+
+/* 17j. i64 mako_node_sync_one_eng_block(MakoEthRpcServer *rpc, const MakoEngineBlock *eblk)
+ *        -> MAKO_OK or negative error. Idempotently mirrors one Engine block into EthRpc. */
+FN_BEGIN mako_node_sync_one_eng_block
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0                         /* rpc */
+    mov     x20, x1                         /* eblk */
+    add     x1, x20, #ENGBLK_HASH
+    bl      SYM(mako_ethrpc_find_block_by_hash)
+    cmp     x0, #0
+    b.ge    .Lnsob_ok
+    mov     x0, x19
+    mov     x1, x20                         /* eblk + ENGBLK_HDR (0) */
+    add     x2, x20, #ENGBLK_HASH
+    mov     x3, #0
+    mov     x4, #0
+    mov     x5, #512
+    bl      SYM(mako_ethrpc_store_block)
+    cmp     x0, #0
+    b.lt    .Lnsob_ret
+.Lnsob_ok:
+    mov     x0, #MAKO_OK
+.Lnsob_ret:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    ret
+FN_END mako_node_sync_one_eng_block
+
+/* 17k. void mako_node_sync_eng_tags(const MakoEngineServer *eng, MakoEthRpcServer *rpc).
+ * Resolves Engine head/safe/finalized hashes in EthRpc and updates canonical tag indices. */
+FN_BEGIN mako_node_sync_eng_tags
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    mov     x19, x0                         /* eng */
+    mov     x20, x1                         /* rpc */
+    mov     x0, x20
+    add     x1, x19, #ENGS_HEAD_HASH
+    bl      SYM(mako_ethrpc_find_block_by_hash)
+    cmp     x0, #0
+    csel    x21, x0, xzr, ge                /* head_idx */
+    mov     x0, x20
+    add     x1, x19, #ENGS_SAFE_HASH
+    bl      SYM(mako_ethrpc_find_block_by_hash)
+    cmp     x0, #0
+    csel    x22, x0, xzr, ge                /* safe_idx */
+    mov     x0, x20
+    add     x1, x19, #ENGS_FIN_HASH
+    bl      SYM(mako_ethrpc_find_block_by_hash)
+    cmp     x0, #0
+    csel    x23, x0, xzr, ge                /* fin_idx */
+    mov     x0, x20
+    mov     x1, x21
+    mov     x2, x22
+    mov     x3, x23
+    bl      SYM(mako_ethrpc_set_tags)
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_node_sync_eng_tags
+
+/* 17l. u64 mako_node_sync_eng_to_rpc(const MakoEngineServer *eng, MakoEthRpcServer *rpc)
+ *        -> engine blocks scanned (<= ENG_MAX_BLOCKS). Mirrors blocks & forkchoice tags. */
+FN_BEGIN mako_node_sync_eng_to_rpc
+    cbz     x0, .Lnser_zero
+    cbz     x1, .Lnser_zero
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0                         /* eng */
+    mov     x20, x1                         /* rpc */
+    bl      SYM(mako_node_eng_block_count)
+    mov     x21, x0                         /* n <= ENG_MAX_BLOCKS */
+    mov     x22, #0                         /* i */
+.Lnser_loop:
+    cmp     x22, x21
+    b.hs    .Lnser_tags
+    mov     x0, x19
+    mov     x1, x22
+    bl      SYM(mako_node_eng_block_at)
+    cbz     x0, .Lnser_next
+    mov     x1, x0
+    mov     x0, x20
+    bl      SYM(mako_node_sync_one_eng_block)
+.Lnser_next:
+    add     x22, x22, #1
+    b       .Lnser_loop
+.Lnser_tags:
+    mov     x0, x19
+    mov     x1, x20
+    bl      SYM(mako_node_sync_eng_tags)
+    mov     x0, x21
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+.Lnser_zero:
+    mov     x0, #0
+    ret
+FN_END mako_node_sync_eng_to_rpc
+
 /* 17. i64 mako_node_boot_el(u8 *arena, u64 chain_id, const MakoGenesisAnchor *gen)
  *       -> MAKO_OK or negative error.
  * Wires StateDB, TxPool, EthRpcServer, stores genesis block 0, and verifies eth_chainId HTTP. */
@@ -986,8 +1206,8 @@ FN_BEGIN mako_node_boot_el
     mov     x3, x20
     bl      SYM(mako_ethrpc_server_init)
     add     x0, x19, #CAR_RPC_SRV
-    add     x1, x19, #CAR_BLOCKS
-    mov     x2, #2
+    CAR_PTR x1, x19, CAR_RPC_BLOCKS
+    mov     x2, #CAR_RPC_BLOCKS_CAP
     movz    x9, #CAR_RCPTS
     add     x3, x19, x9
     mov     x4, #2
@@ -1074,6 +1294,19 @@ FN_BEGIN mako_cmd_node
     mov     x2, x24
     bl      SYM(mako_node_boot_el)
     cbnz    x0, .Lcn_ret
+    mov     x0, x21
+    mov     x1, x19
+    CAR_PTR x2, x22, CAR_JWT_RAW
+    mov     x3, #CAR_JWT_RAW_CAP
+    CAR_PTR x4, x22, CAR_JWT_SECRET
+    bl      SYM(mako_node_load_jwt_secret)
+    cmp     x0, #0
+    b.lt    .Lcn_inv
+    cbz     x0, .Lcn_ready
+    CAR_PTR x0, x22, CAR_ENG_SRV
+    CAR_PTR x1, x22, CAR_JWT_SECRET
+    bl      SYM(mako_node_apply_jwt)
+.Lcn_ready:
     ldr     x0, [x19, #CLI_CFG_CHAIN_ID]
     ldr     x1, [x24, #GEN_GAS_LIMIT]
     ADR_PAGE(x2, SYM(mako_cli_s_k_gen))
