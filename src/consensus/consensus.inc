@@ -757,4 +757,76 @@
 #define ATRA_CAP                     40
 #define ATRA_SIZE                    48
 
+/* Safe/unsafe attribute consolidation match & mismatch codes (attributes.rs). */
+#define MAKO_ATTR_MATCH_OK                       0
+#define MAKO_ATTR_MISMATCH_PARENT_HASH           1
+#define MAKO_ATTR_MISMATCH_TIMESTAMP             2
+#define MAKO_ATTR_MISMATCH_PREV_RANDAO           3
+#define MAKO_ATTR_MISMATCH_TX_LEN                4
+#define MAKO_ATTR_MISMATCH_TX_CONTENT            5
+#define MAKO_ATTR_MISMATCH_GAS_LIMIT             6
+#define MAKO_ATTR_MISMATCH_WITHDRAWALS_BEDROCK   7
+#define MAKO_ATTR_MISMATCH_WITHDRAWALS_CANYON    8
+#define MAKO_ATTR_MISMATCH_WITHDRAWALS_EMPTY_HASH 9
+#define MAKO_ATTR_MISMATCH_WITHDRAWALS_ISTHMUS   10
+#define MAKO_ATTR_MISMATCH_BEACON_ROOT           11
+#define MAKO_ATTR_MISMATCH_FEE_RECIPIENT         12
+#define MAKO_ATTR_MISMATCH_MISSING_ATTR_EIP1559  13
+#define MAKO_ATTR_MISMATCH_INVALID_EIP1559_COMBO 14
+#define MAKO_ATTR_MISMATCH_MISSING_BLK_EIP1559   15
+#define MAKO_ATTR_MISMATCH_EXTRA_DATA_VER        16
+#define MAKO_ATTR_MISMATCH_EIP1559_PARAMS        17
+#define MAKO_ATTR_MISMATCH_MISSING_ATTR_MIN_BF   18
+#define MAKO_ATTR_MISMATCH_MIN_BASE_FEE          19
+
+#define MAKO_CONSOL_ACT_TRANSIENT                0
+#define MAKO_CONSOL_ACT_SEND_FCU                 1
+#define MAKO_CONSOL_ACT_BUILD                    2
+
+/* Engine Task Queue kinds/priorities (Reset > Build > InsertUnsafe > Consolidate > Finalize). */
+#define MAKO_ETASK_FINALIZE                      1
+#define MAKO_ETASK_CONSOLIDATE                   2
+#define MAKO_ETASK_INSERT_UNSAFE                 3
+#define MAKO_ETASK_BUILD                         4
+#define MAKO_ETASK_RESET                         5
+
+/* Engine Task error severities and resulting drain actions. */
+#define MAKO_ESEV_TEMPORARY                      0
+#define MAKO_ESEV_DEFERRED                       1
+#define MAKO_ESEV_FLUSH                          2
+#define MAKO_ESEV_RESET                          3
+#define MAKO_ESEV_CRITICAL                       4
+
+#define MAKO_ETQ_ACT_RETRY                       0
+#define MAKO_ETQ_ACT_DEFER                       1
+#define MAKO_ETQ_ACT_FLUSH                       2
+#define MAKO_ETQ_ACT_RESET                       3
+#define MAKO_ETQ_ACT_CRITICAL                    4
+
+/* EngineTaskItem (64 bytes, 8-byte aligned) & bounded EngineTaskQueue (4128 bytes). */
+#define MAKO_ETQ_CAP                             64
+#define ETASK_KIND                               0
+#define ETASK_SEQ                                8
+#define ETASK_ARG0                               16
+#define ETASK_ARG1                               24
+#define ETASK_HASH                               32
+#define ETASK_SIZE                               64
+
+#define ETQ_LEN                                  0
+#define ETQ_NEXT_SEQ                             8
+#define ETQ_DROPPED                              16
+#define ETQ_RESET_COUNT                          24
+#define ETQ_ITEMS                                32
+#define ETQ_SIZE                                 4128
+
+/* Engine API HTTP+JWT client framing config (56 bytes, 8-byte aligned). */
+#define EHTTP_HOST_PTR                           0
+#define EHTTP_HOST_LEN                           8
+#define EHTTP_SECRET_PTR                         16
+#define EHTTP_NOW_SECS                           24
+#define EHTTP_REQ_ID                             32
+#define EHTTP_SCRATCH_PTR                        40
+#define EHTTP_SCRATCH_CAP                        48
+#define EHTTP_SIZE                               56
+
 #endif /* MAKO_CONSENSUS_INC */
