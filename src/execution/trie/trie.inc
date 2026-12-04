@@ -280,4 +280,82 @@
 #define THIST_SIZE             64
 
 
+/* Sorted HashedAccount entry (128 bytes = 1 << 7, 16-byte aligned):
+ *   +0:   u8  addr_hash[32]    (keccak256(address), big-endian sort key)
+ *   +32:  u64 nonce
+ *   +40:  u64 flags            (bit 0: LIVE=1, bit 1: DELETED=2, bit 2: WIPED=4)
+ *   +48:  U256 balance         (32B LE, matching MakoDbAccount)
+ *   +80:  B256 code_hash       (32B, KECCAK_EMPTY for EOAs)
+ *   +112: u8  pad[16]
+ */
+#define HACC_ENT_ADDR          0
+#define HACC_ENT_NONCE         32
+#define HACC_ENT_FLAGS         40
+#define HACC_ENT_BALANCE       48
+#define HACC_ENT_CHASH         80
+#define HACC_ENT_F_LIVE        1
+#define HACC_ENT_F_DELETED     2
+#define HACC_ENT_F_WIPED       4
+#define HACC_ENT_SHIFT         7
+#define HACC_ENT_SIZE          128
+
+/* Sorted HashedStorage entry (128 bytes = 1 << 7, 16-byte aligned):
+ *   +0:   u8  addr_hash[32]    (keccak256(address), primary sort key)
+ *   +32:  u8  slot_hash[32]    (keccak256(slot_be32), secondary sort key)
+ *   +64:  U256 value           (32B LE, 0 iff DELETED)
+ *   +96:  u64 flags            (bit 0: LIVE=1, bit 1: DELETED=2)
+ *   +104: u8  pad[24]
+ */
+#define HSTOR_ENT_ADDR         0
+#define HSTOR_ENT_SLOT         32
+#define HSTOR_ENT_VAL          64
+#define HSTOR_ENT_FLAGS        96
+#define HSTOR_ENT_F_LIVE       1
+#define HSTOR_ENT_F_DELETED    2
+#define HSTOR_ENT_SHIFT        7
+#define HSTOR_ENT_SIZE         128
+
+/* Sorted HashedPostState container (64 bytes, 16-byte aligned):
+ *   +0:  MakoHashedAccEntry  *accs     +8:  u64 acc_cap     +16: u64 acc_len
+ *   +24: MakoHashedStorEntry *slots    +32: u64 slot_cap    +40: u64 slot_len
+ *   +48: u64 reserved[2]
+ */
+#define HSTATE_ACCS            0
+#define HSTATE_ACC_CAP         8
+#define HSTATE_ACC_LEN         16
+#define HSTATE_SLOTS           24
+#define HSTATE_SLOT_CAP        32
+#define HSTATE_SLOT_LEN        40
+#define HSTATE_SIZE            64
+
+/* Two-way merged HashedAccount cursor over (base, overlay) (32 bytes, 16-byte aligned):
+ *   +0:  const MakoHashedState *base     (may be NULL)
+ *   +8:  const MakoHashedState *overlay  (may be NULL)
+ *   +16: u64 base_pos                    (0..base->acc_len)
+ *   +24: u64 ov_pos                      (0..overlay->acc_len)
+ */
+#define HACUR_BASE             0
+#define HACUR_OVERLAY          8
+#define HACUR_BASE_POS         16
+#define HACUR_OV_POS           24
+#define HACUR_SIZE             32
+
+/* Two-way merged HashedStorage cursor scoped to addr_hash[32] (80 bytes, 16-byte aligned):
+ *   +0:  const MakoHashedState *base     (may be NULL)
+ *   +8:  const MakoHashedState *overlay  (may be NULL)
+ *   +16: u64 base_pos                    (0..base->slot_len)
+ *   +24: u64 ov_pos                      (0..overlay->slot_len)
+ *   +32: u64 wiped                       (1 iff overlay marks addr_hash WIPED or DELETED)
+ *   +40: u64 reserved
+ *   +48: u8  addr_hash[32]
+ */
+#define HSCUR_BASE             0
+#define HSCUR_OVERLAY          8
+#define HSCUR_BASE_POS         16
+#define HSCUR_OV_POS           24
+#define HSCUR_WIPED            32
+#define HSCUR_ADDR             48
+#define HSCUR_SIZE             80
+
+
 #endif /* MAKO_TRIE_INC */
