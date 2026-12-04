@@ -1376,6 +1376,234 @@ def _run_op_contracts_and_schedule_vectors(lib: ctypes.CDLL) -> int:
 
 
 
+def _run_phase6_fault_proof_vectors(lib: ctypes.CDLL) -> int:
+    """Phase 6 vectors: MPT ListWalker, Host Service 13-hint, Challenger Driver,
+    TrieDB Holocene/Jovian codecs, ZkWorker SP1 PLONK/RBF, and WitnessRPC."""
+    checked = 0
+    # 1. MPT ListWalker canonical RLP integer index encode/decode + hydrate reorder.
+    rlp_idx_cases = (
+        (0, b"\x80"),
+        (1, b"\x01"),
+        (0x7F, b"\x7f"),
+        (0x80, b"\x81\x80"),
+        (0xFF, b"\x81\xff"),
+        (0x100, b"\x82\x01\x00"),
+        (0x1234, b"\x82\x12\x34"),
+        (0xDEADBEEFCAFE, b"\x86\xde\xad\xbe\xef\xca\xfe"),
+    )
+    out9 = (ctypes.c_uint8 * 9)()
+    out_u64 = ctypes.c_uint64(0)
+    for idx, exp in rlp_idx_cases:
+        n = lib.mako_mpt_rlp_index_encode(ctypes.c_uint64(idx), out9)
+        if n != len(exp) or bytes(out9[:n]) != exp:
+            raise AssertionError(f"ListWalker RLP encode({idx}) mismatch: {bytes(out9[:n]).hex()}")
+        rc = lib.mako_mpt_rlp_index_decode(out9, n, ctypes.byref(out_u64))
+        if rc != 0 or out_u64.value != idx:
+            raise AssertionError(f"ListWalker RLP decode({idx}) failed: rc={rc}")
+        checked += 1
+    for bad in (b"\x00", b"\x81\x00", b"\x81\x7f", b"\x82\x00\x01"):
+        bb = (ctypes.c_uint8 * len(bad)).from_buffer_copy(bad)
+        if lib.mako_mpt_rlp_index_decode(bb, len(bad), ctypes.byref(out_u64)) == 0:
+            raise AssertionError(f"ListWalker accepted non-canonical RLP index {bad.hex()}")
+        checked += 1
+    # MakoMptListItem is 32 bytes (4 u64s). OrderedListWalker hydrate reorder:
+    for cnt in (3, 130):
+        arr = (ctypes.c_uint64 * (cnt * 4))()
+        for i in range(cnt):
+            arr[i * 4] = 0x1000 + i
+            arr[i * 4 + 1] = i
+        if lib.mako_mpt_list_reorder_zero(arr, cnt) != 0:
+            raise AssertionError(f"ListWalker reorder_zero({cnt}) failed")
+        src_pos = min(cnt - 1, 0x7F)
+        if arr[0] != 0x1000 + src_pos or arr[4] != 0x1000:
+            raise AssertionError(f"ListWalker reorder_zero({cnt}) wrong slot order")
+        checked += 1
+
+    # 2. Host Service: all 13 canonical OP Stack HintType parsers + payload validators.
+    hints = (
+        (b"l1-block-header", 1, 32, 31),
+        (b"l1-transactions", 2, 32, 16),
+        (b"l1-receipts", 3, 32, 33),
+        (b"l1-blob", 4, 48, 47),
+        (b"l1-precompile", 5, 28, 27),
+        (b"l2-block-header", 6, 32, 31),
+        (b"l2-transactions", 7, 32, 0),
+        (b"l2-code", 8, 32, 33),
+        (b"starting-l2-output", 9, 32, 1),
+        (b"l2-state-node", 10, 32, 64),
+        (b"l2-account-proof", 11, 28, 29),
+        (b"l2-account-storage-proof", 12, 60, 59),
+        (b"l2-payload-witness", 13, 32, 31),
+    )
+    for tag, exp_id, ok_len, bad_len in hints:
+        tb = (ctypes.c_uint8 * len(tag)).from_buffer_copy(tag)
+        got = lib.mako_hsvc_parse_hint_type(tb, len(tag))
+        if got != exp_id:
+            raise AssertionError(f"HintType {tag!r} got={got} exp={exp_id}")
+        if lib.mako_hsvc_validate_hint_payload(exp_id, ok_len) != 0:
+            raise AssertionError(f"HintType {tag!r} rejected valid len={ok_len}")
+        if lib.mako_hsvc_validate_hint_payload(exp_id, bad_len) == 0:
+            raise AssertionError(f"HintType {tag!r} accepted invalid len={bad_len}")
+        checked += 1
+    for bad_tag in (b"l3-unknown", b"l1-block-head", b""):
+        tb = (ctypes.c_uint8 * max(1, len(bad_tag)))()
+        if bad_tag:
+            ctypes.memmove(tb, bad_tag, len(bad_tag))
+        if lib.mako_hsvc_parse_hint_type(tb, len(bad_tag)) != 0:
+            raise AssertionError(f"HintType accepted unknown {bad_tag!r}")
+        checked += 1
+
+    # 3. Challenger Driver: TEE-only-nullify invariant + DelayedWETH bond classifier.
+    att = (ctypes.c_uint8 * 64)()
+    for src, intent, exp_ok in ((0, 1, True), (1, 0, True), (1, 1, True), (0, 0, False)):
+        rc = lib.mako_cdrv_attempt_init(att, 7, src, intent, 1000, 0)
+        if (rc == 0) != exp_ok:
+            raise AssertionError(f"cdrv_attempt_init({src},{intent}) rc={rc}")
+        checked += 1
+    bond_cases = (
+        (0, 1, 100, 0, 1000, 3600, 1, 1),    # IN_PROGRESS + can_resolve -> RESOLVE
+        (0, 1, 100, 0, 1000, 3600, 0, 0),    # IN_PROGRESS + !can_resolve -> NONE
+        (1, 1, 100, 0, 1000, 3600, 0, 2),    # RESOLVED + credit>0 + unlock=0 -> UNLOCK
+        (1, 1, 100, 1000, 4599, 3600, 0, 0), # hold not mature -> NONE
+        (1, 1, 100, 1000, 4600, 3600, 0, 3), # hold mature -> WITHDRAW
+        (1, 1, 100, (1 << 64) - 10, (1 << 64) - 1, 100, 0, 0),  # overflow guard -> NONE
+    )
+    for gs, is_ca, cr, uts, now, dly, cres, exp_a in bond_cases:
+        got = lib.mako_cdrv_bond_classify(
+            ctypes.c_uint64(gs), ctypes.c_uint64(is_ca), ctypes.c_uint64(cr),
+            ctypes.c_uint64(uts), ctypes.c_uint64(now), ctypes.c_uint64(dly),
+            ctypes.c_uint64(cres),
+        )
+        if got != exp_a:
+            raise AssertionError(f"cdrv_bond_classify got={got} exp={exp_a}")
+        checked += 1
+
+    # 4. TrieDB Holocene (9B) & Jovian (17B) extra_data + header commitment vectors.
+    holo9 = (ctypes.c_uint8 * 9)()
+    z8 = (ctypes.c_uint8 * 8)()
+    out_d, out_e, out_m = ctypes.c_uint64(0), ctypes.c_uint64(0), ctypes.c_uint64(0)
+    for denom, elast in ((50, 6), (250, 6)):
+        if lib.mako_exec_encode_holocene_extra(holo9, z8, denom, elast) != 0:
+            raise AssertionError(f"Holocene encode({denom},{elast}) failed")
+        exp_b = b"\x00" + denom.to_bytes(4, "big") + elast.to_bytes(4, "big")
+        if bytes(holo9) != exp_b:
+            raise AssertionError(f"Holocene golden bytes mismatch: {bytes(holo9).hex()}")
+        rc = lib.mako_exec_decode_holocene_extra(
+            holo9, 9, ctypes.byref(out_d), ctypes.byref(out_e),
+        )
+        if rc != 0 or out_d.value != denom or out_e.value != elast:
+            raise AssertionError(f"Holocene decode({denom},{elast}) mismatch")
+        checked += 1
+    if lib.mako_exec_encode_holocene_extra(holo9, z8, 0, 6) == 0:
+        raise AssertionError("Holocene accepted denom=0")
+    checked += 1
+    jov17 = (ctypes.c_uint8 * 17)()
+    for denom, elast, mbf in ((50, 6, 1_000_000), (250, 10, 0)):
+        if lib.mako_exec_encode_jovian_extra(jov17, z8, denom, elast, mbf) != 0:
+            raise AssertionError(f"Jovian encode({denom},{elast},{mbf}) failed")
+        exp_j = (
+            b"\x01" + denom.to_bytes(4, "big")
+            + elast.to_bytes(4, "big") + mbf.to_bytes(8, "big")
+        )
+        if bytes(jov17) != exp_j:
+            raise AssertionError(f"Jovian golden bytes mismatch: {bytes(jov17).hex()}")
+        rc = lib.mako_exec_decode_jovian_extra(
+            jov17, 17, ctypes.byref(out_d), ctypes.byref(out_e), ctypes.byref(out_m),
+        )
+        if rc != 0 or (out_d.value, out_e.value, out_m.value) != (denom, elast, mbf):
+            raise AssertionError("Jovian decode mismatch")
+        checked += 1
+    bad_jov = (ctypes.c_uint8 * 17).from_buffer_copy(b"\x02" + bytes(16))
+    if lib.mako_exec_decode_jovian_extra(
+        bad_jov, 17, ctypes.byref(out_d), ctypes.byref(out_e), ctypes.byref(out_m),
+    ) == 0:
+        raise AssertionError("Jovian accepted invalid version=0x02")
+    checked += 1
+    for hlen in (64, 512):
+        hdr = bytes((i * 19 + 3) & 0xFF for i in range(hlen))
+        hhash = _keccak256(lib, hdr)
+        hb = (ctypes.c_uint8 * hlen).from_buffer_copy(hdr)
+        eh = (ctypes.c_uint8 * 32).from_buffer_copy(hhash)
+        if lib.mako_triedb_verify_header_commitment(hb, hlen, eh) != 0:
+            raise AssertionError(f"header commitment len={hlen} failed")
+        checked += 1
+    bad_eh = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([hhash[0] ^ 1]) + hhash[1:])
+    if lib.mako_triedb_verify_header_commitment(hb, 512, bad_eh) != -15:
+        raise AssertionError("header commitment accepted tampered hash")
+    if lib.mako_triedb_verify_header_commitment(hb, 63, eh) == 0:
+        raise AssertionError("header commitment accepted short <64B header")
+    checked += 2
+
+    # 5. ZkWorker SP1 PLONK seal, receipt journal, EIP-1559 fee bump & WitnessRPC codecs.
+    vkey = bytes.fromhex("5a093a2f") + bytes(28)
+    prf = bytes.fromhex("abcdef0123456789")
+    seal = (ctypes.c_uint8 * 64)()
+    swr = ctypes.c_uint64(0)
+    vk_b = (ctypes.c_uint8 * 32).from_buffer_copy(vkey)
+    pr_b = (ctypes.c_uint8 * len(prf)).from_buffer_copy(prf)
+    rc = lib.mako_zk_encode_plonk_seal(seal, 64, 2, vk_b, pr_b, len(prf), 0, ctypes.byref(swr))
+    if rc != 0 or swr.value != 5 + len(prf) or bytes(seal[:swr.value]) != b"\x01" + vkey[:4] + prf:
+        raise AssertionError(f"SP1 PLONK seal mismatch: rc={rc} n={swr.value}")
+    checked += 1
+    for var, tee2fa, plen in ((0, 0, 8), (1, 0, 8), (3, 0, 8), (2, 1, 8), (2, 0, 0)):
+        if lib.mako_zk_encode_plonk_seal(
+            seal, 64, var, vk_b, pr_b, plen, tee2fa, ctypes.byref(swr),
+        ) == 0:
+            raise AssertionError(f"PLONK seal accepted invalid ({var},{tee2fa},{plen})")
+        checked += 1
+    jrn = bytes((i * 7 + 1) & 0xFF for i in range(196))
+    jdig = _keccak256(lib, jrn)
+    jb = (ctypes.c_uint8 * 196).from_buffer_copy(jrn)
+    jd = (ctypes.c_uint8 * 32).from_buffer_copy(jdig)
+    if lib.mako_zk_verify_receipt_journal(jb, 196, jd) != 0:
+        raise AssertionError("zk_verify_receipt_journal rejected valid 196B journal")
+    bad_jd = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([jdig[0] ^ 1]) + jdig[1:])
+    if lib.mako_zk_verify_receipt_journal(jb, 196, bad_jd) != -15:
+        raise AssertionError("zk_verify_receipt_journal accepted bad digest")
+    checked += 2
+    omf, opf = ctypes.c_uint64(0), ctypes.c_uint64(0)
+    rc = lib.mako_zk_tx_fee_bump(1000, 100, 25, 50000, ctypes.byref(omf), ctypes.byref(opf))
+    if rc != 0 or omf.value != 1250 or opf.value != 125:
+        raise AssertionError(f"zk_tx_fee_bump got=({omf.value},{opf.value})")
+    if lib.mako_zk_tx_fee_bump(1000, 100, 25, 1100, ctypes.byref(omf), ctypes.byref(opf)) != 0:
+        raise AssertionError("zk_tx_fee_bump failed to clamp to fee_cap=1100")
+    if omf.value != 1100:
+        raise AssertionError(f"zk_tx_fee_bump clamp got={omf.value} exp=1100")
+    if lib.mako_zk_tx_fee_bump(1100, 100, 25, 1100, ctypes.byref(omf), ctypes.byref(opf)) != -4:
+        raise AssertionError("zk_tx_fee_bump did not reject at-cap bump with MAKO_ERR_BOUNDS")
+    checked += 3
+    for ek in range(1, 11):
+        exp_r = 1 if ek <= 3 else 0
+        if lib.mako_wrpc_classify_err(ek) != exp_r:
+            raise AssertionError(f"wrpc_classify_err({ek}) mismatch")
+    checked += 1
+    msg600 = b"E" * 600
+    dst600 = (ctypes.c_uint8 * 600)()
+    olen = ctypes.c_uint64(0)
+    rc = lib.mako_wrpc_truncate_err(
+        (ctypes.c_uint8 * 600).from_buffer_copy(msg600), 600, dst600, 600, ctypes.byref(olen),
+    )
+    if rc != 0 or olen.value != 515 or bytes(dst600[500:515]) != b"... (truncated)":
+        raise AssertionError(f"wrpc_truncate_err(600) mismatch: rc={rc} n={olen.value}")
+    checked += 1
+    st_json = b'{"jsonrpc":"2.0","id":1,"result":{"status":2,"attempts":3}}'
+    st_bad = b'{"jsonrpc":"2.0","id":1,"result":{"status":5,"attempts":1}}'
+    ost, oatt = ctypes.c_uint64(0), ctypes.c_uint64(0)
+    rc = lib.mako_wrpc_parse_job_status(
+        (ctypes.c_uint8 * len(st_json)).from_buffer_copy(st_json), len(st_json),
+        ctypes.byref(ost), ctypes.byref(oatt),
+    )
+    if rc != 0 or ost.value != 2 or oatt.value != 3:
+        raise AssertionError(f"wrpc_parse_job_status failed: rc={rc} ({ost.value},{oatt.value})")
+    if lib.mako_wrpc_parse_job_status(
+        (ctypes.c_uint8 * len(st_bad)).from_buffer_copy(st_bad), len(st_bad),
+        ctypes.byref(ost), ctypes.byref(oatt),
+    ) == 0:
+        raise AssertionError("wrpc_parse_job_status accepted out-of-range status=5")
+    return checked + 2
+
+
+
 def main() -> int:
     vec_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (REPO_ROOT / ".cache" / "vectors")
     if not (vec_dir / "rlptest.json").exists():
@@ -1419,6 +1647,20 @@ def main() -> int:
         "mako_tee_pcr0_image_hash",
         "mako_tee_cert_revocation_id",
         "mako_tee_verify_dual_proof",
+        "mako_mpt_rlp_index_decode",
+        "mako_mpt_list_reorder_zero",
+        "mako_hsvc_validate_hint_payload",
+        "mako_cdrv_attempt_init",
+        "mako_exec_encode_holocene_extra",
+        "mako_exec_decode_holocene_extra",
+        "mako_exec_encode_jovian_extra",
+        "mako_exec_decode_jovian_extra",
+        "mako_triedb_verify_header_commitment",
+        "mako_zk_encode_plonk_seal",
+        "mako_zk_verify_receipt_journal",
+        "mako_zk_tx_fee_bump",
+        "mako_wrpc_truncate_err",
+        "mako_wrpc_parse_job_status",
     ):
         getattr(lib, fn).restype = ctypes.c_int64
     for fn in ("mako_bfp_fake_exp", "mako_eip2935_ring_slot"):
@@ -1428,7 +1670,15 @@ def main() -> int:
             if fn == "mako_bfp_fake_exp"
             else [ctypes.c_uint64, ctypes.c_uint64]
         )
-    for fn in ("mako_evm_eip7702_encode", "mako_evm_eip7702_parse", "mako_av_classify_revert"):
+    for fn in (
+        "mako_evm_eip7702_encode",
+        "mako_evm_eip7702_parse",
+        "mako_av_classify_revert",
+        "mako_mpt_rlp_index_encode",
+        "mako_hsvc_parse_hint_type",
+        "mako_cdrv_bond_classify",
+        "mako_wrpc_classify_err",
+    ):
         getattr(lib, fn).restype = ctypes.c_uint64
 
     n_rlp_ok = _run_rlp_valid(lib, vec_dir / "rlptest.json")
@@ -1454,15 +1704,16 @@ def main() -> int:
     n_4788 = _run_eip4788_and_beacon_vectors(lib)
     n_7702 = _run_eip7702_vectors(lib)
     n_op_c = _run_op_contracts_and_schedule_vectors(lib)
+    n_op_p6 = _run_phase6_fault_proof_vectors(lib)
     total = (
         n_rlp_ok + n_rlp_bad + n_trie + n_trie_any + n_trie_sec + n_tx
-        + n_crypto + n_zlib + n_op + n_op_c + n_bn + n_bls + n_p256
+        + n_crypto + n_zlib + n_op + n_op_c + n_op_p6 + n_bn + n_bls + n_p256
         + n_4844 + n_2935 + n_4788 + n_7702 + n_kzg + n_modexp + n_blake2f + n_chacha
     )
     print(
         f"vectors: PASS — {total} vectors verified against AArch64 libmako "
         f"(RLP={n_rlp_ok}+{n_rlp_bad}, MPT={n_trie}+{n_trie_any}+{n_trie_sec}, "
-        f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, OPProof={n_op + n_op_c}, "
+        f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, OPProof={n_op + n_op_c + n_op_p6}, "
         f"BN254={n_bn}, BLS12-381={n_bls}, P256={n_p256}, EIP4844={n_4844}, "
         f"KZG={n_kzg}, ModExp={n_modexp}, BLAKE2f={n_blake2f}, ChaCha={n_chacha}, "
         f"EIP2935={n_2935}, EIP4788={n_4788}, EIP7702={n_7702})"
