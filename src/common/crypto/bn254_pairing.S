@@ -373,8 +373,8 @@ FN_BEGIN mako_bn254_g2_add_aff
     ret
 FN_END mako_bn254_g2_add_aff
 
-/* u64 mako_bn254_g2_in_subgroup(const G2Aff *Q) -> 1 iff r * Q == O (EIP-197 subgroup check). */
-FN_BEGIN mako_bn254_g2_in_subgroup
+/* u64 mako_bn254_g2_in_subgroup_aff(const G2Aff *Q) -> 1 iff r * Q == O (affine reference). */
+FN_BEGIN mako_bn254_g2_in_subgroup_aff
     stp     x29, x30, [sp, #-192]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -416,6 +416,11 @@ FN_BEGIN mako_bn254_g2_in_subgroup
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #192
     ret
+FN_END mako_bn254_g2_in_subgroup_aff
+
+/* u64 mako_bn254_g2_in_subgroup(const G2Aff *Q) -> 1 iff Q in G2 (fast Frobenius check). */
+FN_BEGIN mako_bn254_g2_in_subgroup
+    b       SYM(mako_bn254_g2_in_subgroup_fast)
 FN_END mako_bn254_g2_in_subgroup
 
 /* u64 mako_bn254_g2_from_be(G2Aff *out, u64 *is_inf, const u8 in128[128]) -> 1 if valid G2.
@@ -517,9 +522,9 @@ FN_BEGIN mako_bn254_g2_from_be
     ret
 FN_END mako_bn254_g2_from_be
 
-/* void mako_bn254_miller_loop(Fp12 *out, const SecpAffine *P_m, const G2Aff *Q).
- * Optimal Ate Miller loop for 6u + 2 = 0x19d797039be763ba8 + two Frobenius line steps. */
-FN_BEGIN mako_bn254_miller_loop
+/* void mako_bn254_miller_loop_aff(Fp12 *out, const SecpAffine *P_m, const G2Aff *Q).
+ * Reference affine Optimal Ate Miller loop for 6u + 2 + two Frobenius line steps. */
+FN_BEGIN mako_bn254_miller_loop_aff
     stp     x29, x30, [sp, #-448]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -601,6 +606,12 @@ FN_BEGIN mako_bn254_miller_loop
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #448
     ret
+FN_END mako_bn254_miller_loop_aff
+
+/* void mako_bn254_miller_loop(Fp12 *out, const SecpAffine *P_m, const G2Aff *Q).
+ * Dispatches to inversion-free homogeneous projective NAF(6u+2) Miller loop. */
+FN_BEGIN mako_bn254_miller_loop
+    b       SYM(mako_bn254_miller_loop_proj)
 FN_END mako_bn254_miller_loop
 
 /* void mako_bn254_final_exp_easy(Fp12 *dst, const Fp12 *f).

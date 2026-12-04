@@ -137,7 +137,7 @@ def _pair_handler(
         st.path_conds.append(z3.ULE(r, bv64(1)))
         st.regs[0] = r
         return
-    if target == "mako_bn254_g2_in_subgroup":
+    if target in ("mako_bn254_g2_in_subgroup", "mako_bn254_g2_in_subgroup_fast"):
         check_mem_access(st, st.regs[0], 128, False, obligations, f"prsg_0x{st.pc:x}")
         clobber_caller_saved(st, f"prsg_{st.steps}")
         r = z3.BitVec(f"prsg_r_{st.steps}", 64)
@@ -161,7 +161,7 @@ def _pair_handler(
         st.path_conds.append(z3.ULE(r, bv64(1)))
         st.regs[0] = r
         return
-    if target == "mako_bn254_miller_loop":
+    if target in ("mako_bn254_miller_loop", "mako_bn254_miller_loop_proj"):
         check_mem_access(st, st.regs[0], 384, True, obligations, f"prml_o_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 64, False, obligations, f"prml_p_0x{st.pc:x}")
         check_mem_access(st, st.regs[2], 128, False, obligations, f"prml_q_0x{st.pc:x}")
@@ -279,7 +279,7 @@ register_spec(ProofSpec(
 ))
 
 register_spec(ProofSpec(
-    name="mako_bn254_g2_in_subgroup",
+    name="mako_bn254_g2_in_subgroup_aff",
     setup=lambda st: st.regions.append(MemRegion("Q", st.regs[0], bv64(128), writable=False)),
     call_handler=_pair_handler,
     loops=(
@@ -298,6 +298,13 @@ register_spec(ProofSpec(
             havoc_sp=True,
         ),
     ),
+    postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(1)),
+))
+
+register_spec(ProofSpec(
+    name="mako_bn254_g2_in_subgroup",
+    setup=lambda st: st.regions.append(MemRegion("Q", st.regs[0], bv64(128), writable=False)),
+    call_handler=_pair_handler,
     postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(1)),
 ))
 
@@ -331,7 +338,7 @@ def _setup_miller(st: SymState) -> None:
 
 
 register_spec(ProofSpec(
-    name="mako_bn254_miller_loop",
+    name="mako_bn254_miller_loop_aff",
     stack_limit=512,
     setup=_setup_miller,
     call_handler=_pair_handler,
@@ -351,6 +358,12 @@ register_spec(ProofSpec(
             havoc_sp=True,
         ),
     ),
+))
+
+register_spec(ProofSpec(
+    name="mako_bn254_miller_loop",
+    setup=_setup_miller,
+    call_handler=_pair_handler,
 ))
 
 register_spec(ProofSpec(
