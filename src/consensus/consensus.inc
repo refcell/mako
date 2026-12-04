@@ -1147,4 +1147,82 @@
 #define MAKO_L1RPC_MAX_LOGS_PER_RCPT             128
 #define MAKO_L1RPC_MAX_RCPTS                     512
 
+/* Engine HTTP/JWT Transport over IoVtable (MakoEngTransport: 128 bytes, 16-byte aligned). */
+#define MAKO_ENGX_OUT_OK                         0
+#define MAKO_ENGX_OUT_RETRY                      1
+#define MAKO_ENGX_OUT_DEFER                      2
+#define MAKO_ENGX_OUT_FLUSH                      3
+#define MAKO_ENGX_OUT_RESET                      4
+#define MAKO_ENGX_OUT_CRIT                       5
+
+#define MAKO_ETQ_EXEC_IDLE                       0
+#define MAKO_ETQ_EXEC_DONE                       1
+#define MAKO_ETQ_EXEC_RESET                      2
+#define MAKO_ETQ_EXEC_RETRY                      3
+#define MAKO_ETQ_EXEC_DEFER                      4
+#define MAKO_ETQ_EXEC_FLUSHED                    5
+#define MAKO_ETQ_EXEC_RESET_ENQ                  6
+#define MAKO_ETQ_EXEC_CRITICAL                   7
+
+#define ENGX_IO                                  0
+#define ENGX_HANDLE                              8
+#define ENGX_HCFG                                16
+#define ENGX_TX_BUF                              72
+#define ENGX_TX_CAP                              80
+#define ENGX_RX_BUF                              88
+#define ENGX_RX_CAP                              96
+#define ENGX_REQS_SENT                           104
+#define ENGX_REQS_OK                             112
+#define ENGX_REQS_ERR                            120
+#define ENGX_SIZE                                128
+
+/* Bounded L1OriginSelector prefetch cache (MakoOriginSel: 320 bytes, 16-byte aligned). */
+#define MAKO_OSEL_IDLE                           0
+#define MAKO_OSEL_INFLIGHT                       1
+#define MAKO_OSEL_READY                          2
+#define MAKO_OSEL_ERR_NOT_ENOUGH_DATA            (-111)
+#define MAKO_OSEL_ERR_ORPHANED                   (-112)
+
+#define OSEL_HAS_CURRENT                         0
+#define OSEL_NEXT_STATE                          8
+#define OSEL_HAS_VIEW                            16
+#define OSEL_NEXT_HAS_RCPTS                      24
+#define OSEL_BUF_HITS                            32
+#define OSEL_BUF_MISSES                          40
+#define OSEL_ORPHAN_COUNT                        48
+#define OSEL_ADVANCE_COUNT                       56
+#define OSEL_VIEW_HASH                           64
+#define OSEL_READY_VIEW                          96
+#define OSEL_INFLIGHT_PARENT                     128
+#define OSEL_CURRENT                             160
+#define OSEL_NEXT                                240
+#define OSEL_SIZE                                320
+
+/* Unified Standalone ConsensusNode Driver (MakoStandaloneDriver: 224 bytes, 16-byte aligned). */
+#define MAKO_SDRV_F_RUNNING                      1
+#define MAKO_SDRV_F_STOP_REQ                     2
+#define MAKO_SDRV_F_STANDALONE                   4
+#define MAKO_SDRV_F_ISOLATED                     8
+
+#define SDRV_NODE                                0
+#define SDRV_COND                                8
+#define SDRV_ETQ                                 16
+#define SDRV_ENGX                                24
+#define SDRV_OSEL                                32
+#define SDRV_L1W                                 40
+#define SDRV_L1C                                 48
+#define SDRV_L2C                                 56
+#define SDRV_EXT_RPC                             64
+#define SDRV_FLAGS                               72
+#define SDRV_TICKS                               80
+#define SDRV_TASKS_EXEC                          88
+#define SDRV_BLOCKS_BUILT                        96
+#define SDRV_L1_REORGS                           104
+#define SDRV_LAST_ACT                            112
+#define SDRV_LAST_ERR                            120
+#define SDRV_SNAPSHOT_ORIGIN                     128
+#define SDRV_BOUNDARY_SEQ                        208
+#define SDRV_LAST_TICK_NS                        216
+#define SDRV_SIZE                                224
+
 #endif /* MAKO_CONSENSUS_INC */
