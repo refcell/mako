@@ -209,4 +209,54 @@
 #define ZLIB_I_RESERVED       40
 #define ZLIB_I_SIZE           48
 
+/* HTTP/1.1 zero-alloc route table & middleware dispatcher (http/router.S). */
+#define ROUTER_MAX_ROUTES     32
+#define ROUTER_MAX_PATH       2048
+#define ROUTER_MAX_PARAMS     4
+
+#define ROUTER_M_GET          1
+#define ROUTER_M_POST         2
+#define ROUTER_M_OPTIONS      4
+#define ROUTER_M_HEAD         8
+#define ROUTER_M_ALL          15
+
+#define ROUTER_MODE_EXACT     0
+#define ROUTER_MODE_PREFIX    1
+#define ROUTER_MODE_PARAM     2
+
+#define ROUTER_MW_NONE        0
+#define ROUTER_MW_CORS        1
+#define ROUTER_MW_AUTH_JWT    2
+#define ROUTER_MW_AUTH_KEY    4
+#define ROUTER_MW_GZIP        8
+
+#define ROUTER_RES_MATCH      0
+#define ROUTER_RES_404        404
+#define ROUTER_RES_405        405
+
+/* MakoRouteEntry: 48 bytes. */
+#define ROUTE_PAT_PTR         0
+#define ROUTE_PAT_LEN         8
+#define ROUTE_METHODS         16
+#define ROUTE_MODE            24
+#define ROUTE_MW_FLAGS        32
+#define ROUTE_HANDLER_ID      40
+#define ROUTE_ENTRY_SIZE      48
+
+/* MakoHttpRouter: 1552 bytes (16B header + 32 x 48B entries). */
+#define ROUTER_COUNT          0
+#define ROUTER_RESERVED       8
+#define ROUTER_ENTRIES        16
+#define ROUTER_SIZE           1552
+
+/* MakoRouteMatch: 112 bytes. */
+#define RMATCH_STATUS         0
+#define RMATCH_ROUTE_IDX      8
+#define RMATCH_HANDLER_ID     16
+#define RMATCH_MW_FLAGS       24
+#define RMATCH_ALLOW_MASK     32
+#define RMATCH_NUM_PARAMS     40
+#define RMATCH_PARAMS         48        /* 4 x 16B { ptr, len } */
+#define RMATCH_SIZE           112
+
 #endif /* MAKO_HTTP_DEFS_INC */
