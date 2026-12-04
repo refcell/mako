@@ -224,4 +224,64 @@
 #define NOISE_SS_H              80      /* u8[32]: handshake hash */
 #define NOISE_SS_SIZE           112
 
+/* libp2p Yamux v1 (/yamux/1.0.0) stream multiplexer constants & layouts. */
+#define YMX_VERSION             0
+#define YMX_HDR_LEN             12
+#define YMX_INIT_WINDOW         262144  /* 256 KiB */
+#define YMX_MAX_FRAME_DATA      262144  /* 256 KiB per DATA frame */
+#define YMX_MAX_WINDOW          16777216 /* 16 MiB flow-control cap */
+#define YMX_MAX_STREAMS         16
+
+#define YMX_TYPE_DATA           0
+#define YMX_TYPE_WINDOW_UPDATE  1
+#define YMX_TYPE_PING           2
+#define YMX_TYPE_GO_AWAY        3
+
+#define YMX_FLAG_SYN            1
+#define YMX_FLAG_ACK            2
+#define YMX_FLAG_FIN            4
+#define YMX_FLAG_RST            8
+
+#define YMX_GOAWAY_NORMAL       0
+#define YMX_GOAWAY_PROTO_ERR    1
+#define YMX_GOAWAY_INTERNAL_ERR 2
+
+#define YMX_ROLE_CLIENT         0       /* odd stream IDs (1,3,5,...) */
+#define YMX_ROLE_SERVER         1       /* even stream IDs (2,4,6,...) */
+
+#define YMX_ST_FREE             0
+#define YMX_ST_SYN_SENT         1
+#define YMX_ST_SYN_RECV         2
+#define YMX_ST_ESTABLISHED      3
+#define YMX_ST_LOCAL_CLOSE      4
+#define YMX_ST_REMOTE_CLOSE     5
+#define YMX_ST_CLOSED           6
+
+/* MakoYamuxHdr: 32 bytes. */
+#define YMX_H_TYPE              0
+#define YMX_H_FLAGS             8
+#define YMX_H_STREAM_ID         16
+#define YMX_H_LENGTH            24
+#define YMX_H_SIZE              32
+
+/* MakoYamuxStream: 40 bytes. */
+#define YMX_S_STATE             0
+#define YMX_S_ID                8
+#define YMX_S_SEND_WIN          16
+#define YMX_S_RECV_WIN          24
+#define YMX_S_FLAGS             32
+#define YMX_S_SIZE              40
+
+/* MakoYamuxSession: 704 bytes (64B header + 16 x 40B stream slots). */
+#define YMX_ROLE                0
+#define YMX_NEXT_ID             8
+#define YMX_ACTIVE_CNT          16
+#define YMX_GOAWAY              24
+#define YMX_GOAWAY_CODE         32
+#define YMX_PING_SEQ            40
+#define YMX_LAST_PONG           48
+#define YMX_RESERVED            56
+#define YMX_STREAMS             64
+#define YMX_SESS_SIZE           704
+
 #endif /* MAKO_NET_DEFS_INC */
