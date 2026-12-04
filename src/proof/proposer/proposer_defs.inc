@@ -187,4 +187,61 @@
 #define AV_DUAL_TEE_ONLY          2     /* TEE valid, ZK pending/absent */
 #define AV_DUAL_ZK_ONLY           3     /* ZK valid, TEE absent/failed */
 
+/* SP1 PLONK receipt & worker lease constants (base-proof-submission / base-proof-worker). */
+#define ZKW_SP1_PLONK_VARIANT     2
+#define ZKW_SP1_MAX_VARIANT       3
+#define ZKW_MIN_HB_MS             1
+#define ZKW_DEF_LOCK_SECS         300
+#define ZKW_MAX_ATTEMPTS_CAP      16
+
+/* MakoZkJob (128 bytes, stride << 7): ZK/TEE prover worker job state.
+ *  [0]  session_id (u64)         [8]  start_block (u64)
+ *  [16] target_block (u64)       [24] status (0=QUEUED,1=RUNNING,2=SUCCEEDED,3=FAILED,4=TIMED_OUT)
+ *  [32] worker_id (u64)          [40] lock_id (u64)
+ *  [48] lock_expires_at (u64)    [56] hb_failures (u64)
+ *  [64] attempts (u64)           [72] max_attempts (u64)
+ *  [80] proof_type (u64)         [88] reserved (u64)
+ *  [96..127] journal_hash[32] */
+#define ZKJ_SIZE                  128
+#define ZKJ_SESSION_ID            0
+#define ZKJ_START_BLOCK           8
+#define ZKJ_TARGET_BLOCK          16
+#define ZKJ_STATUS                24
+#define ZKJ_WORKER_ID             32
+#define ZKJ_LOCK_ID               40
+#define ZKJ_LOCK_EXP              48
+#define ZKJ_HB_FAILURES           56
+#define ZKJ_ATTEMPTS              64
+#define ZKJ_MAX_ATTEMPTS          72
+#define ZKJ_PROOF_TYPE            80
+#define ZKJ_JOURNAL_HASH          96
+
+#define ZKJ_ST_QUEUED             0
+#define ZKJ_ST_RUNNING            1
+#define ZKJ_ST_SUCCEEDED          2
+#define ZKJ_ST_FAILED             3
+#define ZKJ_ST_TIMED_OUT          4
+
+/* MakoZkTxSubmit (64 bytes): EIP-1559 fee-bumping L1 proof transaction submitter.
+ *  [0]  nonce (u64)              [8]  max_fee (u64)
+ *  [16] prio_fee (u64)           [24] submit_ts (u64)
+ *  [32] resubmits (u64)          [40] max_resubmits (u64)
+ *  [48] status (0=IDLE,1=PENDING,2=CONFIRMED,3=REVERTED,4=EXHAUSTED)
+ *  [56] last_action (u64: SUBM_ACT_*) */
+#define ZKT_SIZE                  64
+#define ZKT_NONCE                 0
+#define ZKT_MAX_FEE               8
+#define ZKT_PRIO_FEE              16
+#define ZKT_SUBMIT_TS             24
+#define ZKT_RESUBMITS             32
+#define ZKT_MAX_RESUBMITS         40
+#define ZKT_STATUS                48
+#define ZKT_LAST_ACTION           56
+
+#define ZKT_ST_IDLE               0
+#define ZKT_ST_PENDING            1
+#define ZKT_ST_CONFIRMED          2
+#define ZKT_ST_REVERTED           3
+#define ZKT_ST_EXHAUSTED          4
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
