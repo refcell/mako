@@ -20,8 +20,11 @@ FN_BEGIN main
     ldr     x24, [x20, #8]      /* argv[1] */
     ldrb    w0, [x24]
     mov     w2, #0
+    mov     w3, #0
     cbz     w0, .Lsim_pm
     ldrb    w2, [x24, #1]
+    cbz     w2, .Lsim_pm
+    ldrb    w3, [x24, #2]
 .Lsim_pm:
     add     x1, sp, #72
     bl      SYM(mako_sim_parse_mode)

@@ -39,6 +39,7 @@ jobs:
           build/bin/mako-sim equivocation 1 16
           build/bin/mako-sim e2e 1 16
           build/bin/mako-sim zkworker 1 16
+          build/bin/mako-sim registrar 1 16
       - name: LOC and proof-coverage metrics
         run: just metrics
       - name: official Ethereum Foundation test vectors

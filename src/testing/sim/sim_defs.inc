@@ -171,4 +171,31 @@
 #define ZKP_BAD_ACC         72
 #define ZKP_DIGEST          80
 
+/* MakoRegDstState (128 bytes = 1 << 7): Nitro TEE registrar, CRL revocation,
+ * idempotent prover-service, and RPC cache reorg DST.
+ *  [0]   seed            (u64)
+ *  [8]   rounds_run      (u64)
+ *  [16]  registered      (u64 enclaves registered with clean CRL)
+ *  [24]  deregistered    (u64 enclaves deregistered on CRL revocation/orphan)
+ *  [32]  crl_revocations (u64 injected CRL cert revocations)
+ *  [40]  proofs_created  (u64 prover-service sessions created)
+ *  [48]  proofs_replayed (u64 idempotent replays + collision guards)
+ *  [56]  proofs_purged   (u64 revoked-signer TEE sessions purged)
+ *  [64]  cache_reorgs    (u64 L2 RPC cache reorg invalidations)
+ *  [72]  revoked_final   (u64 — safety invariant: MUST stay 0)
+ *  [80]  digest          (u64 deterministic state commitment)
+ *  [88..127] reserved */
+#define REGD_SIZE           128
+#define REGD_SEED           0
+#define REGD_ROUNDS         8
+#define REGD_REGISTERED     16
+#define REGD_DEREGISTERED   24
+#define REGD_CRL_REVOKES    32
+#define REGD_PROOFS_NEW     40
+#define REGD_PROOFS_REPLAY  48
+#define REGD_PROOFS_PURGED  56
+#define REGD_CACHE_REORGS   64
+#define REGD_REVOKED_FINAL  72
+#define REGD_DIGEST         80
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */
