@@ -21,16 +21,31 @@
 #include "mako/abi.inc"
 #include "mako/errno.inc"
 
-/* void mako_batcher_memcpy(u8 *dst, const u8 *src, u64 len). Disjoint buffers. */
+/* void mako_batcher_memcpy(u8 *dst, const u8 *src, u64 len). Disjoint buffers (NEON 64B/16B). */
 FN_BEGIN mako_batcher_memcpy
-    mov     x3, #0
-.Lbmcp_loop:
-    cmp     x3, x2
-    b.hs    .Lbmcp_done
-    ldrb    w4, [x1, x3]
-    strb    w4, [x0, x3]
-    add     x3, x3, #1
-    b       .Lbmcp_loop
+    mov     x4, x0
+    mov     x5, x1
+    mov     x3, x2
+.Lbmcp_64:
+    cmp     x3, #64
+    b.lo    .Lbmcp_16
+    ld1     {v0.16b, v1.16b, v2.16b, v3.16b}, [x5], #64
+    st1     {v0.16b, v1.16b, v2.16b, v3.16b}, [x4], #64
+    sub     x3, x3, #64
+    b       .Lbmcp_64
+.Lbmcp_16:
+    cmp     x3, #16
+    b.lo    .Lbmcp_tail
+    ldr     q0, [x5], #16
+    str     q0, [x4], #16
+    sub     x3, x3, #16
+    b       .Lbmcp_16
+.Lbmcp_tail:
+    cbz     x3, .Lbmcp_done
+    ldrb    w6, [x5], #1
+    strb    w6, [x4], #1
+    sub     x3, x3, #1
+    b       .Lbmcp_tail
 .Lbmcp_done:
     ret
 FN_END mako_batcher_memcpy
@@ -62,22 +77,15 @@ FN_END mako_batcher_load_be32
 
 /* u64 mako_batcher_match3(const u8 *a, const u8 *b) -> 1 if a[0..2]==b[0..2] else 0. */
 FN_BEGIN mako_batcher_match3
-    ldrb    w2, [x0, #0]
-    ldrb    w3, [x1, #0]
-    cmp     w2, w3
-    b.ne    .Lm3_no
-    ldrb    w2, [x0, #1]
-    ldrb    w3, [x1, #1]
-    cmp     w2, w3
-    b.ne    .Lm3_no
-    ldrb    w2, [x0, #2]
-    ldrb    w3, [x1, #2]
-    cmp     w2, w3
-    b.ne    .Lm3_no
-    mov     x0, #1
-    ret
-.Lm3_no:
-    mov     x0, #0
+    ldrh    w2, [x0, #0]
+    ldrh    w3, [x1, #0]
+    ldrb    w4, [x0, #2]
+    ldrb    w5, [x1, #2]
+    eor     w2, w2, w3
+    eor     w4, w4, w5
+    orr     w2, w2, w4
+    cmp     w2, #0
+    cset    x0, eq
     ret
 FN_END mako_batcher_match3
 
@@ -223,10 +231,42 @@ FN_BEGIN mako_deflate_stored_encode
     ret
 FN_END mako_deflate_stored_encode
 
-/* u64 mako_deflate_match_len(const u8 *a, const u8 *b, u64 max_len) -> prefix_len. */
+/* u64 mako_deflate_match_len(const u8 *a, const u8 *b, u64 max_len) -> prefix_len.
+ * 16B LDP + 8B LDR SWAR fast path (EOR + RBIT + CLZ >> 3) + scalar tail. */
 FN_BEGIN mako_deflate_match_len
     mov     x3, #0
-.Lmlen_loop:
+    mov     x7, x0
+    mov     x8, x1
+.Lmlen_loop16:
+    sub     x6, x2, x3
+    cmp     x6, #16
+    b.lo    .Lmlen_chk8
+    ldp     x4, x5, [x7], #16
+    ldp     x9, x10, [x8], #16
+    eor     x4, x4, x9
+    eor     x5, x5, x10
+    orr     x11, x4, x5
+    cbnz    x11, .Lmlen_diff16
+    add     x3, x3, #16
+    b       .Lmlen_loop16
+.Lmlen_diff16:
+    cbnz    x4, .Lmlen_diff8
+    add     x3, x3, #8
+    mov     x4, x5
+.Lmlen_diff8:
+    rbit    x4, x4
+    clz     x4, x4
+    add     x0, x3, x4, lsr #3
+    ret
+.Lmlen_chk8:
+    cmp     x6, #8
+    b.lo    .Lmlen_tail
+    ldr     x4, [x7]
+    ldr     x9, [x8]
+    eor     x4, x4, x9
+    cbnz    x4, .Lmlen_diff8
+    add     x3, x3, #8
+.Lmlen_tail:
     cmp     x3, x2
     b.hs    .Lmlen_done
     ldrb    w4, [x0, x3]
@@ -234,7 +274,7 @@ FN_BEGIN mako_deflate_match_len
     cmp     w4, w5
     b.ne    .Lmlen_done
     add     x3, x3, #1
-    b       .Lmlen_loop
+    b       .Lmlen_tail
 .Lmlen_done:
     mov     x0, x3
     ret

@@ -54,16 +54,35 @@ FN_BEGIN mako_deflate_cl_order
     ret
 FN_END mako_deflate_cl_order
 
-/* void mako_huff_fill_u8(x0=dst, x1=start, x2=count, x3=val). */
+/* void mako_huff_fill_u8(x0=dst, x1=start, x2=count, x3=val). NEON 64B/16B + tail. */
 FN_BEGIN mako_huff_fill_u8
-    mov     x4, #0
-.Lhf_loop:
-    cmp     x4, x2
-    b.hs    .Lhf_done
-    add     x5, x1, x4
-    strb    w3, [x0, x5]
-    add     x4, x4, #1
-    b       .Lhf_loop
+    add     x4, x0, x1
+    mov     x5, x2
+    cmp     x5, #16
+    b.lo    .Lhf_tail
+    dup     v0.16b, w3
+    cmp     x5, #64
+    b.lo    .Lhf_16
+    dup     v1.16b, w3
+    dup     v2.16b, w3
+    dup     v3.16b, w3
+.Lhf_64:
+    cmp     x5, #64
+    b.lo    .Lhf_16
+    st1     {v0.16b, v1.16b, v2.16b, v3.16b}, [x4], #64
+    sub     x5, x5, #64
+    b       .Lhf_64
+.Lhf_16:
+    cmp     x5, #16
+    b.lo    .Lhf_tail
+    str     q0, [x4], #16
+    sub     x5, x5, #16
+    b       .Lhf_16
+.Lhf_tail:
+    cbz     x5, .Lhf_done
+    strb    w3, [x4], #1
+    sub     x5, x5, #1
+    b       .Lhf_tail
 .Lhf_done:
     ret
 FN_END mako_huff_fill_u8

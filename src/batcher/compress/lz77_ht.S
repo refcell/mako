@@ -22,11 +22,9 @@
 /* u64 mako_deflate_hash3(const u8 *p) -> [0, 16383].
  * Knuth/LZ4 3-byte multiplicative hash: ((b0 | b1<<8 | b2<<16) * 0x1e35a7bd) >> 18. */
 FN_BEGIN mako_deflate_hash3
-    ldrb    w1, [x0, #0]
-    ldrb    w2, [x0, #1]
-    ldrb    w3, [x0, #2]
-    orr     w1, w1, w2, lsl #8
-    orr     w1, w1, w3, lsl #16
+    ldrh    w1, [x0, #0]
+    ldrb    w2, [x0, #2]
+    orr     w1, w1, w2, lsl #16
     movz    w4, #0xa7bd
     movk    w4, #0x1e35, lsl #16
     mul     w0, w1, w4
@@ -34,16 +32,19 @@ FN_BEGIN mako_deflate_hash3
     ret
 FN_END mako_deflate_hash3
 
-/* void mako_deflate_ht_init(u32 ht[16384]). Fills all 16384 slots with 0xffffffff sentinel. */
+/* void mako_deflate_ht_init(u32 ht[16384]). NEON 64B/iter fill with 0xffffffff sentinel. */
 FN_BEGIN mako_deflate_ht_init
-    mov     x1, #-1
-    mov     x2, #0
-    movz    x3, #0x0001, lsl #16        /* HT_BYTES = 65536 */
+    movi    v0.16b, #0xff
+    movi    v1.16b, #0xff
+    movi    v2.16b, #0xff
+    movi    v3.16b, #0xff
+    mov     x1, x0
+    movz    x2, #0x0001, lsl #16        /* HT_BYTES = 65536 */
+    add     x2, x0, x2                  /* end = ht + 65536 */
 .Lhti_loop:
-    cmp     x2, x3
+    cmp     x1, x2
     b.hs    .Lhti_done
-    str     x1, [x0, x2]
-    add     x2, x2, #8
+    st1     {v0.16b, v1.16b, v2.16b, v3.16b}, [x1], #64
     b       .Lhti_loop
 .Lhti_done:
     ret

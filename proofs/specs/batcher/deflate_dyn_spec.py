@@ -179,13 +179,66 @@ def _pre_fill_u8(st: SymState) -> z3.BoolRef:
     return z3.And(z3.ULE(st.regs[1], bv64(1 << 20)), z3.ULE(st.regs[2], bv64(1 << 20)))
 
 
-def _inv_fill_u8(e: SymState, st: SymState) -> z3.BoolRef:
+_HF_K = z3.BitVec("hf_k_probe", 64)
+
+
+def _dup16(b8: z3.BitVecRef) -> z3.BitVecRef:
+    return z3.Concat(*([b8] * 16))
+
+
+def _inv_fill_u8_64(e: SymState, st: SymState) -> z3.BoolRef:
+    done = e.regs[2] - st.regs[5]
+    b = z3.Extract(7, 0, e.regs[3])
+    v = _dup16(b)
     return z3.And(
         st.regs[0] == e.regs[0],
         st.regs[1] == e.regs[1],
         st.regs[2] == e.regs[2],
         st.regs[3] == e.regs[3],
-        z3.ULE(st.regs[4], e.regs[2]),
+        z3.ULE(st.regs[5], e.regs[2]),
+        st.regs[4] == e.regs[0] + e.regs[1] + done,
+        st.vregs[0] == v,
+        st.vregs[1] == v,
+        st.vregs[2] == v,
+        st.vregs[3] == v,
+        z3.Implies(z3.ULT(_HF_K, done), load_le(st.mem, e.regs[0] + e.regs[1] + _HF_K, 1) == b),
+    )
+
+
+def _inv_fill_u8_16(e: SymState, st: SymState) -> z3.BoolRef:
+    done = e.regs[2] - st.regs[5]
+    b = z3.Extract(7, 0, e.regs[3])
+    return z3.And(
+        st.regs[0] == e.regs[0],
+        st.regs[1] == e.regs[1],
+        st.regs[2] == e.regs[2],
+        st.regs[3] == e.regs[3],
+        z3.ULE(st.regs[5], e.regs[2]),
+        st.regs[4] == e.regs[0] + e.regs[1] + done,
+        st.vregs[0] == _dup16(b),
+        z3.Implies(z3.ULT(_HF_K, done), load_le(st.mem, e.regs[0] + e.regs[1] + _HF_K, 1) == b),
+    )
+
+
+def _inv_fill_u8_tail(e: SymState, st: SymState) -> z3.BoolRef:
+    done = e.regs[2] - st.regs[5]
+    b = z3.Extract(7, 0, e.regs[3])
+    return z3.And(
+        st.regs[0] == e.regs[0],
+        st.regs[1] == e.regs[1],
+        st.regs[2] == e.regs[2],
+        st.regs[3] == e.regs[3],
+        z3.ULE(st.regs[5], e.regs[2]),
+        st.regs[4] == e.regs[0] + e.regs[1] + done,
+        z3.Implies(z3.ULT(_HF_K, done), load_le(st.mem, e.regs[0] + e.regs[1] + _HF_K, 1) == b),
+    )
+
+
+def _post_fill_u8(e: SymState, r: SymState) -> z3.BoolRef:
+    b = z3.Extract(7, 0, e.regs[3])
+    return z3.Implies(
+        z3.ULT(_HF_K, e.regs[2]),
+        load_le(r.mem, e.regs[0] + e.regs[1] + _HF_K, 1) == b,
     )
 
 
@@ -193,13 +246,18 @@ register_spec(ProofSpec(
     name="mako_huff_fill_u8",
     setup=_setup_fill_u8,
     precond=_pre_fill_u8,
-    loops=(LoopInvariant(
-        label=".Lhf_loop",
-        invariant=_inv_fill_u8,
-        variant=lambda e, st: e.regs[2] - st.regs[4],
-        havoc_regs=(4, 5),
-        havoc_mem=True,
-    ),),
+    loops=(
+        LoopInvariant(
+            ".Lhf_64", _inv_fill_u8_64, lambda e, st: st.regs[5], (4, 5), havoc_mem=True,
+        ),
+        LoopInvariant(
+            ".Lhf_16", _inv_fill_u8_16, lambda e, st: st.regs[5], (4, 5), havoc_mem=True,
+        ),
+        LoopInvariant(
+            ".Lhf_tail", _inv_fill_u8_tail, lambda e, st: st.regs[5], (4, 5), havoc_mem=True,
+        ),
+    ),
+    postcond=_post_fill_u8,
 ))
 
 

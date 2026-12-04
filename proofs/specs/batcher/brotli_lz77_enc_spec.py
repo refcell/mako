@@ -317,6 +317,58 @@ register_spec(ProofSpec(
     postcond=_post_lz_hash,
 ))
 
+
+
+def _inv_bml16(init: SymState, st: SymState) -> z3.BoolRef:
+    return z3.And(
+        st.regs[0] == _SRC,
+        st.regs[1] == init.regs[1],
+        st.regs[2] == init.regs[2],
+        st.regs[3] == init.regs[3],
+        z3.ULE(st.regs[4], st.regs[3]),
+        st.regs[7] == _SRC + init.regs[1] + st.regs[4],
+        st.regs[8] == _SRC + init.regs[2] + st.regs[4],
+        z3.Implies(
+            z3.UGT(st.regs[4], bv64(0)),
+            init.mem.load(_SRC + init.regs[1], 1)
+            == init.mem.load(_SRC + init.regs[2], 1),
+        ),
+        st.mem.eq_mem(init.mem),
+    )
+
+
+def _inv_bml_tail(init: SymState, st: SymState) -> z3.BoolRef:
+    return z3.And(
+        st.regs[0] == _SRC,
+        st.regs[1] == init.regs[1],
+        st.regs[2] == init.regs[2],
+        st.regs[3] == init.regs[3],
+        z3.ULE(st.regs[4], st.regs[3]),
+        z3.Implies(
+            z3.UGT(st.regs[4], bv64(0)),
+            init.mem.load(_SRC + init.regs[1], 1)
+            == init.mem.load(_SRC + init.regs[2], 1),
+        ),
+        st.mem.eq_mem(init.mem),
+    )
+
+
+def _post_bml(init: SymState, ret: SymState) -> z3.BoolRef:
+    return z3.And(
+        z3.ULE(ret.regs[0], init.regs[3]),
+        z3.Implies(init.regs[3] == bv64(0), ret.regs[0] == bv64(0)),
+        z3.Implies(
+            z3.And(
+                z3.UGT(init.regs[3], bv64(0)),
+                init.mem.load(_SRC + init.regs[1], 1)
+                != init.mem.load(_SRC + init.regs[2], 1),
+            ),
+            ret.regs[0] == bv64(0),
+        ),
+        ret.mem.eq_mem(init.mem),
+    )
+
+
 register_spec(ProofSpec(
     name="mako_bhuff_match_len",
     setup=_setup_ws,
@@ -326,20 +378,23 @@ register_spec(ProofSpec(
         z3.ULE(st.regs[1], bv64(SRC_MAX) - st.regs[3]),
         z3.ULE(st.regs[2], bv64(SRC_MAX) - st.regs[3]),
     ),
-    postcond=lambda init, ret: z3.ULE(ret.regs[0], init.regs[3]),
-    loops=(LoopInvariant(
-        label=".Lbml_loop",
-        invariant=lambda init, st: z3.And(
-            st.regs[0] == _SRC,
-            st.regs[1] == init.regs[1],
-            st.regs[2] == init.regs[2],
-            st.regs[3] == init.regs[3],
-            z3.ULE(st.regs[4], st.regs[3]),
+    postcond=_post_bml,
+    loops=(
+        LoopInvariant(
+            label=".Lbml_loop16",
+            invariant=_inv_bml16,
+            variant=lambda init, st: st.regs[3] - st.regs[4],
+            havoc_regs=(4, 5, 6, 7, 8, 9, 10, 11, 12),
+            havoc_mem=False,
         ),
-        variant=lambda init, st: st.regs[3] - st.regs[4],
-        havoc_regs=(4, 5, 6, 7),
-        havoc_mem=False,
-    ),),
+        LoopInvariant(
+            label=".Lbml_tail",
+            invariant=_inv_bml_tail,
+            variant=lambda init, st: st.regs[3] - st.regs[4],
+            havoc_regs=(4, 5, 6, 7, 8, 9, 10, 11, 12),
+            havoc_mem=False,
+        ),
+    ),
 ))
 
 register_spec(ProofSpec(

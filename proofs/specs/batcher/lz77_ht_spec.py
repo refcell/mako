@@ -101,18 +101,38 @@ def _setup_ht(st: SymState) -> None:
     st.regions.append(MemRegion("ht", st.regs[0], bv64(HT_BYTES), writable=True))
 
 
+_HT_K = z3.BitVec("hti_k_probe", 64)
+_ALL_FF_128 = z3.BitVecVal((1 << 128) - 1, 128)
+
+
 def _inv_ht_init(e: SymState, st: SymState) -> z3.BoolRef:
+    done = st.regs[1] - e.regs[0]
     return z3.And(
         st.regs[0] == e.regs[0],
-        st.regs[1] == bv64(-1),
-        st.regs[3] == bv64(HT_BYTES),
-        z3.ULE(st.regs[2], bv64(HT_BYTES)),
-        (st.regs[2] & bv64(7)) == bv64(0),
+        st.regs[2] == e.regs[0] + bv64(HT_BYTES),
+        z3.UGE(st.regs[1], e.regs[0]),
+        z3.ULE(done, bv64(HT_BYTES)),
+        (done & bv64(63)) == bv64(0),
+        st.vregs[0] == _ALL_FF_128,
+        st.vregs[1] == _ALL_FF_128,
+        st.vregs[2] == _ALL_FF_128,
+        st.vregs[3] == _ALL_FF_128,
+        z3.Implies(
+            z3.ULT(_HT_K, done),
+            load_le(st.mem, e.regs[0] + _HT_K, 1) == z3.BitVecVal(0xFF, 8),
+        ),
     )
 
 
 def _var_ht_init(e: SymState, st: SymState) -> z3.BitVecRef:
-    return bv64(HT_BYTES) - st.regs[2]
+    return st.regs[2] - st.regs[1]
+
+
+def _post_ht_init(e: SymState, r: SymState) -> z3.BoolRef:
+    return z3.Implies(
+        z3.ULT(_HT_K, bv64(HT_BYTES)),
+        load_le(r.mem, e.regs[0] + _HT_K, 1) == z3.BitVecVal(0xFF, 8),
+    )
 
 
 def _pre_ht_swap(st: SymState) -> z3.BoolRef:
@@ -311,7 +331,8 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_deflate_ht_init",
     setup=_setup_ht,
-    loops=(LoopInvariant(".Lhti_loop", _inv_ht_init, _var_ht_init, (2,), havoc_mem=True),),
+    loops=(LoopInvariant(".Lhti_loop", _inv_ht_init, _var_ht_init, (1,), havoc_mem=True),),
+    postcond=_post_ht_init,
 ))
 register_spec(ProofSpec(
     name="mako_deflate_ht_swap",

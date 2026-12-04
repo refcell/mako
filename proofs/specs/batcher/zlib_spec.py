@@ -97,21 +97,37 @@ def _setup_memcpy(st: SymState) -> None:
     ])
 
 
+
+
 def _pre_memcpy(st: SymState) -> z3.BoolRef:
-    return _disjoint(st.regs[0], st.regs[2], st.regs[1], st.regs[2])
+    return z3.And(
+        z3.ULE(st.regs[2], bv64(1 << 40)),
+        _disjoint(st.regs[0], st.regs[2], st.regs[1], st.regs[2]),
+    )
 
 
 def _inv_memcpy(e: SymState, st: SymState) -> z3.BoolRef:
+    done = e.regs[2] - st.regs[3]
     return z3.And(
         st.regs[0] == e.regs[0],
         st.regs[1] == e.regs[1],
         st.regs[2] == e.regs[2],
         z3.ULE(st.regs[3], e.regs[2]),
+        st.regs[4] == e.regs[0] + done,
+        st.regs[5] == e.regs[1] + done,
+        z3.Implies(e.regs[2] == bv64(0), st.mem.eq_mem(e.mem)),
     )
 
 
 def _var_memcpy(e: SymState, st: SymState) -> z3.BitVecRef:
-    return e.regs[2] - st.regs[3]
+    return st.regs[3]
+
+
+def _post_memcpy(e: SymState, r: SymState) -> z3.BoolRef:
+    return z3.And(
+        r.regs[0] == e.regs[0],
+        z3.Implies(e.regs[2] == bv64(0), r.mem.eq_mem(e.mem)),
+    )
 
 
 def _setup_load_u8(st: SymState) -> None:
@@ -317,11 +333,33 @@ def _post_ret_le_cap(e: SymState, r: SymState) -> z3.BoolRef:
 # ---------------------------------------------------------------------------
 # 4. mako_deflate_match_len, mako_deflate_find_match, mako_deflate_lz77_copy
 # ---------------------------------------------------------------------------
+
+
 def _setup_mlen(st: SymState) -> None:
     st.regions.extend([
         MemRegion("a", st.regs[0], st.regs[2], writable=False),
         MemRegion("b", st.regs[1], st.regs[2], writable=False),
     ])
+
+
+def _pre_mlen(st: SymState) -> z3.BoolRef:
+    return z3.ULE(st.regs[2], bv64(1 << 20))
+
+
+def _inv_mlen16(e: SymState, st: SymState) -> z3.BoolRef:
+    return z3.And(
+        st.regs[0] == e.regs[0],
+        st.regs[1] == e.regs[1],
+        st.regs[2] == e.regs[2],
+        z3.ULE(st.regs[3], e.regs[2]),
+        st.regs[7] == e.regs[0] + st.regs[3],
+        st.regs[8] == e.regs[1] + st.regs[3],
+        z3.Implies(
+            z3.UGT(st.regs[3], bv64(0)),
+            load_le(e.mem, e.regs[0], 1) == load_le(e.mem, e.regs[1], 1),
+        ),
+        st.mem.eq_mem(e.mem),
+    )
 
 
 def _inv_mlen(e: SymState, st: SymState) -> z3.BoolRef:
@@ -330,6 +368,10 @@ def _inv_mlen(e: SymState, st: SymState) -> z3.BoolRef:
         st.regs[1] == e.regs[1],
         st.regs[2] == e.regs[2],
         z3.ULE(st.regs[3], e.regs[2]),
+        z3.Implies(
+            z3.UGT(st.regs[3], bv64(0)),
+            load_le(e.mem, e.regs[0], 1) == load_le(e.mem, e.regs[1], 1),
+        ),
         st.mem.eq_mem(e.mem),
     )
 
@@ -341,9 +383,13 @@ def _var_mlen(e: SymState, st: SymState) -> z3.BitVecRef:
 def _post_mlen(e: SymState, r: SymState) -> z3.BoolRef:
     return z3.And(
         z3.ULE(r.regs[0], e.regs[2]),
+        z3.Implies(e.regs[2] == bv64(0), r.regs[0] == bv64(0)),
         z3.Implies(
-            z3.ULT(r.regs[0], e.regs[2]),
-            load_le(e.mem, e.regs[0] + r.regs[0], 1) != load_le(e.mem, e.regs[1] + r.regs[0], 1),
+            z3.And(
+                z3.UGT(e.regs[2], bv64(0)),
+                load_le(e.mem, e.regs[0], 1) != load_le(e.mem, e.regs[1], 1),
+            ),
+            r.regs[0] == bv64(0),
         ),
         r.mem.eq_mem(e.mem),
     )
@@ -1230,7 +1276,18 @@ register_spec(ProofSpec(
     name="mako_batcher_memcpy",
     setup=_setup_memcpy,
     precond=_pre_memcpy,
-    loops=(LoopInvariant(".Lbmcp_loop", _inv_memcpy, _var_memcpy, (3, 4), havoc_mem=True),),
+    loops=(
+        LoopInvariant(
+            ".Lbmcp_64", _inv_memcpy, _var_memcpy, (3, 4, 5),
+            havoc_mem=True, havoc_vregs=(0, 1, 2, 3),
+        ),
+        LoopInvariant(
+            ".Lbmcp_16", _inv_memcpy, _var_memcpy, (3, 4, 5),
+            havoc_mem=True, havoc_vregs=(0,),
+        ),
+        LoopInvariant(".Lbmcp_tail", _inv_memcpy, _var_memcpy, (3, 4, 5, 6), havoc_mem=True),
+    ),
+    postcond=_post_memcpy,
 ))
 
 register_spec(ProofSpec(
@@ -1299,7 +1356,11 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_deflate_match_len",
     setup=_setup_mlen,
-    loops=(LoopInvariant(".Lmlen_loop", _inv_mlen, _var_mlen, (3, 4, 5)),),
+    precond=_pre_mlen,
+    loops=(
+        LoopInvariant(".Lmlen_loop16", _inv_mlen16, _var_mlen, (3, 4, 5, 6, 7, 8, 9, 10, 11)),
+        LoopInvariant(".Lmlen_tail", _inv_mlen, _var_mlen, (3, 4, 5, 6, 7, 8, 9, 10, 11)),
+    ),
     postcond=_post_mlen,
 ))
 

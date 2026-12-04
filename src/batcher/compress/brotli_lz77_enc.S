@@ -14,11 +14,9 @@
 /* u64 mako_bhuff_lz_hash(x0=src, x1=pos) -> 14-bit bucket in [0, 16383] (leaf). */
 FN_BEGIN mako_bhuff_lz_hash
     add     x5, x0, x1
-    ldrb    w2, [x5, #0]
-    ldrb    w3, [x5, #1]
-    ldrb    w4, [x5, #2]
-    orr     w2, w2, w3, lsl #8
-    orr     w2, w2, w4, lsl #16
+    ldrh    w2, [x5, #0]
+    ldrb    w3, [x5, #2]
+    orr     w2, w2, w3, lsl #16
     movz    w6, #0xa7bd
     movk    w6, #0x1e35, lsl #16
     mul     w2, w2, w6
@@ -26,10 +24,42 @@ FN_BEGIN mako_bhuff_lz_hash
     ret
 FN_END mako_bhuff_lz_hash
 
-/* u64 mako_bhuff_match_len(x0=src, x1=p1, x2=p2, x3=max_len) -> ml in [0, max_len] (leaf). */
+/* u64 mako_bhuff_match_len(x0=src, x1=p1, x2=p2, x3=max_len) -> ml in [0, max_len] (leaf).
+ * 16B LDP + 8B LDR SWAR fast path (EOR + RBIT + CLZ >> 3) + scalar tail. */
 FN_BEGIN mako_bhuff_match_len
     mov     x4, #0
-.Lbml_loop:
+    add     x7, x0, x1
+    add     x8, x0, x2
+.Lbml_loop16:
+    sub     x6, x3, x4
+    cmp     x6, #16
+    b.lo    .Lbml_chk8
+    ldp     x5, x9, [x7], #16
+    ldp     x10, x11, [x8], #16
+    eor     x5, x5, x10
+    eor     x9, x9, x11
+    orr     x12, x5, x9
+    cbnz    x12, .Lbml_diff16
+    add     x4, x4, #16
+    b       .Lbml_loop16
+.Lbml_diff16:
+    cbnz    x5, .Lbml_diff8
+    add     x4, x4, #8
+    mov     x5, x9
+.Lbml_diff8:
+    rbit    x5, x5
+    clz     x5, x5
+    add     x0, x4, x5, lsr #3
+    ret
+.Lbml_chk8:
+    cmp     x6, #8
+    b.lo    .Lbml_tail
+    ldr     x5, [x7]
+    ldr     x10, [x8]
+    eor     x5, x5, x10
+    cbnz    x5, .Lbml_diff8
+    add     x4, x4, #8
+.Lbml_tail:
     cmp     x4, x3
     b.hs    .Lbml_done
     add     x5, x1, x4
@@ -39,7 +69,7 @@ FN_BEGIN mako_bhuff_match_len
     cmp     w6, w7
     b.ne    .Lbml_done
     add     x4, x4, #1
-    b       .Lbml_loop
+    b       .Lbml_tail
 .Lbml_done:
     mov     x0, x4
     ret
