@@ -127,4 +127,50 @@
 #define WRPC_MAX_ARRAY_ITEMS      256
 #define WRPC_MAX_STATUS           4
 
+/* --- Phase 9: Idempotent Prover-Service Session Registry (base-prover-service parity) --- */
+#define PSRV_ST_EMPTY             0
+#define PSRV_ST_QUEUED            1
+#define PSRV_ST_RUNNING           2
+#define PSRV_ST_SUCCEEDED         3
+#define PSRV_ST_FAILED            4
+#define PSRV_ST_CANCELLED         5
+
+#define PSRV_OUT_CREATED          0
+#define PSRV_OUT_REPLAYED         1
+#define PSRV_OUT_REQUEUED         2
+#define PSRV_OUT_RETRY_DISALLOWED 3
+#define PSRV_OUT_RETRY_EXHAUSTED  4
+#define PSRV_OUT_CANCELLED        5
+#define PSRV_OUT_ID_COLLISION     6
+
+#define PSRV_DEFAULT_LIMIT        50
+#define PSRV_MAX_LIMIT            1000
+#define PSRV_MAX_SLOTS            64
+#define PSRV_MAX_NS_LEN           64
+
+/* MakoProverSession (128 bytes, stride <<7):
+ *  [0..31]  session_id (32B)
+ *  [32]     start_block (u64)
+ *  [40]     num_blocks (u64)
+ *  [48]     proof_type (u64: 0=TEE, 1=ZK)
+ *  [56]     status (u64: PSRV_ST_*)
+ *  [64]     retries (u64)
+ *  [72]     max_retries (u64)
+ *  [80..99] tee_signer (20B) + [100..103] pad0
+ *  [104]    created_ts (u64)
+ *  [112]    updated_ts (u64)
+ *  [120]    flags (u64) */
+#define PSES_SIZE                 128
+#define PSES_SID                  0
+#define PSES_START_BLK            32
+#define PSES_NUM_BLKS             40
+#define PSES_PROOF_TYPE           48
+#define PSES_STATUS               56
+#define PSES_RETRIES              64
+#define PSES_MAX_RETRIES          72
+#define PSES_TEE_SIGNER           80
+#define PSES_CREATED_TS           104
+#define PSES_UPDATED_TS           112
+#define PSES_FLAGS                120
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
