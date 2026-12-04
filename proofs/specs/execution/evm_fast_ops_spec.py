@@ -128,6 +128,7 @@ def _post_fast_push(e: SymState, r: SymState) -> z3.BoolRef:
         op == bv64(0x60),
         z3.ULT(slen, bv64(EVM_STACK_MAX)),
         z3.UGE(gas, bv64(EVM_GAS_VERYLOW)),
+        z3.LShR(cl, 24) == bv64(0),
         z3.ULT(pc, cl),
         z3.UGE(cl - pc, bv64(2)),
     )
@@ -136,6 +137,7 @@ def _post_fast_push(e: SymState, r: SymState) -> z3.BoolRef:
         z3.ULE(op, bv64(0x67)),
         z3.ULT(slen, bv64(EVM_STACK_MAX)),
         z3.UGE(gas, bv64(EVM_GAS_VERYLOW)),
+        z3.LShR(cl, 24) == bv64(0),
         z3.ULT(pc, cl),
         z3.UGE(cl - pc, bv64(9)),
     )
@@ -202,12 +204,13 @@ def _setup_fast_stack(st: SymState) -> None:
 
 
 def _pre_fast_stack(st: SymState) -> z3.BoolRef:
+    f = st.regs[0]
+    sp = st.sym_addrs["stack_ptr"]
     return z3.And(
         z3.ULE(st.sym_addrs["stack_len"], bv64(EVM_STACK_MAX)),
-        _disjoint(
-            st.regs[0], bv64(EVM_FRAME_SIZE),
-            st.sym_addrs["stack_ptr"], bv64(EVM_STACK_BYTES),
-        ),
+        z3.ULE(f, f + bv64(EVM_FRAME_SIZE)),
+        z3.ULE(sp, sp + bv64(EVM_STACK_BYTES)),
+        _disjoint(f, bv64(EVM_FRAME_SIZE), sp, bv64(EVM_STACK_BYTES)),
     )
 
 
@@ -455,7 +458,7 @@ def _post_fast_jump(e: SymState, r: SymState) -> z3.BoolRef:
     cond256 = _u256_load(e.mem, sec_addr, [has2])
     dest64 = d0
     dest_hi_zero = (d1 | d2 | d3) == bv64(0)
-    dest_in = z3.And(dest_hi_zero, z3.ULT(dest64, cl), jd != bv64(0))
+    dest_in = z3.And(dest_hi_zero, z3.LShR(cl, 24) == bv64(0), z3.ULT(dest64, cl), jd != bv64(0))
     bm_byte = e.mem.load(jd + z3.LShR(dest64, 3), 1, extra_conds=[has1, dest_in])
     bm_bit = z3.LShR(z3.ZeroExt(56, bm_byte), dest64 & bv64(7)) & bv64(1)
     dest_valid = z3.And(dest_in, bm_bit == bv64(1))
@@ -542,6 +545,7 @@ def _post_fast_push9_16(e: SymState, r: SymState) -> z3.BoolRef:
         z3.ULE(op, bv64(0x6F)),
         z3.ULT(slen, bv64(EVM_STACK_MAX)),
         z3.UGE(gas, bv64(EVM_GAS_VERYLOW)),
+        z3.LShR(cl, 24) == bv64(0),
         z3.ULT(pc, cl),
         z3.UGE(cl - pc, bv64(17)),
     )
@@ -881,6 +885,8 @@ def _post_fast_mem(e: SymState, r: SymState) -> z3.BoolRef:
     sec_addr = top_addr - bv64(32)
     in_bounds = z3.And(
         mptr != bv64(0),
+        z3.LShR(mlen, 24) == bv64(0),
+        z3.LShR(o0, 24) == bv64(0),
         z3.UGE(mlen, bv64(32)),
         (o1 | o2 | o3) == bv64(0),
         z3.ULE(o0, mlen - bv64(32)),
@@ -1011,6 +1017,8 @@ def _post_fast_cdl(e: SymState, r: SymState) -> z3.BoolRef:
         base_ok,
         o_hi == bv64(0),
         z3.ULT(o0, cd_len),
+        z3.LShR(cd_len, 24) == bv64(0),
+        z3.LShR(o0, 24) == bv64(0),
         z3.UGE(cd_len, bv64(32)),
         z3.ULE(o0, cd_len - bv64(32)),
         cd_ptr != bv64(0),

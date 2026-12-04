@@ -26,6 +26,8 @@ FN_BEGIN mako_evm_fast_push_op
     b.lo    .Lfp_miss
     ldr     x9, [x0, #EVM_F_CODE_PTR]
     ldr     x10, [x0, #EVM_F_CODE_LEN]
+    lsr     x11, x10, #24                    // fast path handles code_len < 16 MiB
+    cbnz    x11, .Lfp_miss
     cmp     x5, x10
     b.hs    .Lfp_miss
     sub     x11, x10, x5                     // rem = code_len - pc >= 1
@@ -342,6 +344,8 @@ FN_BEGIN mako_evm_fast_jump_op
     orr     x9, x9, x11
     cbnz    x9, .Lfj_miss
     ldr     x6, [x0, #EVM_F_CODE_LEN]
+    lsr     x9, x6, #24                      // fast path handles code_len < 16 MiB
+    cbnz    x9, .Lfj_miss
     cmp     x8, x6
     b.hs    .Lfj_miss
     ldr     x7, [x0, #EVM_F_JUMPDEST]
@@ -377,6 +381,8 @@ FN_BEGIN mako_evm_fast_push9_16_op
     ldr     x5, [x0, #EVM_F_PC]
     ldr     x9, [x0, #EVM_F_CODE_PTR]
     ldr     x10, [x0, #EVM_F_CODE_LEN]
+    lsr     x11, x10, #24                    // fast path handles code_len < 16 MiB
+    cbnz    x11, .Lfp16_miss
     cmp     x5, x10
     b.hs    .Lfp16_miss
     sub     x11, x10, x5                     // rem = code_len - pc >= 1
@@ -685,6 +691,8 @@ FN_BEGIN mako_evm_fast_mem_op
     ldr     x4, [x0, #EVM_F_MEM_PTR]
     cbz     x4, .Lfm_miss
     ldr     x5, [x0, #EVM_F_MEM_LEN]
+    lsr     x7, x5, #24                      // fast path handles mem_len < 16 MiB
+    cbnz    x7, .Lfm_miss
     cmp     x5, #32
     b.lo    .Lfm_miss
     ldr     x6, [x0, #EVM_F_STACK_PTR]
@@ -695,6 +703,8 @@ FN_BEGIN mako_evm_fast_mem_op
     orr     x9, x9, x10
     orr     x9, x9, x11
     cbnz    x9, .Lfm_miss
+    lsr     x7, x8, #24                      // fast path handles off < 16 MiB
+    cbnz    x7, .Lfm_miss
     sub     x5, x5, #32                      // max_off = mem_len - 32
     cmp     x8, x5
     b.hi    .Lfm_miss
@@ -765,6 +775,10 @@ FN_BEGIN mako_evm_fast_calldataload_op
     ldr     x5, [x0, #EVM_F_CD_LEN]
     cmp     x8, x5
     b.hs    .Lfcd_zero
+    lsr     x9, x5, #24                      // fast path handles cd_len < 16 MiB
+    cbnz    x9, .Lfcd_miss
+    lsr     x9, x8, #24                      // fast path handles off < 16 MiB
+    cbnz    x9, .Lfcd_miss
     cmp     x5, #32
     b.lo    .Lfcd_miss
     sub     x5, x5, #32                      // max_off = cd_len - 32
