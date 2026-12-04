@@ -35,4 +35,35 @@
 #define QS_LEN            40    /* u64 */
 #define QS_SIZE           48
 
+/* W3C Trace Context (traceparent/tracestate) & OTLP Span constants and layouts. */
+#define OTLP_TRACEPARENT_LEN  55        /* "00-" + 32h + "-" + 16h + "-" + 2h */
+#define OTLP_HTTP_HDR_LEN     70        /* "traceparent: " (13) + 55 + "\r\n" (2) */
+#define OTLP_MAX_HDR_LEN      256
+#define OTLP_MAX_TRACESTATE   512
+#define OTLP_MAX_TS_MEMBERS   32
+#define OTLP_MAX_SPAN_NAME    128
+
+#define OTLP_FLAG_SAMPLED     1
+#define OTLP_FLAG_RANDOM      2
+
+#define OTLP_STATUS_UNSET     0
+#define OTLP_STATUS_OK        1
+#define OTLP_STATUS_ERROR     2
+
+/* MakoTraceCtx: 32 bytes (16B trace_id, 8B span_id, 8B flags). */
+#define OTLP_CTX_TRACE_ID     0
+#define OTLP_CTX_SPAN_ID      16
+#define OTLP_CTX_FLAGS        24
+#define OTLP_CTX_SIZE         32
+
+/* MakoSpan: 64 bytes (trace/span/parent IDs, start/end ns, flags, status). */
+#define OTLP_SPAN_TRACE_ID    0
+#define OTLP_SPAN_ID          16
+#define OTLP_SPAN_PARENT_ID   24
+#define OTLP_SPAN_START_NS    32
+#define OTLP_SPAN_END_NS      40
+#define OTLP_SPAN_FLAGS       48
+#define OTLP_SPAN_STATUS      56
+#define OTLP_SPAN_SIZE        64
+
 #endif /* MAKO_METRICS_DEFS_INC */
