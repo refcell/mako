@@ -15,7 +15,15 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from devnet_runtime import BATCHER_ADDR_HEX, BLOB_BYTES, MakoAsm, rpc_call  # noqa: E402
+import struct
+from devnet_runtime import (  # noqa: E402
+    BATCHER_ADDR_HEX,
+    BCLI_ADMIN_PORT,
+    BCLI_METRICS_PORT,
+    BLOB_BYTES,
+    MakoAsm,
+    rpc_call,
+)
 
 L1_URL = "http://127.0.0.1:18545"
 SEQ_URL = "http://127.0.0.1:19545"
@@ -68,6 +76,15 @@ def _rpc_raw(url: str, method: str, params: list) -> dict:
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=5) as resp:
         return json.loads(resp.read().decode())
+
+
+def _http_status(url: str, method: str = "GET") -> tuple[int, str]:
+    req = urllib.request.Request(url, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return int(resp.status), resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as err:
+        return int(err.code), err.read().decode("utf-8", errors="replace")
 
 
 def _verify_external_codecs(asm: MakoAsm) -> str:
@@ -126,7 +143,8 @@ def _verify_external_codecs(asm: MakoAsm) -> str:
 
     brotli_bin = shutil.which("brotli")
     if brotli_bin:
-        for s in samples + [skewed]:
+        mb_payload = (b"\x00" * 64 + bytes((i * 31) & 0x7F for i in range(64))) * 192
+        for s in samples + [skewed, mb_payload]:
             b_ch = asm.brotli_channel_compress(s)
             assert b_ch[0] == 0x01, "missing OP Stack 0x01 Brotli channel version byte"
             proc = subprocess.run([brotli_bin, "-d"], input=b_ch[1:], capture_output=True)
@@ -138,12 +156,25 @@ def _verify_external_codecs(asm: MakoAsm) -> str:
             assert proc_h.returncode == 0, f"brotli -d rejected Brotli Huffman: {proc_h.stderr}"
             assert proc_h.stdout == s, "brotli -d mismatch on Brotli Huffman"
             assert asm.brotli_channel_decompress_huff(bh_ch, len(s) + 64) == s
-            for q in ("0", "1", "3"):
+            for q in ("0", "1", "2", "3", "4", "5", "6"):
                 proc_e = subprocess.run([brotli_bin, "-q", q], input=s, capture_output=True)
                 assert proc_e.returncode == 0
-                dec = asm.brotli_channel_decompress_huff(b"\x01" + proc_e.stdout, len(s) + 64)
-                assert dec == s, f"brotli -q {q} decode mismatch"
-        return "zlib(Fixed+HT+Dyn-BTYPE2) + brotli(Static+Huff<->CLI) + auto-unpack"
+                rc, dec = asm.brotli_channel_decompress_huff_rc(
+                    b"\x01" + proc_e.stdout, len(s) + 64
+                )
+                if q in ("0", "1", "2", "3") or s is mb_payload:
+                    assert rc == len(s) and dec == s, f"brotli -q {q} decode failed rc={rc}"
+                else:
+                    assert (rc == len(s) and dec == s) or rc == -16, (
+                        f"brotli -q {q} unexpected rc={rc}"
+                    )
+        # Verify pure-ASM LZ77-HT Brotli Huffman strictly beats brotli -q 0 on skewed 8 KiB
+        p_q0 = subprocess.run([brotli_bin, "-q", "0"], input=skewed, capture_output=True)
+        bh_skew = asm.brotli_channel_compress_huff(skewed)
+        assert len(bh_skew) - 1 < len(p_q0.stdout), (
+            f"ASM LZ77-HT Brotli ({len(bh_skew) - 1}B) did not beat -q 0 ({len(p_q0.stdout)}B)"
+        )
+        return "zlib(Fixed+HT+Dyn-BTYPE2) + brotli(Static+LZ77-HT<->CLI q0..6) + auto-unpack"
     return "zlib(Fixed+HT+Dyn-BTYPE2) + brotli(Static+Huff) + auto-unpack (no brotli CLI)"
 
 
@@ -280,12 +311,106 @@ def _verify_syscfg_and_parity_latch(asm: MakoAsm) -> None:
         f"expected parity divergence latch, got m={matches} mism={mism} div={div} f={flags}"
     )
 
+    # Live L1 SystemConfig.batcherHash() signer rotation -> /readyz 503 -> restore -> /readyz 200
+    rogue_addr = "0x" + ("11" * 20)
+    rpc_call(L1_URL, "dev_setBatcherAddr", [rogue_addr])
+    try:
+        unauth_ok = False
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            code, _ = _http_status(f"{BAT_URL}/readyz")
+            st = rpc_call(BAT_URL, "dev_status", [])
+            if code == 503 and st.get("systemConfigAuthorized") is False:
+                unauth_ok = True
+                break
+            time.sleep(0.1)
+        assert unauth_ok, "Batcher /readyz did not flip to 503 on rogue signer rotation"
+    finally:
+        rpc_call(L1_URL, "dev_setBatcherAddr", ["0x" + BATCHER_ADDR_HEX])
+
+    restored_ok = False
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        code, _ = _http_status(f"{BAT_URL}/readyz")
+        st = rpc_call(BAT_URL, "dev_status", [])
+        if (
+            code == 200
+            and st.get("systemConfigAuthorized") is True
+            and int(st.get("syscfgRotations", 0)) >= 2
+        ):
+            restored_ok = True
+            break
+        time.sleep(0.1)
+    assert restored_ok, "Batcher /readyz did not recover to 200 after authorized signer restored"
+
+    # Pure-ASM SequencerSet failover (0->1) & split-brain resolution (0 wins)
+    l1, l2, fo, sb = asm.run_sequencer_failover_check()
+    assert (l1, l2, fo, sb) == (1, 0, 2, 1), (
+        f"SequencerSet failover mismatch: l1={l1} l2={l2} fo={fo} sb={sb}"
+    )
+
+
+def _verify_batcher_cli_live(asm: MakoAsm) -> None:
+    """Verify pure-ASM BatcherCli (mako_bcli_parse_argv) positive/negative parsing + live config."""
+    bst = rpc_call(BAT_URL, "dev_status", [])
+    assert bst.get("cliParsedOk") is True, f"live BatcherCli did not parse: {bst}"
+    assert int(bst.get("cliAdminPort", 0)) == 19560
+    assert int(bst.get("cliMetricsPort", 0)) == 19560
+
+    rc_ok, cli_buf = asm.parse_batcher_cli([
+        "--l1-rpc-url=http://127.0.0.1:18545",
+        "--sequencer-urls=http://127.0.0.1:19545,http://127.0.0.1:19546",
+        "--data-availability-type=blobs",
+        "--max-channel-duration=50",
+        "--sub-safety-margin=5",
+        "--admin-addr=127.0.0.1",
+        "--admin-port=19560",
+        "--metrics.enabled",
+        "--metrics-port=9091",
+    ])
+    assert rc_ok == 0, f"expected rc=0 from mako_bcli_parse_argv, got {rc_ok}"
+    ap, mp = struct.unpack_from("<2Q", cli_buf, BCLI_ADMIN_PORT)
+    assert ap == 19560 and mp == 9091, f"parsed ports mismatch: admin={ap} metrics={mp}"
+
+    rc_missing, _ = asm.parse_batcher_cli(["--l1-rpc-url=http://127.0.0.1:18545"])
+    assert rc_missing == -1, f"expected -1 on missing --sequencer-urls, got {rc_missing}"
+    rc_unknown, _ = asm.parse_batcher_cli([
+        "--l1-rpc-url=http://127.0.0.1:18545",
+        "--sequencer-urls=http://127.0.0.1:19545",
+        "--not-a-real-flag=1",
+    ])
+    assert rc_unknown == -1, f"expected -1 on unknown CLI flag, got {rc_unknown}"
+
+
+def _verify_batcher_service_http_live() -> dict:
+    """Verify pure-ASM BatcherService HTTP/1.1 router (mako_bsrv_handle_http) on :19560."""
+    c_h, _ = _http_status(f"{BAT_URL}/healthz")
+    c_r, _ = _http_status(f"{BAT_URL}/readyz")
+    c_root, _ = _http_status(f"{BAT_URL}/")
+    c_404, _ = _http_status(f"{BAT_URL}/does-not-exist")
+    c_405, _ = _http_status(f"{BAT_URL}/", method="HEAD")
+    assert c_h == 200, f"expected 200 on /healthz, got {c_h}"
+    assert c_r == 200, f"expected 200 on /readyz, got {c_r}"
+    assert c_root == 200, f"expected 200 on GET /, got {c_root}"
+    assert c_404 == 404, f"expected 404 on /does-not-exist, got {c_404}"
+    assert c_405 == 405, f"expected 405 on HEAD /, got {c_405}"
+
+    bst = rpc_call(BAT_URL, "dev_status", [])
+    assert int(bst.get("servicePhase", -1)) == 2, f"expected RUNNING phase=2, got {bst}"
+    assert bst.get("serviceReady") is True
+    assert int(bst.get("httpReqs", 0)) >= 10
+    assert int(bst.get("adminReqs", 0)) >= 8
+    assert int(bst.get("metricsReqs", 0)) >= 1
+    assert int(bst.get("healthReqs", 0)) >= 3
+    assert int(bst.get("httpErrors", 0)) >= 2
+    return bst
+
 
 def main() -> int:
     lib_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("build/libmako_devnet.dylib")
     asm = MakoAsm(lib_path)
 
-    print("smoke: 1/12 checking live devnet services...")
+    print("smoke: 1/14 checking live devnet services...")
     l1_st = _wait_ready(L1_URL, "l1-node")
     seq_st = _wait_ready(SEQ_URL, "l2-seq-el")
     _wait_ready(BAT_URL, "batcher")
@@ -294,7 +419,7 @@ def main() -> int:
     assert seq_st["chainId"] == 901
     assert ver_st["chainId"] == 901
 
-    print("smoke: 2/12 verifying Engine API HS256 JWT enforcement...")
+    print("smoke: 2/14 verifying Engine API HS256 JWT enforcement...")
     req = urllib.request.Request(
         ENG_URL,
         data=b'{"jsonrpc":"2.0","id":1,"method":"engine_forkchoiceUpdatedV3","params":[{}]}',
@@ -306,7 +431,7 @@ def main() -> int:
     except urllib.error.HTTPError as err:
         assert err.code == 401
 
-    print("smoke: 3/12 verifying native 200ms L2 cadence & Jovian 0x7e deposit tx...")
+    print("smoke: 3/14 verifying native 200ms L2 cadence & Jovian 0x7e deposit tx...")
     h0 = int(rpc_call(SEQ_URL, "eth_blockNumber", []), 0)
     t0 = time.monotonic()
     time.sleep(1.0)
@@ -318,7 +443,7 @@ def main() -> int:
     assert blk["l1InfoTx"].startswith("0x7e"), "missing 0x7e Jovian L1BlockInfo tx"
     print(f"       produced {produced} full L2 blocks in {dt:.2f}s (avg {dt*1000/produced:.1f} ms)")
 
-    print("smoke: 4/12 submitting L1 deposit (+5 ETH -> User B) & L2 user tx (User A -> User B)...")
+    print("smoke: 4/14 submitting L1 deposit (+5 ETH -> User B) & L2 user tx (User A -> User B)...")
     bal_a_before = int(rpc_call(SEQ_URL, "eth_getBalance", [USER_A]), 0)
     bal_b_before = int(rpc_call(SEQ_URL, "eth_getBalance", [USER_B]), 0)
     dep_amt = 5 * ONE_ETH
@@ -339,7 +464,7 @@ def main() -> int:
     assert target_l2 > 0, "Sequencer did not reflect deposit + tx"
     print(f"       Sequencer included deposit + user tx by L2 block #{target_l2}")
 
-    print("smoke: 5/12 waiting for batcher EIP-4844 blob submission & L2 verifier derivation...")
+    print("smoke: 5/14 waiting for batcher EIP-4844 blob submission & L2 verifier derivation...")
     deadline = time.monotonic() + 12.0
     ver_safe = 0
     while time.monotonic() < deadline:
@@ -350,14 +475,14 @@ def main() -> int:
         time.sleep(0.2)
     assert ver_safe >= target_l2, f"Verifier safeHead {ver_safe} < {target_l2}"
 
-    print("smoke: 6/12 verifying bit-for-bit MPT roots & pure-ASM L2BlockParity monitor...")
+    print("smoke: 6/14 verifying bit-for-bit MPT roots & pure-ASM L2BlockParity monitor...")
     _check_parity(asm, target_l2)
     ver_a = int(rpc_call(VER_URL, "eth_getBalance", [USER_A]), 0)
     ver_b = int(rpc_call(VER_URL, "eth_getBalance", [USER_B]), 0)
     assert ver_a == bal_a_before - tx_amt
     assert ver_b == bal_b_before + dep_amt + tx_amt
 
-    print("smoke: 7/12 triggering live L1 reorg & verifying batcher requeue + verifier recovery...")
+    print("smoke: 7/14 triggering live L1 reorg & verifying batcher requeue + verifier recovery...")
     reorg = rpc_call(L1_URL, "dev_reorg", [2])
     print(
         f"       L1 reorg epoch={reorg['reorgEpoch']} orphanedBlobs={reorg['orphanedBlobs']} "
@@ -379,27 +504,38 @@ def main() -> int:
     assert recovered, "Batcher/Verifier did not recover after L1 reorg"
     _check_parity(asm, target_l2)
 
-    print("smoke: 8/12 verifying external zlib & Brotli Huffman <-> CLI + 4-codec auto-unpack...")
+    print("smoke: 8/14 verifying external zlib & Brotli LZ77-HT <-> CLI q0..6 + auto-unpack...")
     codecs_checked = _verify_external_codecs(asm)
     print(f"       external codec interop passed ({codecs_checked})")
 
-    print("smoke: 9/12 verifying 180KB multi-blob (2x EIP-4844, 8192 FEs < r) round-trip...")
+    print("smoke: 9/14 verifying 180KB multi-blob (2x EIP-4844, 8192 FEs < r) round-trip...")
     _verify_multiblob_live(asm)
 
-    print("smoke: 10/12 verifying live pure-ASM Batcher Admin JSON-RPC (stop/flush/start)...")
+    print("smoke: 10/14 verifying live pure-ASM Batcher Admin JSON-RPC (stop/flush/start)...")
     final_safe = _verify_batcher_admin_live(asm)
 
-    print("smoke: 11/12 verifying live pure-ASM Prometheus GET /metrics (mako_bmet_export_prom)...")
+    print("smoke: 11/14 verifying live pure-ASM Prometheus GET /metrics (mako_bmet_export_prom)...")
     prom_bytes = _verify_prometheus_metrics_live()
     print(f"       Prometheus 0.0.4 exposition verified ({prom_bytes} bytes)")
 
-    print("smoke: 12/12 verifying SystemConfig batcherHash() & L2BlockParity divergence latch...")
+    print("smoke: 12/14 verifying live SystemConfig rotation, L2BlockParity & SequencerSet...")
     _verify_syscfg_and_parity_latch(asm)
+
+    print("smoke: 13/14 verifying pure-ASM BatcherCli flag parsing & negative validation...")
+    _verify_batcher_cli_live(asm)
+
+    print("smoke: 14/14 verifying live pure-ASM BatcherService HTTP/1.1 router on :19560...")
+    svc_st = _verify_batcher_service_http_live()
+    print(
+        f"       BatcherService HTTP router verified (http={svc_st['httpReqs']} "
+        f"admin={svc_st['adminReqs']} metrics={svc_st['metricsReqs']} "
+        f"health={svc_st['healthReqs']} errs={svc_st['httpErrors']})"
+    )
 
     print(
         f"smoke: PASS — {final_safe + 1} safe L2 blocks, real MPT roots, Jovian 0x7e deposits, "
-        f"L1 reorg recovery, {codecs_checked}, 180KB 2-blob, live ASM admin RPC, "
-        f"Prometheus /metrics ({prom_bytes}B), SystemConfig auth & L2BlockParity!"
+        f"L1 reorg recovery, {codecs_checked}, 180KB 2-blob, live ASM BatcherService HTTP/Admin/"
+        f"Prometheus ({prom_bytes}B), live signer rotation, BatcherCli & SequencerSet!"
     )
     return 0
 

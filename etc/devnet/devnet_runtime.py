@@ -24,7 +24,7 @@ UNPACK_SCRATCH = 196608
 ZLIB_PACK_SCRATCH = 327680
 BH_PACK_SCRATCH = 327680
 ZDYN_PACK_SCRATCH = 393216
-BHUFF_WS_BYTES = 16384
+BHUFF_WS_BYTES = 65536
 HT_BYTES = 65536
 DYNENC_WS_BYTES = 11008
 BMET_SIZE = 1024
@@ -57,6 +57,34 @@ OUT_CAP = 65536
 TRIE_BLD_SIZE = 55360
 L1INFO_SIZE = 192
 L1INFO_JOVIAN = 3
+BCLI_SIZE = 512
+BCLI_ADMIN_PORT = 320
+BCLI_METRICS_PORT = 328
+BSRV_SIZE = 256
+BSW_SIZE = 96
+BSRC_L2_SIZE = 104
+BSRC_L1_SIZE = 72
+BSRC_DS_SIZE = 144
+BSRC_BLK_SIZE = 48
+BSRC_SNAP_SIZE = 120
+BTP_SIZE = 80
+BRN_SIZE = 40
+BSEQ_SIZE = 192
+BSEQ_SPLIT_BRAIN_CNT = 24
+BSEQ_FAILOVER_CNT = 32
+BSEQ_ST_ACTIVE = 1
+BSEQ_ST_STOPPED = 2
+BSEQ_ST_NOT_LEADER = 3
+HEALTH_STATE_SIZE = 32
+BSYC_AUTH_OK = 96
+BSYC_ROTATIONS = 104
+BSRV_PHASE = 96
+BSRV_HTTP_REQS = 160
+BSRV_ADMIN_REQS = 168
+BSRV_METRICS_REQS = 176
+BSRV_HEALTH_REQS = 184
+BSRV_HTTP_ERRORS = 192
+BSRV_PHASE_INIT = 0
 
 
 class MakoTrieEntry(ctypes.Structure):
@@ -230,6 +258,50 @@ class MakoAsm:
 
         self.lib.mako_channel_store_u64.argtypes = [u8p, u64, u64]
         self.lib.mako_channel_store_u64.restype = None
+
+        self.lib.mako_bcli_parse_argv.argtypes = [
+            ctypes.POINTER(u64), ctypes.POINTER(u64), u64, u8p
+        ]
+        self.lib.mako_bcli_parse_argv.restype = i64
+
+        self.lib.mako_bsrc_l2_init.argtypes = [u8p, u8p, u64, u64]
+        self.lib.mako_bsrc_l2_init.restype = i64
+
+        self.lib.mako_bsrc_l1_init.argtypes = [u8p, u64, u64, u64]
+        self.lib.mako_bsrc_l1_init.restype = i64
+
+        self.lib.mako_bsrc_ds_init.argtypes = [u8p, u8p, u64, u64]
+        self.lib.mako_bsrc_ds_init.restype = i64
+
+        self.lib.mako_btp_init.argtypes = [u8p, u64, u64, u64, u64]
+        self.lib.mako_btp_init.restype = i64
+
+        self.lib.mako_brn_init.argtypes = [u8p, u64]
+        self.lib.mako_brn_init.restype = i64
+
+        self.lib.mako_bseq_init.argtypes = [u8p, u64]
+        self.lib.mako_bseq_init.restype = i64
+
+        self.lib.mako_bseq_refresh_leader.argtypes = [u8p, ctypes.POINTER(u64), u64]
+        self.lib.mako_bseq_refresh_leader.restype = i64
+
+        self.lib.mako_health_set_ready.argtypes = [u8p, u64]
+        self.lib.mako_health_set_ready.restype = None
+
+        self.lib.mako_bsrv_init.argtypes = [u8p, u8p, u64]
+        self.lib.mako_bsrv_init.restype = i64
+
+        self.lib.mako_bsrv_verify_startup.argtypes = [u8p, u64, u64, u64]
+        self.lib.mako_bsrv_verify_startup.restype = i64
+
+        self.lib.mako_bsrv_is_ready.argtypes = [u8p]
+        self.lib.mako_bsrv_is_ready.restype = u64
+
+        self.lib.mako_bsrv_cancel.argtypes = [u8p]
+        self.lib.mako_bsrv_cancel.restype = None
+
+        self.lib.mako_bsrv_handle_http.argtypes = [u8p, u8p, u64, u8p, u64, u8p, u64]
+        self.lib.mako_bsrv_handle_http.restype = i64
 
     @staticmethod
     def _buf(data: bytes) -> Any:
@@ -455,6 +527,39 @@ class MakoAsm:
             raise RuntimeError(f"mako_brotli_channel_decompress_huff failed rc={rc}")
         return bytes(out[:rc])
 
+    def brotli_channel_decompress_huff_rc(self, data: bytes, cap: int) -> tuple[int, bytes]:
+        out = (ctypes.c_uint8 * max(1, cap))()
+        ws = (ctypes.c_uint8 * BHUFF_WS_BYTES)()
+        rc = self.lib.mako_brotli_channel_decompress_huff(
+            self._buf(data), len(data), out, cap, ws
+        )
+        return int(rc), bytes(out[: max(0, int(rc))])
+
+    def parse_batcher_cli(self, argv: List[str]) -> tuple[int, bytes]:
+        n = len(argv)
+        raw_bufs = [self._buf(s.encode("utf-8")) for s in argv]
+        ptrs = (ctypes.c_uint64 * max(1, n))()
+        lens = (ctypes.c_uint64 * max(1, n))()
+        for idx, (s, b) in enumerate(zip(argv, raw_bufs)):
+            ptrs[idx] = ctypes.addressof(b)
+            lens[idx] = len(s.encode("utf-8"))
+        cli = (ctypes.c_uint8 * BCLI_SIZE)()
+        rc = self.lib.mako_bcli_parse_argv(ptrs, lens, n, cli)
+        return int(rc), bytes(cli)
+
+    def run_sequencer_failover_check(self) -> tuple[int, int, int, int]:
+        """Verify pure-ASM SequencerSet leader failover (0->1) & split-brain (0 wins)."""
+        seq = (ctypes.c_uint8 * BSEQ_SIZE)()
+        rc = self.lib.mako_bseq_init(seq, 3)
+        if rc != 0:
+            raise RuntimeError(f"mako_bseq_init failed rc={rc}")
+        p1 = (ctypes.c_uint64 * 3)(BSEQ_ST_STOPPED, BSEQ_ST_ACTIVE, BSEQ_ST_NOT_LEADER)
+        l1 = int(self.lib.mako_bseq_refresh_leader(seq, p1, 3))
+        p2 = (ctypes.c_uint64 * 3)(BSEQ_ST_ACTIVE, BSEQ_ST_ACTIVE, BSEQ_ST_NOT_LEADER)
+        l2 = int(self.lib.mako_bseq_refresh_leader(seq, p2, 3))
+        sb, fo = struct.unpack_from("<2Q", bytes(seq), BSEQ_SPLIT_BRAIN_CNT)
+        return l1, l2, int(fo), int(sb)
+
     def validate_default_batcher_config(self) -> bool:
         cfg = (ctypes.c_uint8 * BCFG_SIZE)()
         self.lib.mako_bcfg_default(cfg)
@@ -639,6 +744,135 @@ class MakoBatcherDriver:
         self.asm.lib.mako_drv_apply_throttle(self.drv)
 
 
+class MakoBatcherService:
+    """Zero-heap pure-ASM BatcherCli + BatcherService runtime & HTTP/1.1 router."""
+
+    def __init__(
+        self,
+        asm: MakoAsm,
+        driver: MakoBatcherDriver,
+        metrics: MakoBatcherMetrics,
+        cli_argv: List[str],
+        signer20: bytes,
+    ) -> None:
+        self.asm = asm
+        self.driver = driver
+        self.metrics = metrics
+        self._arg_bufs = [asm._buf(s.encode("utf-8")) for s in cli_argv]
+        n = len(cli_argv)
+        ptrs = (ctypes.c_uint64 * max(1, n))()
+        lens = (ctypes.c_uint64 * max(1, n))()
+        for idx, (s, b) in enumerate(zip(cli_argv, self._arg_bufs)):
+            ptrs[idx] = ctypes.addressof(b)
+            lens[idx] = len(s.encode("utf-8"))
+        self.cli = (ctypes.c_uint8 * BCLI_SIZE)()
+        rc = asm.lib.mako_bcli_parse_argv(ptrs, lens, n, self.cli)
+        if rc != 0:
+            raise RuntimeError(f"mako_bcli_parse_argv failed rc={rc}")
+        self.cli_ok = True
+
+        now_ms = int(time.time() * 1000)
+        self.l2src = (ctypes.c_uint8 * BSRC_L2_SIZE)()
+        self.l1src = (ctypes.c_uint8 * BSRC_L1_SIZE)()
+        self.dsrc = (ctypes.c_uint8 * BSRC_DS_SIZE)()
+        self.btp = (ctypes.c_uint8 * BTP_SIZE)()
+        self.brn = (ctypes.c_uint8 * BRN_SIZE)()
+        self.seq = (ctypes.c_uint8 * BSEQ_SIZE)()
+        self.syscfg = (ctypes.c_uint8 * BSYC_SIZE)()
+        self.parity = (ctypes.c_uint8 * PMON_SIZE)()
+        self.health = (ctypes.c_uint8 * HEALTH_STATE_SIZE)()
+        self.srv = (ctypes.c_uint8 * BSRV_SIZE)()
+
+        blk0 = (ctypes.c_uint8 * BSRC_BLK_SIZE)()
+        snap0 = (ctypes.c_uint8 * BSRC_SNAP_SIZE)()
+        asm.lib.mako_bsrc_l2_init(self.l2src, blk0, 200, now_ms)
+        asm.lib.mako_bsrc_l1_init(self.l1src, 0, 800, now_ms)
+        asm.lib.mako_bsrc_ds_init(self.dsrc, snap0, 200, now_ms)
+        asm.lib.mako_btp_init(self.btp, 500_000, 60_000_000, 1000, now_ms)
+        asm.lib.mako_brn_init(self.brn, 0)
+        asm.lib.mako_bseq_init(self.seq, 1)
+        rc = asm.lib.mako_bsyc_init(
+            self.syscfg, asm._buf(signer20[:20]), 30_000_000, 130_000, 1_500_000
+        )
+        if rc != 0:
+            raise RuntimeError(f"mako_bsyc_init failed rc={rc}")
+        asm.lib.mako_bpar_init(self.parity, 1, 0)
+
+        w_bytes = struct.pack(
+            "<12Q",
+            ctypes.addressof(self.cli),
+            ctypes.addressof(driver.drv),
+            ctypes.addressof(metrics.buf),
+            ctypes.addressof(self.l2src),
+            ctypes.addressof(self.l1src),
+            ctypes.addressof(self.dsrc),
+            ctypes.addressof(self.btp),
+            ctypes.addressof(self.brn),
+            ctypes.addressof(self.seq),
+            ctypes.addressof(self.syscfg),
+            ctypes.addressof(self.parity),
+            ctypes.addressof(self.health),
+        )
+        self.wiring = (ctypes.c_uint8 * BSW_SIZE).from_buffer_copy(w_bytes)
+        rc = asm.lib.mako_bsrv_init(self.srv, self.wiring, now_ms)
+        if rc != 0:
+            raise RuntimeError(f"mako_bsrv_init failed rc={rc}")
+
+    def apply_syscfg_word(self, word32: bytes, l1_epoch: int) -> bool:
+        auth = int(
+            self.asm.lib.mako_bsyc_apply_batcher_hash(
+                self.syscfg, self.asm._buf(word32[:32]), l1_epoch
+            )
+        )
+        phase = int(self.asm.lib.mako_channel_load_u64(self.srv, BSRV_PHASE))
+        if auth == 1:
+            if phase == BSRV_PHASE_INIT:
+                now_ms = int(time.time() * 1000)
+                rc = self.asm.lib.mako_bsrv_verify_startup(self.srv, 0, 60_000, now_ms)
+                if rc != 0:
+                    raise RuntimeError(f"mako_bsrv_verify_startup failed rc={rc}")
+            else:
+                self.asm.lib.mako_health_set_ready(self.health, 1)
+            return True
+        self.asm.lib.mako_health_set_ready(self.health, 0)
+        return False
+
+    def handle_http_raw(self, raw_http: bytes) -> bytes:
+        scratch = (ctypes.c_uint8 * 16384)()
+        resp = (ctypes.c_uint8 * 20480)()
+        rc = self.asm.lib.mako_bsrv_handle_http(
+            self.srv, self.asm._buf(raw_http), len(raw_http), scratch, 16384, resp, 20480
+        )
+        if rc <= 0:
+            raise RuntimeError(f"mako_bsrv_handle_http failed rc={rc}")
+        return bytes(resp[:rc])
+
+    def stats(self) -> Dict[str, Any]:
+        srv_b = bytes(self.srv)
+        cli_b = bytes(self.cli)
+        syscfg_b = bytes(self.syscfg)
+        phase = struct.unpack_from("<Q", srv_b, BSRV_PHASE)[0]
+        http_reqs, admin_reqs, met_reqs, health_reqs, http_errs = struct.unpack_from(
+            "<5Q", srv_b, BSRV_HTTP_REQS
+        )
+        admin_port, metrics_port = struct.unpack_from("<2Q", cli_b, BCLI_ADMIN_PORT)
+        auth_ok, rotations = struct.unpack_from("<2Q", syscfg_b, BSYC_AUTH_OK)
+        return {
+            "cliParsedOk": self.cli_ok,
+            "cliAdminPort": int(admin_port),
+            "cliMetricsPort": int(metrics_port),
+            "servicePhase": int(phase),
+            "serviceReady": int(self.asm.lib.mako_bsrv_is_ready(self.srv)) == 1,
+            "httpReqs": int(http_reqs),
+            "adminReqs": int(admin_reqs),
+            "metricsReqs": int(met_reqs),
+            "healthReqs": int(health_reqs),
+            "httpErrors": int(http_errs),
+            "syscfgAuthOk": int(auth_ok) == 1,
+            "syscfgRotations": int(rotations),
+        }
+
+
 def _b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -759,6 +993,96 @@ def serve_rpc(
     return ThreadedHTTPServer((host, port), Handler)
 
 
+class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def serve_batcher_http(
+    host: str, port: int, service_http_fn, dev_handler_fn, post_admin_hook=None
+) -> ThreadedTCPServer:
+    """Raw HTTP/1.1 TCP server routing requests directly into pure-ASM mako_bsrv_handle_http."""
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            self.request.settimeout(5.0)
+            buf = bytearray()
+            while b"\r\n\r\n" not in buf and len(buf) < 8192:
+                chunk = self.request.recv(4096)
+                if not chunk:
+                    return
+                buf.extend(chunk)
+            hdr_end = buf.find(b"\r\n\r\n")
+            if hdr_end < 0:
+                return
+            hdr_text = bytes(buf[:hdr_end]).decode("latin-1", errors="replace")
+            content_len = 0
+            for line in hdr_text.split("\r\n")[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    if k.strip().lower() == "content-length":
+                        content_len = max(0, int(v.strip()))
+            total_need = hdr_end + 4 + content_len
+            while len(buf) < total_need:
+                chunk = self.request.recv(min(4096, total_need - len(buf)))
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            raw_http = bytes(buf[:total_need])
+            req_line = hdr_text.split("\r\n", 1)[0]
+            body = raw_http[hdr_end + 4 :]
+
+            # Intercept dev_* inspection/shutdown RPCs; route ALL standard HTTP/admin/metrics to ASM
+            if req_line.startswith("POST / ") and body:
+                try:
+                    jreq = json.loads(body.decode("utf-8"))
+                    method = str(jreq.get("method", ""))
+                    if method == "dev_shutdown":
+                        threading.Timer(0.05, lambda: os._exit(0)).start()
+                        out = json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": jreq.get("id", 1),
+                                "result": {"status": "stopping"},
+                            }
+                        ).encode("utf-8")
+                        self.request.sendall(
+                            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                            f"Content-Length: {len(out)}\r\nConnection: close\r\n\r\n".encode()
+                            + out
+                        )
+                        return
+                    if method.startswith("dev_"):
+                        try:
+                            res = dev_handler_fn(method, jreq.get("params", []))
+                            out = json.dumps(
+                                {"jsonrpc": "2.0", "id": jreq.get("id", 1), "result": res}
+                            ).encode("utf-8")
+                        except Exception as exc:
+                            out = json.dumps({
+                                "jsonrpc": "2.0",
+                                "id": jreq.get("id", 1),
+                                "error": {"code": -32000, "message": str(exc)},
+                            }).encode("utf-8")
+                        self.request.sendall(
+                            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                            f"Content-Length: {len(out)}\r\nConnection: close\r\n\r\n".encode()
+                            + out
+                        )
+                        return
+                except Exception:
+                    method = ""
+            else:
+                method = ""
+
+            resp_wire = service_http_fn(raw_http)
+            if post_admin_hook is not None and method.startswith("admin_"):
+                post_admin_hook(method, resp_wire)
+            self.request.sendall(resp_wire)
+
+    return ThreadedTCPServer((host, port), Handler)
+
+
 # ---------------------------------------------------------------------------
 # 1. L1 Dev Node (Chain ID 900, supports live L1 reorg simulation)
 # ---------------------------------------------------------------------------
@@ -775,6 +1099,7 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
     blobs: List[Dict[str, Any]] = []
     receipts: Dict[str, Dict[str, Any]] = {}
     reorg_epoch = 0
+    batcher_addr_hex = BATCHER_ADDR_HEX
 
     def tick_l1() -> None:
         while True:
@@ -788,7 +1113,7 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
     threading.Thread(target=tick_l1, daemon=True).start()
 
     def handle(method: str, params: list) -> Any:
-        nonlocal reorg_epoch, blobs
+        nonlocal reorg_epoch, blobs, batcher_addr_hex
         with lock:
             if method == "eth_chainId":
                 return hex(chain_id)
@@ -866,8 +1191,14 @@ def run_l1(asm: MakoAsm, genesis_path: Path, port: int) -> None:
                 call_obj = params[0] if params and isinstance(params[0], dict) else {}
                 data_hex = str(call_obj.get("data", "")).lower()
                 if data_hex.startswith("0xe81b2c6d"):
-                    return "0x" + ("00" * 12) + BATCHER_ADDR_HEX
+                    return "0x" + ("00" * 12) + batcher_addr_hex
                 return "0x" + ("00" * 32)
+            if method == "dev_setBatcherAddr":
+                addr = str(params[0]).lower().removeprefix("0x")
+                if len(addr) != 40:
+                    raise ValueError("expected 20-byte hex address")
+                batcher_addr_hex = addr
+                return {"batcherAddr": "0x" + batcher_addr_hex}
             if method == "dev_status":
                 return {
                     "service": "l1-node",
@@ -1084,10 +1415,23 @@ def run_batcher(
     driver = MakoBatcherDriver(asm)
     metrics = MakoBatcherMetrics(asm)
     metrics.set_balance(10_000_000_000)
-    batcher_cfg_ok = asm.validate_default_batcher_config()
     signer20 = bytes.fromhex(BATCHER_ADDR_HEX)
+    cli_argv = [
+        f"--l1-rpc-url={l1_url}",
+        "--admin-addr=127.0.0.1",
+        f"--sequencer-urls={seq_url}",
+        "--data-availability-type=blobs",
+        "--max-channel-duration=50",
+        "--sub-safety-margin=5",
+        f"--admin-port={port}",
+        "--metrics.enabled",
+        f"--metrics-port={port}",
+    ]
+    svc = MakoBatcherService(asm, driver, metrics, cli_argv, signer20)
+    batcher_cfg_ok = asm.validate_default_batcher_config() and svc.cli_ok
     syscfg_selector_hex = "0x" + asm.encode_batcher_hash_call().hex()
     flush_event = threading.Event()
+    submit_lock = threading.Lock()
     state = {
         "nextL2": 1,
         "submittedBlobs": 0,
@@ -1114,12 +1458,11 @@ def run_batcher(
                 l1_epoch = int(l1_resp["reorgEpoch"])
                 l1_num = int(rpc_call(l1_url, "eth_blockNumber", []), 0)
                 seq_num = int(rpc_call(seq_url, "eth_blockNumber", []), 0)
-                if not state["systemConfigAuthorized"]:
-                    bh_hex = rpc_call(l1_url, "eth_call", [{"data": syscfg_selector_hex}, "latest"])
-                    word32 = bytes.fromhex(str(bh_hex).removeprefix("0x"))
-                    auth_ok = asm.check_system_config_batcher(signer20, word32, l1_num) == 1
-                    with lock:
-                        state["systemConfigAuthorized"] = auth_ok
+                bh_hex = rpc_call(l1_url, "eth_call", [{"data": syscfg_selector_hex}, "latest"])
+                word32 = bytes.fromhex(str(bh_hex).removeprefix("0x"))
+                with lock:
+                    auth_ok = svc.apply_syscfg_word(word32, l1_num)
+                    state["systemConfigAuthorized"] = auth_ok
                 if l1_epoch != state["reorgEpoch"]:
                     surviving = l1_resp["blobs"]
                     new_safe = int(surviving[-1]["l2End"]) if surviving else 0
@@ -1140,7 +1483,7 @@ def run_batcher(
 
                 with lock:
                     driver.sync_heads(state["safeL2"], seq_num, l1_num)
-                    if driver.is_stopped():
+                    if driver.is_stopped() or not state["systemConfigAuthorized"]:
                         continue
                     nxt = state["nextL2"]
                     sub_idx = state["submittedBlobs"]
@@ -1163,61 +1506,66 @@ def run_batcher(
                 else:
                     blob = asm.pack_zlib_blob(chan_id, raw)
                 l2_end = int(batch[-1]["number"])
-                res = rpc_call(
-                    l1_url,
-                    "eth_sendBlobTransaction",
-                    [base64.b64encode(blob).decode("ascii"), l2_end],
-                )
-                tok = make_jwt(asm, jwt_secret)
-                rpc_call(
-                    engine_url,
-                    "engine_forkchoiceUpdatedV3",
-                    [{"safeBlockNumber": l2_end}],
-                    tok,
-                )
-                with lock:
-                    state["nextL2"] = l2_end + 1
-                    state["submittedBlobs"] += 1
-                    if codec_mode == 0:
-                        state["brotliBlobs"] += 1
-                        state["brotliHuffBlobs"] += 1
-                    elif codec_mode == 1:
-                        state["zlibBlobs"] += 1
-                        state["zlibDynBlobs"] += 1
-                    elif codec_mode == 2:
-                        state["brotliBlobs"] += 1
-                    else:
-                        state["zlibBlobs"] += 1
-                    reason = (
-                        BMET_REASON_FLUSH
-                        if state["pendingFlushMetric"]
-                        else BMET_REASON_SOFT_TARGET
+                with submit_lock:
+                    with lock:
+                        if driver.is_stopped() or not state["systemConfigAuthorized"]:
+                            continue
+                    res = rpc_call(
+                        l1_url,
+                        "eth_sendBlobTransaction",
+                        [base64.b64encode(blob).decode("ascii"), l2_end],
                     )
-                    state["pendingFlushMetric"] = False
-                    metrics.record_blob_batch(len(raw), len(batch), reason=reason)
-                    metrics.set_gauges(0, max(0, seq_num - l2_end), 0, 1)
-                    state["safeL2"] = l2_end
-                    state["lastTxHash"] = res["txHash"]
-                    driver.sync_heads(l2_end, max(seq_num, l2_end), l1_num)
+                    tok = make_jwt(asm, jwt_secret)
+                    rpc_call(
+                        engine_url,
+                        "engine_forkchoiceUpdatedV3",
+                        [{"safeBlockNumber": l2_end}],
+                        tok,
+                    )
+                    with lock:
+                        state["nextL2"] = l2_end + 1
+                        state["submittedBlobs"] += 1
+                        if codec_mode == 0:
+                            state["brotliBlobs"] += 1
+                            state["brotliHuffBlobs"] += 1
+                        elif codec_mode == 1:
+                            state["zlibBlobs"] += 1
+                            state["zlibDynBlobs"] += 1
+                        elif codec_mode == 2:
+                            state["brotliBlobs"] += 1
+                        else:
+                            state["zlibBlobs"] += 1
+                        reason = (
+                            BMET_REASON_FLUSH
+                            if state["pendingFlushMetric"]
+                            else BMET_REASON_SOFT_TARGET
+                        )
+                        state["pendingFlushMetric"] = False
+                        metrics.record_blob_batch(len(raw), len(batch), reason=reason)
+                        metrics.set_gauges(0, max(0, seq_num - l2_end), 0, 1)
+                        state["safeL2"] = l2_end
+                        state["lastTxHash"] = res["txHash"]
+                        driver.sync_heads(l2_end, max(seq_num, l2_end), l1_num)
             except Exception:
                 time.sleep(0.2)
 
     threading.Thread(target=loop, daemon=True).start()
 
-    def handle_raw(raw_req: bytes, req: Dict[str, Any]) -> Optional[bytes]:
-        method = str(req.get("method", ""))
-        if not method.startswith("admin_"):
-            return None
+    def handle_service_http(raw_http: bytes) -> bytes:
         with lock:
-            resp = driver.handle_admin_rpc(raw_req)
-            if method == "admin_flushBatcher" and b'"error"' not in resp:
+            return svc.handle_http_raw(raw_http)
+
+    def post_admin_hook(method: str, resp_wire: bytes) -> None:
+        with lock:
+            if method == "admin_flushBatcher" and b'"error"' not in resp_wire:
                 flush_event.set()
                 state["pendingFlushMetric"] = True
-            if method == "admin_stopBatcher" and b'"error"' not in resp:
-                metrics.record_reset(BMET_RESET_ADMIN_STOP)
-            return resp
+        if method == "admin_stopBatcher" and b'"error"' not in resp_wire:
+            with submit_lock:
+                with lock:
+                    metrics.record_reset(BMET_RESET_ADMIN_STOP)
 
-    def handle(method: str, params: list) -> Any:
+    def handle_dev(method: str, params: list) -> Any:
         with lock:
             if method == "dev_status":
                 return {
@@ -1225,18 +1573,12 @@ def run_batcher(
                     "stopped": driver.is_stopped(),
                     "daMode": driver.da_mode(),
                     **state,
+                    **svc.stats(),
                 }
             raise ValueError(f"unknown method {method}")
 
-    def handle_get(path: str) -> tuple[int, str, bytes]:
-        if path.split("?")[0] == "/metrics":
-            with lock:
-                body = metrics.export_prometheus()
-            return 200, "text/plain; version=0.0.4; charset=utf-8", body
-        return 404, "text/plain; charset=utf-8", b"not found\n"
-
-    serve_rpc(
-        "127.0.0.1", port, handle, raw_handler_fn=handle_raw, get_handler_fn=handle_get
+    serve_batcher_http(
+        "127.0.0.1", port, handle_service_http, handle_dev, post_admin_hook=post_admin_hook
     ).serve_forever()
 
 

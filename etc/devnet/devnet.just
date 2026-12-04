@@ -73,7 +73,7 @@ smoke:
       echo "devnet: not running — run 'just devnet up' first" >&2
       exit 1
     fi
-    just test mako_test_devnet
+    [ -x build/bin/mako-test ] && build/bin/mako-test mako_test_devnet || just test mako_test_devnet
     PYTHONDONTWRITEBYTECODE=1 python3 etc/devnet/smoke.py "$LIB"
 
 status:
