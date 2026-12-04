@@ -1162,10 +1162,12 @@ FN_END mako_ethrpc_handle_fee_history
  * ============================================================================ */
 
 /* 25. i64 mako_ethrpc_dispatch_ext(MakoEthRpcServer *srv, u64 mid, const u8 *params, u64 plen,
- *                                  MakoJsonWriter *out) -> MAKO_OK or err. Handles MID 17..24. */
+ *                                  MakoJsonWriter *out) -> MAKO_OK or err. Handles MID 17..28. */
 FN_BEGIN mako_ethrpc_dispatch_ext
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
+    cmp     x1, #ETH_MID_FEE_HISTORY
+    b.hi    .Ldx_ext2                       /* 25..28 */
     cmp     x1, #ETH_MID_NET_LISTENING
     b.ls    .Ldx_meta                       /* 17..20 */
     cmp     x1, #ETH_MID_GET_BLK_TXC_NUM
@@ -1202,6 +1204,9 @@ FN_BEGIN mako_ethrpc_dispatch_ext
     mov     x2, x3
     mov     x3, x4
     bl      SYM(mako_ethrpc_handle_get_blk_rcpts)
+    b       .Ldx_ret
+.Ldx_ext2:
+    bl      SYM(mako_ethrpc_dispatch_ext2)
 .Ldx_ret:
     ldp     x29, x30, [sp], #16
     ret

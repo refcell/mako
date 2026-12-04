@@ -101,6 +101,22 @@ SYM(mako_ethrpc_s_m_blk_rcpts):
 SYM(mako_ethrpc_s_m_fee_hist):
     .ascii "eth_feeHistory"
 
+.globl SYM(mako_ethrpc_s_m_web3_sha3)
+SYM(mako_ethrpc_s_m_web3_sha3):
+    .ascii "web3_sha3"
+
+.globl SYM(mako_ethrpc_s_m_net_peers)
+SYM(mako_ethrpc_s_m_net_peers):
+    .ascii "net_peerCount"
+
+.globl SYM(mako_ethrpc_s_m_get_logs)
+SYM(mako_ethrpc_s_m_get_logs):
+    .ascii "eth_getLogs"
+
+.globl SYM(mako_ethrpc_s_m_get_proof)
+SYM(mako_ethrpc_s_m_get_proof):
+    .ascii "eth_getProof"
+
 /* --- Block tags --- */
 .globl SYM(mako_ethrpc_s_latest)
 SYM(mako_ethrpc_s_latest):
@@ -370,3 +386,48 @@ SYM(mako_ethrpc_s_fh_reward):
 .globl SYM(mako_ethrpc_s_fh_end)
 SYM(mako_ethrpc_s_fh_end):
     .ascii "]}"
+
+/* --- eth_getLogs & EIP-1186 eth_getProof JSON keys --- */
+.globl SYM(mako_ethrpc_s_address)
+SYM(mako_ethrpc_s_address):
+    .ascii "address"
+
+.globl SYM(mako_ethrpc_s_topics)
+SYM(mako_ethrpc_s_topics):
+    .ascii "topics"
+
+.globl SYM(mako_ethrpc_s_log_index)
+SYM(mako_ethrpc_s_log_index):
+    .ascii "logIndex"
+
+.globl SYM(mako_ethrpc_s_removed)
+SYM(mako_ethrpc_s_removed):
+    .ascii "removed"
+
+.globl SYM(mako_ethrpc_s_acct_proof)
+SYM(mako_ethrpc_s_acct_proof):
+    .ascii "accountProof"
+
+.globl SYM(mako_ethrpc_s_balance)
+SYM(mako_ethrpc_s_balance):
+    .ascii "balance"
+
+.globl SYM(mako_ethrpc_s_code_hash)
+SYM(mako_ethrpc_s_code_hash):
+    .ascii "codeHash"
+
+.globl SYM(mako_ethrpc_s_stor_hash)
+SYM(mako_ethrpc_s_stor_hash):
+    .ascii "storageHash"
+
+.globl SYM(mako_ethrpc_s_stor_proof)
+SYM(mako_ethrpc_s_stor_proof):
+    .ascii "storageProof"
+
+.globl SYM(mako_ethrpc_s_key)
+SYM(mako_ethrpc_s_key):
+    .ascii "key"
+
+.globl SYM(mako_ethrpc_s_proof)
+SYM(mako_ethrpc_s_proof):
+    .ascii "proof"

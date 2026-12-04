@@ -982,9 +982,15 @@ def _call_handler(
         _chk(jw, bv64(_JW_SIZE), True)
         clobber_caller_saved(st, tag)
         rv = z3.BitVec(f"hdlr_{tag}", 64)
-        st.path_conds.append(
-            z3.Or(rv == _OK, rv == _RPC_ERR_INVP, rv == _ETH_ERR_REVERT, rv == _ERR_BOUNDS)
-        )
+        if target == "mako_ethrpc_dispatch_ext":
+            st.path_conds.append(z3.Or(
+                rv == _OK, rv == _RPC_ERR_INVP, rv == _RPC_ERR_INT,
+                rv == bv64(-32001), rv == bv64(-32005), rv == _ERR_BOUNDS,
+            ))
+        else:
+            st.path_conds.append(z3.Or(
+                rv == _OK, rv == _RPC_ERR_INVP, rv == _ETH_ERR_REVERT, rv == _ERR_BOUNDS,
+            ))
         st.regs[0] = rv
         return
 
@@ -1042,7 +1048,7 @@ def _call_handler(
         _chk(st.regs[0], st.regs[1], False)
         clobber_caller_saved(st, tag)
         rv = z3.BitVec(f"rtm_{tag}", 64)
-        st.path_conds.append(z3.ULE(rv, bv64(24)))
+        st.path_conds.append(z3.ULE(rv, bv64(28)))
         st.regs[0] = rv
         return
 
@@ -2353,7 +2359,10 @@ register_spec(ProofSpec(
         r.regs[0] == _OK,
         r.regs[0] == _RPC_ERR_MNF,
         r.regs[0] == _RPC_ERR_INVP,
+        r.regs[0] == _RPC_ERR_INT,
         r.regs[0] == _ETH_ERR_REVERT,
+        r.regs[0] == bv64(-32001),
+        r.regs[0] == bv64(-32005),
         r.regs[0] == _ERR_BOUNDS,
     ),
     call_handler=_call_handler,

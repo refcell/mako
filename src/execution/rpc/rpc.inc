@@ -11,6 +11,7 @@
 #include "../evm/evm_layout.inc"
 #include "../txpool/txpool.inc"
 #include "../node/evm_bridge.inc"
+#include "../trie/trie.inc"
 
 /* Ethereum JSON-RPC application error codes (EIP-1474). */
 #define ETH_ERR_EXEC_REVERT            -32000
@@ -42,7 +43,11 @@
 #define ETH_MID_GET_BLK_TXC_HASH       22
 #define ETH_MID_GET_BLK_RECEIPTS       23
 #define ETH_MID_FEE_HISTORY            24
-#define ETH_MID_MAX                    24
+#define ETH_MID_WEB3_SHA3              25
+#define ETH_MID_NET_PEER_COUNT         26
+#define ETH_MID_GET_LOGS               27
+#define ETH_MID_GET_PROOF              28
+#define ETH_MID_MAX                    28
 
 /* Block tag kinds (MakoEthBlockTag.kind). */
 #define ETH_BTAG_NUM                   0
@@ -121,6 +126,39 @@
 #define ETH_RPC_MAX_BATCH              64
 #define ETH_RPC_MAX_FEE_HISTORY        256
 #define ETH_RPC_MAX_REWARD_PCT         16
+#define ETH_RPC_MAX_LOG_RANGE          10000
+#define ETH_RPC_MAX_LOGS               256
+#define ETH_RPC_MAX_PROOF_KEYS         16
+#define ETH_RPC_MAX_PROOF_NODES        64
+
+/* MakoEthLogRec flags (ETH_LOG_FLAGS). */
+#define ETH_LOG_F_VALID                1
+#define ETH_LOG_F_REMOVED              2
+
+/* MakoEthLogRec: 272 bytes (16-byte aligned; embeds MakoLog at +0..175). */
+#define ETH_LOG_LOG                    0       /* MakoLog (176B) */
+#define ETH_LOG_BLK_HASH               176     /* B256 (32B) */
+#define ETH_LOG_TX_HASH                208     /* B256 (32B) */
+#define ETH_LOG_BLK_NUM                240     /* u64 */
+#define ETH_LOG_TX_INDEX               248     /* u64 */
+#define ETH_LOG_LOG_INDEX              256     /* u64 */
+#define ETH_LOG_FLAGS                  264     /* u64 (ETH_LOG_F_*) */
+#define ETH_LOG_SIZE                   272
+
+/* MakoEthRpcExt: 96 bytes (16-byte aligned; optional log/proof/peer state at ETHS_EXT). */
+#define ETHEXT_LOGS                    0       /* MakoEthLogRec * */
+#define ETHEXT_LOG_CAP                 8       /* u64 */
+#define ETHEXT_LOG_LEN                 16      /* u64 */
+#define ETHEXT_PEER_COUNT              24      /* u64 */
+#define ETHEXT_PROOF_SR                32      /* const MakoStateRootScratch * */
+#define ETHEXT_PROOF_NODES             40      /* Slice * */
+#define ETHEXT_PROOF_MAX_NODES         48      /* u64 */
+#define ETHEXT_PROOF_ARENA             56      /* u8 * */
+#define ETHEXT_PROOF_ARENA_CAP         64      /* u64 */
+#define ETHEXT_LOG_DATA                72      /* u8 * (optional log data arena) */
+#define ETHEXT_LOG_DATA_CAP            80      /* u64 */
+#define ETHEXT_LOG_DATA_USED           88      /* u64 */
+#define ETHEXT_SIZE                    96
 
 /* MakoEthRpcServer: 320 bytes (16-byte aligned; static-arena Ethereum JSON-RPC state). */
 #define ETHS_DB                        0       /* MakoStateDb * */
@@ -155,6 +193,7 @@
 #define ETHS_TX_ARENA_CAP              232     /* u64 */
 #define ETHS_TX_ARENA_USED             240     /* u64 */
 #define ETHS_FLAGS                     248     /* u64 */
+#define ETHS_EXT                       248     /* MakoEthRpcExt * (optional logs/proof/peers) */
 #define ETHS_WORK_TX                   256     /* MakoTx * (384B scratch) */
 #define ETHS_WORK_FRAME                264     /* EvmFrame * (304B scratch) */
 #define ETHS_WORK_ENV                  272     /* EvmEnv * (224B scratch) */

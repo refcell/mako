@@ -26,6 +26,9 @@ _RPC_ERR_PARSE = bv64(-32700)
 _RPC_ERR_INVR = bv64(-32600)
 _RPC_ERR_MNF = bv64(-32601)
 _RPC_ERR_INVP = bv64(-32602)
+_RPC_ERR_INT = bv64(-32603)
+_ETH_ERR_NF = bv64(-32001)
+_ETH_ERR_LIMIT = bv64(-32005)
 _ETH_ERR_REVERT = bv64(-32000)
 
 _ETHS_SIZE = 320
@@ -507,6 +510,19 @@ def _call_handler(
         clobber_caller_saved(st, tag)
         rv = z3.BitVec(f"hxh_{tag}", 64)
         st.path_conds.append(z3.Or(rv == _OK, rv == _RPC_ERR_INVP, rv == _ERR_BOUNDS))
+        st.regs[0] = rv
+        return
+
+    if target == "mako_ethrpc_dispatch_ext2":
+        _chk(st.regs[0], bv64(_ETHS_SIZE), False)
+        _chk(st.regs[2], st.regs[3], False)
+        _chk(st.regs[4], bv64(_JW_SIZE), True)
+        clobber_caller_saved(st, tag)
+        rv = z3.BitVec(f"dx2_{tag}", 64)
+        st.path_conds.append(z3.Or(
+            rv == _OK, rv == _RPC_ERR_INVP, rv == _RPC_ERR_INT,
+            rv == _ETH_ERR_NF, rv == _ETH_ERR_LIMIT, rv == _ERR_BOUNDS,
+        ))
         st.regs[0] = rv
         return
 
@@ -1204,7 +1220,7 @@ def _setup_dispatch_ext(st: SymState) -> None:
     st.regs[4] = bv64(_A_OUT)
     st.path_conds.extend([
         z3.UGE(st.regs[1], bv64(17)),
-        z3.ULE(st.regs[1], bv64(24)),
+        z3.ULE(st.regs[1], bv64(28)),
         z3.ULE(st.regs[3], bv64(4096)),
     ])
     st.regions.extend([
@@ -1218,7 +1234,8 @@ register_spec(ProofSpec(
     name="mako_ethrpc_dispatch_ext",
     setup=_setup_dispatch_ext,
     postcond=lambda e, r: z3.Or(
-        r.regs[0] == _OK, r.regs[0] == _RPC_ERR_INVP, r.regs[0] == _ERR_BOUNDS
+        r.regs[0] == _OK, r.regs[0] == _RPC_ERR_INVP, r.regs[0] == _RPC_ERR_INT,
+        r.regs[0] == _ETH_ERR_NF, r.regs[0] == _ETH_ERR_LIMIT, r.regs[0] == _ERR_BOUNDS,
     ),
     call_handler=_call_handler,
 ))

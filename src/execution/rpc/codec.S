@@ -241,7 +241,7 @@ FN_BEGIN mako_ethrpc_route_exec
     ret
 FN_END mako_ethrpc_route_exec
 
-/* 4. u64 mako_ethrpc_route_method(const u8 *name, u64 len) -> ETH_MID_* (1..24) or 0. */
+/* 4. u64 mako_ethrpc_route_method(const u8 *name, u64 len) -> ETH_MID_* (1..28) or 0. */
 FN_BEGIN mako_ethrpc_route_method
     stp     x29, x30, [sp, #-32]!
     mov     x29, sp
@@ -257,6 +257,10 @@ FN_BEGIN mako_ethrpc_route_method
     mov     x0, x19
     mov     x1, x20
     bl      SYM(mako_ethrpc_route_ext)
+    cbnz    x0, .Lrm_ret
+    mov     x0, x19
+    mov     x1, x20
+    bl      SYM(mako_ethrpc_route_ext2)
 .Lrm_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
