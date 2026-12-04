@@ -855,4 +855,67 @@
 #define OPRPC_EXT_NODE                           56
 #define OPRPC_EXT_SIZE                           64
 
+/* Sequencer Conductor, Recovery-Mode, & PayloadSealer state machine (base-ref parity). */
+#define MAKO_SEAL_IDLE                           0
+#define MAKO_SEAL_SEALED                         1
+#define MAKO_SEAL_COMMITTED                      2
+#define MAKO_SEAL_GOSSIPED                       3
+#define MAKO_SEAL_PRIVATE                        4
+
+#define MAKO_SEAL_OUT_IDLE                       0
+#define MAKO_SEAL_OUT_PENDING                    1
+#define MAKO_SEAL_OUT_INSERTED                   2
+#define MAKO_SEAL_OUT_RETRY                      3
+
+#define MAKO_COND_ROLE_FOLLOWER                  0
+#define MAKO_COND_ROLE_LEADER                    1
+#define MAKO_COND_ROLE_DEGRADED                  2
+
+#define MAKO_COND_OK                             0
+#define MAKO_COND_ERR_NOT_LEADER                 1
+#define MAKO_COND_ERR_INACTIVE                   2
+#define MAKO_COND_ERR_RPC                        3
+#define MAKO_COND_ERR_REJECTED                   4
+
+/* CondState (192 bytes, 8-byte aligned; static HA conductor + sealer + recovery counters). */
+#define COND_ENABLED                             0
+#define COND_ACTIVE                              8
+#define COND_IS_LEADER                           16
+#define COND_LEADER_OVERRIDDEN                   24
+#define COND_BINARY_COMMIT                       32
+#define COND_TERM                                40
+#define COND_LAST_HEARTBEAT_NS                   48
+#define COND_LEASE_TIMEOUT_NS                    56
+#define COND_COMMITS_OK                          64
+#define COND_COMMITS_ERR                         72
+#define COND_FAILOVERS                           80
+#define COND_RECOVERY_BLOCKS                     88
+#define COND_DRIFT_EMPTY_BLOCKS                  96
+#define COND_UPGRADE_EMPTY_BLOCKS                104
+#define COND_SEAL_STATE                          112
+#define COND_SEAL_PRIVATE                        120
+#define COND_SEAL_BLK_NUM                        128
+#define COND_SEAL_BLK_HASH                       136
+#define COND_SEAL_RETRIES                        168
+#define COND_PENDING_STOP                        176
+#define COND_LAST_ERR                            184
+#define COND_SIZE                                192
+
+/* Multi-node consensus DST 88-byte wire packet (fits MakoSimWorld SIM_MAX_PAYLOAD = 88). */
+#define MAKO_CDST_KIND_UNSAFE_BLK                1
+#define MAKO_CDST_KIND_L1_SAFE                   2
+#define MAKO_CDST_KIND_HEARTBEAT                 3
+#define MAKO_CDST_MAX_DRAIN                      64
+#define MAKO_CDST_SIM_MAX_NODES                  8
+
+#define CDST_PKT_KIND                            0
+#define CDST_PKT_TERM                            8
+#define CDST_PKT_BLK_NUM                         16
+#define CDST_PKT_TIMESTAMP                       24
+#define CDST_PKT_L1_NUM                          32
+#define CDST_PKT_BLK_HASH                        40
+#define CDST_PKT_PARENT_LO                       72
+#define CDST_PKT_L1_HASH_LO                      80
+#define CDST_PKT_SIZE                            88
+
 #endif /* MAKO_CONSENSUS_INC */
