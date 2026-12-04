@@ -177,29 +177,26 @@ FN_BEGIN mako_bn254_fp_neg
 FN_END mako_bn254_fp_neg
 
 /* void mako_bn254_fp_mul(U256 *dst, const U256 *a, const U256 *b).
- * 4-limb CIOS Montgomery multiplication: a * b * R^(-1) mod p. Alias-safe. */
+ * 0-frame tail-call to 4-limb SOS Montgomery product a * b * R^(-1) mod p. Alias-safe. */
 FN_BEGIN mako_bn254_fp_mul
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
     ADR_PAGE(x3, SYM(mako_bn254_p))
     ADD_PAGEOFF(x3, SYM(mako_bn254_p))
     movz    x4, #0x6389
     movk    x4, #0xe486, lsl #16
     movk    x4, #0x0782, lsl #32
     movk    x4, #0x87d2, lsl #48       /* BN254_N0INV = 0x87d20782e4866389 */
-    bl      SYM(mako_mont4_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_mont4_mul)
 FN_END mako_bn254_fp_mul
 
-/* void mako_bn254_fp_sqr(U256 *dst, const U256 *a). Montgomery squaring. */
+/* void mako_bn254_fp_sqr(U256 *dst, const U256 *a). 0-frame symmetric Montgomery squaring. */
 FN_BEGIN mako_bn254_fp_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_bn254_fp_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    ADR_PAGE(x2, SYM(mako_bn254_p))
+    ADD_PAGEOFF(x2, SYM(mako_bn254_p))
+    movz    x3, #0x6389
+    movk    x3, #0xe486, lsl #16
+    movk    x3, #0x0782, lsl #32
+    movk    x3, #0x87d2, lsl #48       /* BN254_N0INV = 0x87d20782e4866389 */
+    b       SYM(mako_mont4_sqr)
 FN_END mako_bn254_fp_sqr
 
 /* void mako_bn254_fp_to_mont(U256 *dst, const U256 *a). Computes a * R mod p. */

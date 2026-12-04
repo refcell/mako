@@ -112,6 +112,17 @@ def _bn_fp_handler(
         )
         clobber_caller_saved(st, f"bn_mm_{st.steps}")
         return
+    if target == "mako_mont4_sqr":
+        dp, ap, mp, n0 = (st.regs[i] for i in range(4))
+        check_mem_access(st, dp, 32, True, obligations, f"bn_msd_0x{st.pc:x}")
+        check_mem_access(st, ap, 32, False, obligations, f"bn_msa_0x{st.pc:x}")
+        check_mem_access(st, mp, 32, False, obligations, f"bn_msm_0x{st.pc:x}")
+        ok = z3.And(n0 == bv64(BN254_N0INV), load_le(st.mem, mp, 32) == P_BV256)
+        obligations.append((f"bn_ms_p_0x{st.pc:x}", z3.Implies(pcond, ok)))
+        av = load_le(st.mem, ap, 32)
+        st.mem = _store_ov(st.mem, dp, _UF_MONT4(av, av), 32)
+        clobber_caller_saved(st, f"bn_ms_{st.steps}")
+        return
     if target in ("mako_bn254_fp_add", "mako_bn254_fp_sub", "mako_bn254_fp_mul"):
         dp, ap, bp = st.regs[0], st.regs[1], st.regs[2]
         check_mem_access(st, dp, 32, True, obligations, f"bn_b3d_0x{st.pc:x}")
@@ -348,7 +359,7 @@ register_spec(ProofSpec(
     name="mako_bn254_fp_sqr",
     setup=_setup_fp2,
     call_handler=_bn_fp_handler,
-    postcond=lambda e, r: load_le(r.mem, e.regs[0], 32) == _UF_FP_MUL(
+    postcond=lambda e, r: load_le(r.mem, e.regs[0], 32) == _UF_MONT4(
         load_le(e.mem, e.regs[1], 32), load_le(e.mem, e.regs[1], 32)
     ),
 ))

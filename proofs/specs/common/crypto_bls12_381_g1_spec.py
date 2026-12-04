@@ -82,6 +82,16 @@ def _bls_handler(
         check_mem_access(st, st.regs[3], 48, False, obligations, f"blmmm_0x{st.pc:x}")
         clobber_caller_saved(st, f"blmm_{st.steps}")
         return
+    if target == "mako_mont6_sqr":
+        obligations.append((
+            f"blms_0x{st.pc:x}",
+            z3.Implies(pcond, st.regs[3] == bv64(BLS_N0INV)),
+        ))
+        check_mem_access(st, st.regs[0], 48, True, obligations, f"blmsd_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 48, False, obligations, f"blmsa_0x{st.pc:x}")
+        check_mem_access(st, st.regs[2], 48, False, obligations, f"blmsm_0x{st.pc:x}")
+        clobber_caller_saved(st, f"blms_{st.steps}")
+        return
     if target == "mako_bigint_sub":
         obligations.append((f"blbs_n_0x{st.pc:x}", z3.Implies(pcond, st.regs[3] == bv64(6))))
         check_mem_access(st, st.regs[0], 48, True, obligations, f"blbsd_0x{st.pc:x}")

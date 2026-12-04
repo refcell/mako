@@ -189,26 +189,20 @@ FN_BEGIN mako_p256_fp_sub
 FN_END mako_p256_fp_sub
 
 /* void mako_p256_fp_mul(U256 *dst, const U256 *a, const U256 *b).
- * 4-limb CIOS Montgomery product a * b * R^(-1) mod p (n0inv = 1). Alias-safe. */
+ * 0-frame tail-call to 4-limb SOS Montgomery product a * b * R^(-1) mod p (n0inv = 1). */
 FN_BEGIN mako_p256_fp_mul
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
     ADR_PAGE(x3, SYM(mako_p256_p))
     ADD_PAGEOFF(x3, SYM(mako_p256_p))
     mov     x4, #1                         /* -p^(-1) mod 2^64 = 1 */
-    bl      SYM(mako_mont4_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_mont4_mul)
 FN_END mako_p256_fp_mul
 
-/* void mako_p256_fp_sqr(U256 *dst, const U256 *a). Montgomery squaring mod p. */
+/* void mako_p256_fp_sqr(U256 *dst, const U256 *a). 0-frame symmetric Montgomery squaring mod p. */
 FN_BEGIN mako_p256_fp_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_p256_fp_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    ADR_PAGE(x2, SYM(mako_p256_p))
+    ADD_PAGEOFF(x2, SYM(mako_p256_p))
+    mov     x3, #1                         /* -p^(-1) mod 2^64 = 1 */
+    b       SYM(mako_mont4_sqr)
 FN_END mako_p256_fp_sqr
 
 /* void mako_p256_fp_to_mont(U256 *dst, const U256 *a). Computes a * R mod p. */
@@ -361,20 +355,27 @@ FN_BEGIN mako_p256_fn_reduce
 FN_END mako_p256_fn_reduce
 
 /* void mako_p256_fn_mul(U256 *dst, const U256 *a, const U256 *b).
- * 4-limb CIOS Montgomery product a * b * R^(-1) mod n. Alias-safe. */
+ * 0-frame tail-call to 4-limb SOS Montgomery product a * b * R^(-1) mod n. Alias-safe. */
 FN_BEGIN mako_p256_fn_mul
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
     ADR_PAGE(x3, SYM(mako_p256_n))
     ADD_PAGEOFF(x3, SYM(mako_p256_n))
     movz    x4, #0xbc4f
     movk    x4, #0xee00, lsl #16
     movk    x4, #0xc8aa, lsl #32
     movk    x4, #0xccd1, lsl #48           /* P256_N_N0INV = 0xccd1c8aaee00bc4f */
-    bl      SYM(mako_mont4_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_mont4_mul)
 FN_END mako_p256_fn_mul
+
+/* void mako_p256_fn_sqr(U256 *dst, const U256 *a). 0-frame symmetric Montgomery squaring mod n. */
+FN_BEGIN mako_p256_fn_sqr
+    ADR_PAGE(x2, SYM(mako_p256_n))
+    ADD_PAGEOFF(x2, SYM(mako_p256_n))
+    movz    x3, #0xbc4f
+    movk    x3, #0xee00, lsl #16
+    movk    x3, #0xc8aa, lsl #32
+    movk    x3, #0xccd1, lsl #48           /* P256_N_N0INV = 0xccd1c8aaee00bc4f */
+    b       SYM(mako_mont4_sqr)
+FN_END mako_p256_fn_sqr
 
 /* void mako_p256_fn_inv(U256 *dst, const U256 *a).
  * Constant-time Montgomery Fermat inversion a^(n-2) mod n. Alias-safe. */
@@ -404,8 +405,7 @@ FN_BEGIN mako_p256_fn_inv
     sub     x21, x21, #1
     add     x0, sp, #80
     add     x1, sp, #80
-    add     x2, sp, #80
-    bl      SYM(mako_p256_fn_mul)
+    bl      SYM(mako_p256_fn_sqr)
     add     x0, sp, #112
     add     x1, sp, #80
     add     x2, sp, #48

@@ -131,6 +131,20 @@ def _p256_field_handler(
         st.mem = _store_ov(st.mem, dp, res, 32)
         clobber_caller_saved(st, f"p2_mm_{st.steps}")
         return
+    if target == "mako_mont4_sqr":
+        dp, ap, mp, n0 = (st.regs[i] for i in range(4))
+        check_mem_access(st, dp, 32, True, obligations, f"p2_msd_0x{st.pc:x}")
+        check_mem_access(st, ap, 32, False, obligations, f"p2_msa_0x{st.pc:x}")
+        check_mem_access(st, mp, 32, False, obligations, f"p2_msm_0x{st.pc:x}")
+        mv = load_le(st.mem, mp, 32)
+        is_p = z3.And(n0 == bv64(P256_P_N0INV), mv == P_BV256)
+        is_n = z3.And(n0 == bv64(P256_N_N0INV), mv == N_BV256)
+        obligations.append((f"p2_ms_p_0x{st.pc:x}", z3.Implies(pcond, z3.Or(is_p, is_n))))
+        av = load_le(st.mem, ap, 32)
+        res = z3.If(mv == P_BV256, _UF_PMONT(av, av), _UF_NMONT(av, av))
+        st.mem = _store_ov(st.mem, dp, res, 32)
+        clobber_caller_saved(st, f"p2_ms_{st.steps}")
+        return
     if target in ("mako_p256_fp_add", "mako_p256_fp_sub", "mako_p256_fp_mul", "mako_p256_fn_mul"):
         dp, ap, bp = st.regs[0], st.regs[1], st.regs[2]
         check_mem_access(st, dp, 32, True, obligations, f"p2_b3d_0x{st.pc:x}")
@@ -187,6 +201,7 @@ def _p256_flow_handler(
 ) -> None:
     if target in (
         "mako_p256_fp_sqr",
+        "mako_p256_fn_sqr",
         "mako_p256_fp_inv",
         "mako_p256_fp_to_mont",
         "mako_p256_fp_from_mont",
@@ -392,7 +407,7 @@ register_spec(ProofSpec(
     precond=_pre_u2,
     call_handler=_p256_field_handler,
     postcond=lambda e, st: load_u256_le(st.mem, e.regs[0])
-    == _UF_FP_MUL(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[1])),
+    == _UF_PMONT(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[1])),
 ))
 
 register_spec(ProofSpec(
@@ -502,6 +517,16 @@ register_spec(ProofSpec(
     call_handler=_p256_field_handler,
     postcond=lambda e, st: load_u256_le(st.mem, e.regs[0])
     == _UF_NMONT(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[2])),
+))
+
+register_spec(ProofSpec(
+    name="mako_p256_fn_sqr",
+    stack_limit=128,
+    setup=_setup_u2,
+    precond=_pre_u2,
+    call_handler=_p256_field_handler,
+    postcond=lambda e, st: load_u256_le(st.mem, e.regs[0])
+    == _UF_NMONT(load_u256_le(e.mem, e.regs[1]), load_u256_le(e.mem, e.regs[1])),
 ))
 
 register_spec(_make_inv_spec("mako_p256_fn_inv", ".Lp256_fninv_loop", "mako_p256_nm2"))

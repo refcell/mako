@@ -90,6 +90,40 @@ L_check_mont6_pair:
     bl      SYM(mako_bls_fp_eq)
     cmp     x0, #1
     b.ne    .Lcm6_fail
+    /* Differential + aliasing check for mako_mont6_sqr(dst, a, m, n0inv) vs mako_mont_mul(a, a) */
+    add     x0, sp, #96
+    mov     x1, x19
+    mov     x2, x19
+    mov     x3, x21
+    mov     x4, #6
+    mov     x5, x22
+    bl      SYM(mako_mont_mul)
+    add     x0, sp, #48
+    mov     x1, x19
+    mov     x2, x21
+    mov     x3, x22
+    bl      SYM(mako_mont6_sqr)
+    add     x0, sp, #48
+    add     x1, sp, #96
+    bl      SYM(mako_bls_fp_eq)
+    cmp     x0, #1
+    b.ne    .Lcm6_fail
+    ldp     x0, x1, [x19, #0]
+    ldp     x2, x3, [x19, #16]
+    ldp     x4, x5, [x19, #32]
+    stp     x0, x1, [sp, #144]
+    stp     x2, x3, [sp, #160]
+    stp     x4, x5, [sp, #176]
+    add     x0, sp, #144
+    add     x1, sp, #144
+    mov     x2, x21
+    mov     x3, x22
+    bl      SYM(mako_mont6_sqr)
+    add     x0, sp, #144
+    add     x1, sp, #96
+    bl      SYM(mako_bls_fp_eq)
+    cmp     x0, #1
+    b.ne    .Lcm6_fail
 
     mov     x0, #0
     b       .Lcm6_done

@@ -74,6 +74,38 @@ L_check_mont4_pair:
     bl      SYM(mako_u256_eq)
     cmp     x0, #1
     b.ne    .Lcm4_fail
+    /* Differential + aliasing check for mako_mont4_sqr(dst, a, m, n0inv) vs mako_mont_mul(a, a) */
+    add     x0, sp, #80
+    mov     x1, x19
+    mov     x2, x19
+    mov     x3, x21
+    mov     x4, #4
+    mov     x5, x22
+    bl      SYM(mako_mont_mul)
+    add     x0, sp, #48
+    mov     x1, x19
+    mov     x2, x21
+    mov     x3, x22
+    bl      SYM(mako_mont4_sqr)
+    add     x0, sp, #48
+    add     x1, sp, #80
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lcm4_fail
+    ldp     x0, x1, [x19, #0]
+    ldp     x2, x3, [x19, #16]
+    stp     x0, x1, [sp, #112]
+    stp     x2, x3, [sp, #128]
+    add     x0, sp, #112
+    add     x1, sp, #112
+    mov     x2, x21
+    mov     x3, x22
+    bl      SYM(mako_mont4_sqr)
+    add     x0, sp, #112
+    add     x1, sp, #80
+    bl      SYM(mako_u256_eq)
+    cmp     x0, #1
+    b.ne    .Lcm4_fail
 
     mov     x0, #0
     b       .Lcm4_done

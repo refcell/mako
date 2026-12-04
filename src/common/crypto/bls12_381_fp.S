@@ -255,28 +255,26 @@ FN_BEGIN mako_bls_fp_neg
     ret
 FN_END mako_bls_fp_neg
 
-/* void mako_bls_fp_mul(u64 dst[6], const u64 a[6], const u64 b[6]). 6-limb CIOS Montgomery. */
+/* void mako_bls_fp_mul(u64 dst[6], const u64 a[6], const u64 b[6]). 0-frame tail-call. */
 FN_BEGIN mako_bls_fp_mul
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
     ADR_PAGE(x3, SYM(mako_bls_p))
     ADD_PAGEOFF(x3, SYM(mako_bls_p))
     movz    x4, #0xfffd
     movk    x4, #0xfffc, lsl #16
     movk    x4, #0xfffc, lsl #32
     movk    x4, #0x89f3, lsl #48       /* BLS_N0INV = 0x89f3fffcfffcfffd */
-    bl      SYM(mako_mont6_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_mont6_mul)
 FN_END mako_bls_fp_mul
 
+/* void mako_bls_fp_sqr(u64 dst[6], const u64 a[6]). 0-frame symmetric Montgomery squaring. */
 FN_BEGIN mako_bls_fp_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_bls_fp_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    ADR_PAGE(x2, SYM(mako_bls_p))
+    ADD_PAGEOFF(x2, SYM(mako_bls_p))
+    movz    x3, #0xfffd
+    movk    x3, #0xfffc, lsl #16
+    movk    x3, #0xfffc, lsl #32
+    movk    x3, #0x89f3, lsl #48       /* BLS_N0INV = 0x89f3fffcfffcfffd */
+    b       SYM(mako_mont6_sqr)
 FN_END mako_bls_fp_sqr
 
 FN_BEGIN mako_bls_fp_to_mont
