@@ -163,4 +163,52 @@
 #define DATT_TEE_RETRIES        48
 #define DATT_FLAGS              56
 
+/* Challenger proof adapter, dispute submitter, and batch bond-claim planner
+ * (base-proof-challenge proof_adapter.rs / submitter.rs / bond.rs parity). */
+#define CADP_PROOF_TEE          0
+#define CADP_PROOF_ZK_PLONK     1
+#define CADP_PROOF_ZK_COMP      2
+
+#define CADP_ADDR_STRIDE        32      /* 1 << 5: 20B address + 12B pad */
+#define CADP_ADDR_MAX           16
+#define CADP_BOND_MAX_BATCH     64
+
+/* IAggregateVerifier 0-arg ABI selectors (verified via mako_keccak256). */
+#define CADP_SEL_RESOLVE        0x2810e1d6  /* resolve() */
+#define CADP_SEL_CLAIM_CREDIT   0x1333db2e  /* claimCredit() */
+
+/* MakoBondGameState (128 bytes = 1 << 7): on-chain game snapshot for BondManager.
+ *  [0..19]    game_addr[20]
+ *  [24..31]   game_index (u64)
+ *  [32..51]   bond_recipient[20]
+ *  [56..63]   resolved_at (u64; 0 = unresolved)
+ *  [64..83]   zk_prover[20] (zero if none)
+ *  [88..95]   game_over (u64: 0|1)
+ *  [96..103]  bond_unlocked (u64: 0|1)
+ *  [104..111] bond_claimed (u64: 0|1)
+ *  [112..119] unlock_ts (u64; DelayedWETH unlock timestamp)
+ *  [120..127] bond_wei (u64; escrowed credit in wei) */
+#define BGAM_SIZE               128
+#define BGAM_GAME_ADDR          0
+#define BGAM_GAME_INDEX         24
+#define BGAM_BOND_RECIPIENT     32
+#define BGAM_RESOLVED_AT        56
+#define BGAM_ZK_PROVER          64
+#define BGAM_GAME_OVER          88
+#define BGAM_BOND_UNLOCKED      96
+#define BGAM_BOND_CLAIMED       104
+#define BGAM_UNLOCK_TS          112
+#define BGAM_BOND_WEI           120
+
+/* MakoBondPlanItem (64 bytes = 1 << 6): one planned bond-claim tx.
+ *  [0..19]   game_addr[20]
+ *  [24..31]  game_index (u64)
+ *  [32..51]  recipient[20]
+ *  [56..63]  action (u64: BCLAIM_RESOLVE..BCLAIM_WITHDRAW) */
+#define BPLN_SIZE               64
+#define BPLN_GAME_ADDR          0
+#define BPLN_GAME_INDEX         24
+#define BPLN_RECIPIENT          32
+#define BPLN_ACTION             56
+
 #endif /* MAKO_PROOF_CHALLENGER_DEFS_INC */
