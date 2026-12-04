@@ -1225,4 +1225,118 @@
 #define SDRV_LAST_TICK_NS                        216
 #define SDRV_SIZE                                224
 
+/* Consensus Node CLI Configuration (MakoConsCfg: 320 bytes, 16-byte aligned). */
+#define MAKO_NODE_MODE_FOLLOW                    2
+#define MAKO_CNCFG_MAX_ARGC                       64
+#define MAKO_CNCFG_MAX_SHADOW_BLOCKS              1000
+
+#define MAKO_CNCFG_F_L1_TRUST_RPC                 1
+#define MAKO_CNCFG_F_L2_TRUST_RPC                 2
+#define MAKO_CNCFG_F_RPC_DISABLED                 4
+#define MAKO_CNCFG_F_RPC_ADMIN                    8
+#define MAKO_CNCFG_F_RPC_WS                       16
+#define MAKO_CNCFG_F_RPC_DEV                      32
+#define MAKO_CNCFG_F_P2P_NO_DISC                  64
+#define MAKO_CNCFG_F_SEQ_STOPPED                  128
+#define MAKO_CNCFG_F_SEQ_RECOVER                  256
+#define MAKO_CNCFG_F_SEQ_ISOLATED                 512
+#define MAKO_CNCFG_F_COND_ENABLED                 1024
+#define MAKO_CNCFG_F_COND_BINARY                  2048
+#define MAKO_CNCFG_F_SIGNER_LOCAL                 4096
+#define MAKO_CNCFG_F_SIGNER_REMOTE                8192
+#define MAKO_CNCFG_F_SIGNER_TLS_CERT              16384
+#define MAKO_CNCFG_F_SIGNER_TLS_KEY               32768
+#define MAKO_CNCFG_F_HAS_JWT_HEX                  65536
+#define MAKO_CNCFG_F_HAS_JWT_PATH                 131072
+#define MAKO_CNCFG_F_HAS_SAFEDB                   262144
+#define MAKO_CNCFG_F_HAS_FOLLOW_SRC               524288
+#define MAKO_CNCFG_F_HAS_SIGNER_ADDR              1048576
+#define MAKO_CNCFG_F_HAS_SEQ_KEY_PATH             2097152
+
+#define CNCFG_CHAIN_ID                            0
+#define CNCFG_MODE                                8
+#define CNCFG_FLAGS                               16
+#define CNCFG_L1_RPC_TIMEOUT_MS                   24
+#define CNCFG_L1_VERIFIER_CONFS                   32
+#define CNCFG_L1_SLOT_OVERRIDE                    40
+#define CNCFG_L2_ENGINE_TIMEOUT_MS                48
+#define CNCFG_RPC_PORT                            56
+#define CNCFG_RPC_TIMEOUT_S                       64
+#define CNCFG_RPC_MAX_CONC                        72
+#define CNCFG_P2P_TCP_PORT                        80
+#define CNCFG_P2P_UDP_PORT                        88
+#define CNCFG_P2P_PEERS_HI                        96
+#define CNCFG_P2P_MESH_D                          104
+#define CNCFG_SEQ_L1_CONFS                        112
+#define CNCFG_SEQ_L1_TIMEOUT_MS                   120
+#define CNCFG_SEQ_SHADOW_BLOCKS                   128
+#define CNCFG_COND_TIMEOUT_S                      136
+#define CNCFG_FOLLOW_INSERT_DELAY_MS              144
+#define CNCFG_FOLLOW_PROOF_GATE_MAX               152
+#define CNCFG_JWT_SECRET                          160
+#define CNCFG_SIGNER_KEY                          192
+#define CNCFG_SIGNER_ADDR                         224
+#define CNCFG_METRICS_PORT                        248
+#define CNCFG_L1_URL_PTR                          256
+#define CNCFG_L1_URL_LEN                          264
+#define CNCFG_L2_URL_PTR                          272
+#define CNCFG_L2_URL_LEN                          280
+#define CNCFG_BEACON_URL_PTR                      288
+#define CNCFG_BEACON_URL_LEN                      296
+#define CNCFG_FOLLOW_URL_PTR                      304
+#define CNCFG_FOLLOW_URL_LEN                      312
+#define CNCFG_SIZE                                320
+
+/* Local / Remote Block Signer (MakoBlockSigner: 160 bytes, 16-byte aligned). */
+#define MAKO_BSIG_NONE                           0
+#define MAKO_BSIG_LOCAL                          1
+#define MAKO_BSIG_REMOTE                         2
+
+#define BSIG_KIND                                0
+#define BSIG_CHAIN_ID                            8
+#define BSIG_ADDR                                16
+#define BSIG_PRIV32                              40
+#define BSIG_IO                                  72
+#define BSIG_HANDLE                              80
+#define BSIG_HOST_PTR                            88
+#define BSIG_HOST_LEN                            96
+#define BSIG_TX_BUF                              104
+#define BSIG_TX_CAP                              112
+#define BSIG_RX_BUF                              120
+#define BSIG_RX_CAP                              128
+#define BSIG_NEXT_ID                             136
+#define BSIG_SIGNED_CNT                          144
+#define BSIG_ERR_CNT                             152
+#define BSIG_SIZE                                160
+
+/* Dual-EL FollowNode Sync Controller (MakoFollowNode: 2192 bytes, 16-byte aligned). */
+#define MAKO_FLWN_PREF_CAP                       16
+#define MAKO_FLWN_OUT_IDLE                       0
+#define MAKO_FLWN_OUT_INSERTED                   1
+#define MAKO_FLWN_OUT_WAIT_GATE                  2
+#define MAKO_FLWN_OUT_WAIT_DELAY                 3
+#define MAKO_FLWN_OUT_CANCELLED                  4
+
+#define FLWN_ENG                                 0
+#define FLWN_L1C                                 8
+#define FLWN_L2C                                 16
+#define FLWN_IO                                  24
+#define FLWN_NEXT_BLOCK                          32
+#define FLWN_PROOF_GATE_EN                       40
+#define FLWN_PROOF_MAX_AHEAD                     48
+#define FLWN_PROOF_CAP                           56
+#define FLWN_INSERT_DELAY_NS                     64
+#define FLWN_NEXT_INSERT_NS                      72
+#define FLWN_LAST_SAFETY_NS                      80
+#define FLWN_CANCELLED                           88
+#define FLWN_INSERTED_CNT                        96
+#define FLWN_SAFE_PROMO_CNT                      104
+#define FLWN_FIN_PROMO_CNT                       112
+#define FLWN_L1_MISMATCH_CNT                     120
+#define FLWN_PREF_HEAD                           128
+#define FLWN_PREF_COUNT                          136
+#define FLWN_PREF_RING                           144
+#define FLWN_SIZE                                2192
+
+
 #endif /* MAKO_CONSENSUS_INC */
