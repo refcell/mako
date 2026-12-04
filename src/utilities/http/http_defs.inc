@@ -131,4 +131,39 @@
 #define AUTH_SLOT_SIZE        40
 #define AUTH_KR_SIZE          656
 
+/* HTTP/1.1 keep-alive connection pool constants & structs (MakoHttpPool). */
+#define HTTP_POOL_SLOTS       16
+#define HTTP_POOL_MAX_TTL_NS  86400000000000 /* 24 hours */
+#define HTTP_SLOT_EMPTY       0
+#define HTTP_SLOT_IDLE        1
+#define HTTP_SLOT_IN_USE      2
+
+#define HTTP_CONN_UNSPEC      0
+#define HTTP_CONN_CLOSE       1
+#define HTTP_CONN_KEEP_ALIVE  2
+
+#define HTTP_KA_CLOSE         0
+#define HTTP_KA_KEEP_ALIVE    1
+
+/* MakoHttpPoolSlot: 48 bytes. */
+#define HTTP_PS_STATE         0
+#define HTTP_PS_HOST_KEY      8
+#define HTTP_PS_FD            16
+#define HTTP_PS_LAST_USED_NS  24
+#define HTTP_PS_REQ_COUNT     32
+#define HTTP_PS_GEN           40
+#define HTTP_PS_SIZE          48
+
+/* MakoHttpPool: 832 bytes (64B header + 16 x 48B slots). */
+#define HTTP_POOL_IDLE_TTL_NS 0
+#define HTTP_POOL_MAX_REQS    8
+#define HTTP_POOL_NEXT_GEN    16
+#define HTTP_POOL_IDLE_CNT    24
+#define HTTP_POOL_INUSE_CNT   32
+#define HTTP_POOL_HITS        40
+#define HTTP_POOL_MISSES      48
+#define HTTP_POOL_EVICTIONS   56
+#define HTTP_POOL_TABLE       64
+#define HTTP_POOL_SIZE        832
+
 #endif /* MAKO_HTTP_DEFS_INC */
