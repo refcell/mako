@@ -222,7 +222,7 @@ FN_END mako_devnet_pack_zlib_blob
 
 /* i64 mako_devnet_unpack_channel_auto(blob_in, out_raw, out_cap, scratch, scap) -> len|err.
  * Decodes EIP-4844 blob -> v0 frame, auto-detects Brotli (0x01: full RFC 7932 Huffman when
- * scap >= 147456, else static) vs RFC 1950 zlib (including BTYPE=2 Dynamic Huffman). */
+ * scap >= 196608, else static) vs RFC 1950 zlib (including BTYPE=2 Dynamic Huffman). */
 FN_BEGIN mako_devnet_unpack_channel_auto
     stp     x29, x30, [sp, #-96]!
     mov     x29, sp
@@ -272,11 +272,10 @@ FN_BEGIN mako_devnet_unpack_channel_auto
     mov     x2, x19
     mov     x3, x20
     b.ne    .Ldua_zlib
-    movz    x5, #0x4000
-    movk    x5, #0x0002, lsl #16        /* 147456 = 131072 + 16384 */
+    movz    x5, #0x0003, lsl #16        /* 196608 = 131072 + 65536 */
     cmp     x26, x5
     b.lo    .Ldua_bh_static
-    add     x4, x21, #0x20000           /* ws[16384] */
+    add     x4, x21, #0x20000           /* ws[65536] */
     bl      SYM(mako_brotli_channel_decompress_huff)
     b       .Ldua_ret
 .Ldua_bh_static:
@@ -313,14 +312,14 @@ FN_BEGIN mako_devnet_pack_brotli_huff_blob
     b.lo    .Ldpbh_full
     mov     x19, x0                     /* id16 */
     mov     x20, x3                     /* blob_out */
-    mov     x21, x4                     /* scratch: [0..16K)=ws,[64K..192K)=comp,[192K..320K)=v0 */
+    mov     x21, x4                     /* scratch: [0..64K)=ws,[64K..192K)=comp,[192K..320K)=v0 */
     /* 1. Compress raw -> scratch[65536..195556) via RFC 7932 Brotli Huffman 0x01 channel */
     mov     x0, x1
     mov     x1, x2
     add     x2, x21, #0x10000
     movz    x3, #0xfbe4
     movk    x3, #0x0001, lsl #16        /* 130020 */
-    mov     x4, x21                     /* ws[16384] */
+    mov     x4, x21                     /* ws[65536] */
     bl      SYM(mako_brotli_channel_compress_huff)
     cmp     x0, #0
     b.lt    .Ldpbh_ret

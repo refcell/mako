@@ -308,7 +308,7 @@ def _ch_unpack_auto(
     elif target == "mako_brotli_channel_decompress_huff":
         _chk(st, st.regs[0], st.regs[1], False, obs, f"ua_hs_0x{pc:x}", "scratch")
         _chk(st, st.regs[2], st.regs[3], True, obs, f"ua_hd_0x{pc:x}", "out")
-        _chk(st, st.regs[4], bv64(16384), True, obs, f"ua_hw_0x{pc:x}", "scratch")
+        _chk(st, st.regs[4], bv64(65536), True, obs, f"ua_hw_0x{pc:x}", "scratch")
         ocap = st.regs[3]
         _havoc_heap_keep_frame(st, 96)
         clobber_caller_saved(st, f"uahd_{st.steps}")
@@ -343,7 +343,7 @@ def _ch_pack_bhuff(
     if target == "mako_brotli_channel_compress_huff":
         _chk(st, st.regs[0], st.regs[1], False, obs, f"pbh_r_0x{pc:x}", "raw")
         _chk(st, st.regs[2], st.regs[3], True, obs, f"pbh_c_0x{pc:x}", "scratch")
-        _chk(st, st.regs[4], bv64(16384), True, obs, f"pbh_w_0x{pc:x}", "scratch")
+        _chk(st, st.regs[4], bv64(65536), True, obs, f"pbh_w_0x{pc:x}", "scratch")
         cap = st.regs[3]
         _havoc_heap_keep_frame(st, 80)
         clobber_caller_saved(st, f"pbhc_{st.steps}")

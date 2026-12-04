@@ -1063,7 +1063,7 @@ FN_BEGIN mako_bhuff_push_dist
     ret
 FN_END mako_bhuff_push_dist
 
-/* i64 mako_bhuff_read_dist(x0=ws, x1=dist0) -> dist in [1, opos] | err. */
+/* i64 mako_bhuff_read_dist(x0=ws, x1=dist0, x2=clen) -> dist in [1, opos] | err. */
 FN_BEGIN mako_bhuff_read_dist
     stp     x29, x30, [sp, #-80]!
     mov     x29, sp
@@ -1072,6 +1072,7 @@ FN_BEGIN mako_bhuff_read_dist
     stp     x23, x24, [sp, #48]
     stp     x25, x26, [sp, #64]
     mov     x19, x0
+    mov     x25, x2                     /* clen */
     movz    x20, #BHW_STATE
     add     x20, x19, x20
     cbnz    x1, .Lbrdi_imp0
@@ -1080,9 +1081,8 @@ FN_BEGIN mako_bhuff_read_dist
     bl      SYM(mako_channel_load_u64)
     mov     x2, x0
     mov     x0, x19
-    movz    x1, #BHW_DIST_TREE
-    add     x1, x19, x1
-    bl      SYM(mako_bhuff_decode_sym)
+    mov     x1, x25
+    bl      SYM(mako_bhuff_next_dist_sym)
     cmp     x0, #0
     b.lt    .Lbrdi_ret
     mov     x21, x0
@@ -1276,38 +1276,46 @@ FN_END mako_bhuff_read_blk_hdr
 
 /* i64 mako_bhuff_decode_blk_trees(x0=ws) -> 0 | err. */
 FN_BEGIN mako_bhuff_decode_blk_trees
-    stp     x29, x30, [sp, #-64]!
+    stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
     stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
     mov     x19, x0
     movz    x20, #BHW_STATE
     add     x20, x19, x20
-    mov     x1, #3
-    bl      SYM(mako_bhuff_read_bits)
+    /* 1. NBLTYPES_L/I/D + block-type/block-length switch trees & initial counts */
+    mov     x1, #0
+    mov     x2, #BHUFF_MAX_NBL_L
+    bl      SYM(mako_bhuff_parse_block_cat)
     cmp     x0, #0
     b.lt    .Lbdbt_ret
-    cbnz    x0, .Lbdbt_unsup
+    mov     x0, x19
+    mov     x1, #1
+    mov     x2, #BHUFF_MAX_NBL_I
+    bl      SYM(mako_bhuff_parse_block_cat)
+    cmp     x0, #0
+    b.lt    .Lbdbt_ret
+    mov     x0, x19
+    mov     x1, #2
+    mov     x2, #BHUFF_MAX_NBL_D
+    bl      SYM(mako_bhuff_parse_block_cat)
+    cmp     x0, #0
+    b.lt    .Lbdbt_ret
+    /* 2. NPOSTFIX (2b), NDIRECT (4b << np) -> DALPHA */
     mov     x0, x19
     mov     x1, #6
     bl      SYM(mako_bhuff_read_bits)
     cmp     x0, #0
     b.lt    .Lbdbt_ret
-    and     x21, x0, #3
+    and     x21, x0, #3                 /* np */
     lsr     x22, x0, #2
-    lsl     x22, x22, x21
+    lsl     x22, x22, x21               /* nd */
     mov     x1, #48
     lsl     x1, x1, x21
     add     x23, x22, #16
-    add     x23, x23, x1
-    mov     x0, x19
-    mov     x1, #4
-    bl      SYM(mako_bhuff_read_bits)
-    cmp     x0, #0
-    b.lt    .Lbdbt_ret
-    lsr     x1, x0, #2
-    cbnz    x1, .Lbdbt_unsup
+    add     x23, x23, x1                /* dalpha */
     mov     x0, x20
     mov     x1, #BHS_NPOSTFIX
     mov     x2, x21
@@ -1320,38 +1328,20 @@ FN_BEGIN mako_bhuff_decode_blk_trees
     mov     x1, #BHS_DALPHA
     mov     x2, x23
     bl      SYM(mako_channel_store_u64)
+    /* 3. Context modes + literal/distance context maps */
     mov     x0, x19
-    mov     x1, #BHUFF_LIT_SYMS
-    mov     x2, #8
-    mov     x3, x19
-    bl      SYM(mako_bhuff_read_prefix)
+    bl      SYM(mako_bhuff_decode_blk_cmaps)
     cmp     x0, #0
     b.lt    .Lbdbt_ret
-    mov     x0, x19
-    mov     x1, #BHUFF_IC_SYMS
-    mov     x2, #10
-    movz    x3, #BHW_IC_TREE
-    add     x3, x19, x3
-    bl      SYM(mako_bhuff_read_prefix)
-    cmp     x0, #0
-    b.lt    .Lbdbt_ret
-    sub     x1, x23, #1
-    clz     x2, x1
-    mov     x24, #64
-    sub     x2, x24, x2
     mov     x0, x19
     mov     x1, x23
-    movz    x3, #BHW_DIST_TREE
-    add     x3, x19, x3
-    bl      SYM(mako_bhuff_read_prefix)
-    b       .Lbdbt_ret
-.Lbdbt_unsup:
-    mov     x0, #MAKO_ERR_UNSUPPORTED
+    bl      SYM(mako_bhuff_decode_blk_tree_arrays)
 .Lbdbt_ret:
+    ldp     x25, x26, [sp, #64]
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ldp     x29, x30, [sp], #80
     ret
 FN_END mako_bhuff_decode_blk_trees
 
@@ -1377,9 +1367,9 @@ FN_BEGIN mako_bhuff_copy_lits
 .Lbcl_loop:
     cbz     x20, .Lbcl_done
     mov     x0, x19
-    mov     x1, x19
-    mov     x2, #BHUFF_LIT_SYMS
-    bl      SYM(mako_bhuff_decode_sym)
+    mov     x1, x22
+    mov     x2, x23
+    bl      SYM(mako_bhuff_next_lit)
     cmp     x0, #0
     b.lt    .Lbcl_ret
     mov     x2, x0
@@ -1418,6 +1408,7 @@ FN_BEGIN mako_bhuff_exec_copy
     b.hi    .Lbec_inv
     mov     x0, x19
     mov     x1, x20
+    mov     x2, x22
     bl      SYM(mako_bhuff_read_dist)
     cmp     x0, #0
     b.lt    .Lbec_ret
@@ -1476,10 +1467,7 @@ FN_BEGIN mako_bhuff_decode_cmd_loop
 .Lbdcl_loop:
     cbz     x20, .Lbdcl_ok
     mov     x0, x19
-    movz    x1, #BHW_IC_TREE
-    add     x1, x19, x1
-    mov     x2, #BHUFF_IC_SYMS
-    bl      SYM(mako_bhuff_decode_sym)
+    bl      SYM(mako_bhuff_next_ic_sym)
     cmp     x0, #0
     b.lt    .Lbdcl_ret
     bl      SYM(mako_brotli_decode_ic_sym)

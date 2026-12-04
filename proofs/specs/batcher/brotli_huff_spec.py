@@ -25,21 +25,21 @@ MAKO_ERR_UNDERFLOW = bv64(-3 & ((1 << 64) - 1))
 MAKO_ERR_FULL = bv64(-14 & ((1 << 64) - 1))
 MAKO_ERR_UNSUPPORTED = bv64(-16 & ((1 << 64) - 1))
 
-BHUFF_WS_SIZE = 16384
+BHUFF_WS_SIZE = 65536
 BHUFF_LIT_SYMS = 256
 BHUFF_IC_SYMS = 704
 BHUFF_DIST_MAX_SYMS = 544
 BHUFF_CL_SYMS = 18
 
 BHW_LIT_TREE = 0
-BHW_IC_TREE = 544
-BHW_DIST_TREE = 1984
-BHW_LENS = 3104
-BHW_CL_LENS = 3808
-BHW_CL_TREE = 3840
-BHW_OFFSETS = 3920
-BHW_DRING = 3952
-BHW_STATE = 3984
+BHW_IC_TREE = 13056
+BHW_DIST_TREE = 30336
+BHW_LENS = 45792
+BHW_CL_LENS = 46496
+BHW_CL_TREE = 46528
+BHW_OFFSETS = 46608
+BHW_DRING = 46640
+BHW_STATE = 46672
 
 BHS_SRC = 0
 BHS_SLEN = 8
@@ -478,6 +478,52 @@ def _make_handler(frame_size: int):
                 rv < bv64(0),
                 z3.And(z3.UGE(rv, bv64(2)), z3.ULE(rv, rem)),
             ))
+            st.regs[0] = rv
+            return True
+        if callee in ("mako_bhuff_parse_block_cat", "mako_bhuff_decode_blk_cmaps"):
+            _chk(st, st.regs[0], bv64(BHUFF_WS_SIZE), True, obs, tag, "ws")
+            _havoc(st, frame_size)
+            clobber_caller_saved(st, tag)
+            rv = _u64(tag + "_r")
+            st.path_conds.append(z3.Or(rv == bv64(0), rv < bv64(0)))
+            st.regs[0] = rv
+            return True
+        if callee == "mako_bhuff_decode_blk_tree_arrays":
+            _chk(st, st.regs[0], bv64(BHUFF_WS_SIZE), True, obs, tag, "ws")
+            pcond = z3.And(*st.path_conds) if st.path_conds else z3.BoolVal(True)
+            obs.append((f"{tag}_da", z3.Implies(pcond, z3.And(
+                z3.UGE(st.regs[1], bv64(64)), z3.ULE(st.regs[1], bv64(BHUFF_DIST_MAX_SYMS)),
+            ))))
+            _havoc(st, frame_size)
+            clobber_caller_saved(st, tag)
+            rv = _u64(tag + "_r")
+            st.path_conds.append(z3.Or(rv == bv64(0), rv < bv64(0)))
+            st.regs[0] = rv
+            return True
+        if callee == "mako_bhuff_next_lit":
+            _chk(st, st.regs[0], bv64(BHUFF_WS_SIZE), True, obs, tag + "_w", "ws")
+            _chk(st, st.regs[1], bv64(DST_MAX), True, obs, tag + "_d", "dst")
+            _havoc(st, frame_size)
+            clobber_caller_saved(st, tag)
+            rv = _u64(tag + "_lit")
+            st.path_conds.append(z3.Or(rv < bv64(0), z3.ULT(rv, bv64(BHUFF_LIT_SYMS))))
+            st.regs[0] = rv
+            return True
+        if callee == "mako_bhuff_next_ic_sym":
+            _chk(st, st.regs[0], bv64(BHUFF_WS_SIZE), True, obs, tag, "ws")
+            _havoc(st, frame_size)
+            clobber_caller_saved(st, tag)
+            rv = _u64(tag + "_ic")
+            st.path_conds.append(z3.Or(rv < bv64(0), z3.ULT(rv, bv64(BHUFF_IC_SYMS))))
+            st.regs[0] = rv
+            return True
+        if callee == "mako_bhuff_next_dist_sym":
+            _chk(st, st.regs[0], bv64(BHUFF_WS_SIZE), True, obs, tag, "ws")
+            dalpha = st.regs[2]
+            _havoc(st, frame_size)
+            clobber_caller_saved(st, tag)
+            rv = _u64(tag + "_ds")
+            st.path_conds.append(z3.Or(rv < bv64(0), z3.ULT(rv, dalpha)))
             st.regs[0] = rv
             return True
         if callee == "mako_brotli_decode_ic_sym":
@@ -1103,7 +1149,9 @@ register_spec(ProofSpec(
 register_spec(ProofSpec(
     name="mako_bhuff_read_dist",
     setup=_setup_ws,
-    precond=lambda st: z3.And(st.regs[0] == _WS, z3.ULE(st.regs[1], bv64(1))),
+    precond=lambda st: z3.And(
+        st.regs[0] == _WS, z3.ULE(st.regs[1], bv64(1)), z3.UGE(st.regs[2], bv64(2)),
+    ),
     postcond=lambda init, ret: z3.Or(ret.regs[0] < bv64(0), z3.UGE(ret.regs[0], bv64(1))),
     call_handler=_make_handler(80),
 ))
@@ -1129,7 +1177,7 @@ register_spec(ProofSpec(
     setup=_setup_ws,
     precond=lambda st: st.regs[0] == _WS,
     postcond=lambda init, ret: z3.Or(ret.regs[0] == bv64(0), ret.regs[0] < bv64(0)),
-    call_handler=_make_handler(64),
+    call_handler=_make_handler(80),
 ))
 
 

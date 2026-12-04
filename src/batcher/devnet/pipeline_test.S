@@ -331,7 +331,7 @@ FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
     bl      SYM(mako_devnet_pack_zlib_dyn_blob)
     cmp     x0, #MAKO_ERR_FULL
     b.ne    .Ldhb_fail
-    /* 3. Pack Brotli Huffman blob -> verify FEs < r -> auto-unpack (scap=147456) -> eq */
+    /* 3. Pack Brotli Huffman blob -> verify FEs < r -> auto-unpack (scap=196608) -> eq */
     ADR_PAGE(x0, L_dn_chan_id)
     ADD_PAGEOFF(x0, L_dn_chan_id)
     mov     x1, x19
@@ -347,8 +347,7 @@ FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
     mov     x1, x22
     mov     x2, #2048
     mov     x3, x21
-    movz    x4, #0x4000
-    movk    x4, #0x0002, lsl #16        /* 147456 */
+    movz    x4, #0x0003, lsl #16        /* 196608 */
     bl      SYM(mako_devnet_unpack_channel_auto)
     cmp     x0, #1024
     b.ne    .Ldhb_fail
@@ -363,7 +362,7 @@ FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
     add     x0, x0, #1
     b       .Ldhb_cmp1
 .Ldhb_zdyn:
-    /* 4. Pack Dynamic Huffman zlib blob -> auto-unpack (scap=147456) -> eq */
+    /* 4. Pack Dynamic Huffman zlib blob -> auto-unpack (scap=196608) -> eq */
     ADR_PAGE(x0, L_dn_chan_id)
     ADD_PAGEOFF(x0, L_dn_chan_id)
     mov     x1, x19
@@ -379,8 +378,7 @@ FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
     mov     x1, x22
     mov     x2, #2048
     mov     x3, x21
-    movz    x4, #0x4000
-    movk    x4, #0x0002, lsl #16        /* 147456 */
+    movz    x4, #0x0003, lsl #16        /* 196608 */
     bl      SYM(mako_devnet_unpack_channel_auto)
     cmp     x0, #1024
     b.ne    .Ldhb_fail
@@ -395,7 +393,7 @@ FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
     add     x0, x0, #1
     b       .Ldhb_cmp2
 .Ldhb_static:
-    /* 5. Verify upgraded auto-unpack (scap=147456) also decodes static Brotli blob */
+    /* 5. Verify upgraded auto-unpack (scap=196608) also decodes static Brotli blob */
     ADR_PAGE(x0, L_dn_chan_id)
     ADD_PAGEOFF(x0, L_dn_chan_id)
     mov     x1, x19
@@ -411,8 +409,7 @@ FN_BEGIN mako_test_devnet_huff_and_dyn_blobs
     mov     x1, x22
     mov     x2, #2048
     mov     x3, x21
-    movz    x4, #0x4000
-    movk    x4, #0x0002, lsl #16        /* 147456 */
+    movz    x4, #0x0003, lsl #16        /* 196608 */
     bl      SYM(mako_devnet_unpack_channel_auto)
     cmp     x0, #1024
     b.ne    .Ldhb_fail
