@@ -776,4 +776,49 @@
 #define B20PERMIT_DEADLINE              104     /* MakoU256 (32B LE limbs) */
 #define B20PERMIT_SIZE                  136
 
+/* Base PolicyRegistry V1..V3, Precompile Versions, NonceManager, TxContext & Activation */
+#define MAKO_POL_BUILTIN_COUNT          2
+#define MAKO_POL_SLOT_POLICIES          0
+#define MAKO_POL_SLOT_MEMBERS           1
+#define MAKO_POL_SLOT_PENDING_ADMINS    2
+#define MAKO_POL_SLOT_NEXT_COUNTER      3
+#define MAKO_POL_SLOT_CHILDREN          4
+
+#define MAKO_POL_CREATE_OK              0
+#define MAKO_POL_CREATE_ZERO_ADMIN      1
+#define MAKO_POL_CREATE_BAD_TYPE        2
+#define MAKO_POL_CREATE_BAD_RANGE       3
+#define MAKO_POL_CREATE_BAD_VERSION     3
+
+#define MAKO_POL_CHILD_OK               0
+#define MAKO_POL_CHILD_RANGE            1
+#define MAKO_POL_CHILD_NOT_FOUND        2
+#define MAKO_POL_CHILD_INVALID          3
+
+#define MAKO_PREC_TARGET_POLICY         0
+#define MAKO_PREC_TARGET_ASSET          1
+#define MAKO_PREC_TARGET_STABLECOIN     2
+#define MAKO_PREC_TARGET_FACTORY        3
+#define MAKO_PREC_TARGET_COUNT          4
+
+#define MAKO_NM_SLOT_NONCES             0
+#define MAKO_NM_SLOT_EXPIRING_SEEN      1
+#define MAKO_NM_SLOT_EXPIRING_RING      2
+#define MAKO_NM_SLOT_EXPIRING_RING_PTR  3
+#define MAKO_NM_REPLAY_RING_CAP         340000
+#define MAKO_NM_EXPIRY_WINDOW_MS        30000
+
+#define MAKO_NM_EXP_OK                  0
+#define MAKO_NM_EXP_ZERO_HASH           1
+#define MAKO_NM_EXP_BAD_WINDOW          2
+#define MAKO_NM_EXP_REPLAY              3
+#define MAKO_NM_EXP_RING_FULL           4
+
+#define MAKO_TXCTX_SLOT_SENDER          0
+#define MAKO_TXCTX_SLOT_PAYER           1
+#define MAKO_TXCTX_SLOT_ACTOR_ID        2
+
+#define MAKO_ACT_SLOT_FEATURES          0
+#define MAKO_ACT_SLOT_ADMIN             1
+
 #endif /* MAKO_LAYOUT_INC */
