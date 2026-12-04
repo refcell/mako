@@ -743,4 +743,37 @@
 #define MAKO_BPREC_CAP_BLS_PAIRING      3
 #define MAKO_BPREC_CAP_COUNT            4
 
+
+/* Base B-20 token roles, ERC-7201 namespaces, decimals & EIP-2612 Permit struct */
+#define MAKO_B20_ROLE_DEFAULT_ADMIN     0
+#define MAKO_B20_ROLE_MINT              1
+#define MAKO_B20_ROLE_BURN              2
+#define MAKO_B20_ROLE_BURN_BLOCKED      3
+#define MAKO_B20_ROLE_SEIZE             4
+#define MAKO_B20_ROLE_PAUSE             5
+#define MAKO_B20_ROLE_UNPAUSE           6
+#define MAKO_B20_ROLE_METADATA          7
+#define MAKO_B20_ROLE_OPERATOR          8
+#define MAKO_B20_ROLE_COUNT             9
+
+#define MAKO_B20_NS_CORE                0
+#define MAKO_B20_NS_ASSET               1
+#define MAKO_B20_NS_STABLECOIN          2
+#define MAKO_B20_NS_POLICY_REGISTRY     3
+#define MAKO_B20_NS_ACTIVATION_REGISTRY 4
+#define MAKO_B20_NS_NONCE_MANAGER       5
+#define MAKO_B20_NS_COUNT               6
+
+#define MAKO_B20_MIN_DECIMALS           6
+#define MAKO_B20_MAX_DECIMALS           18
+#define MAKO_B20_STABLECOIN_DECIMALS    6
+#define MAKO_B20_PERMIT_RECOVER_GAS     3000
+
+#define B20PERMIT_OWNER                 0       /* u8[20] */
+#define B20PERMIT_SPENDER               20      /* u8[20] */
+#define B20PERMIT_VALUE                 40      /* MakoU256 (32B LE limbs) */
+#define B20PERMIT_NONCE                 72      /* MakoU256 (32B LE limbs) */
+#define B20PERMIT_DEADLINE              104     /* MakoU256 (32B LE limbs) */
+#define B20PERMIT_SIZE                  136
+
 #endif /* MAKO_LAYOUT_INC */
