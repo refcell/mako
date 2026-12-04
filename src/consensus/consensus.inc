@@ -1339,4 +1339,91 @@
 #define FLWN_SIZE                                2192
 
 
+/* Deterministic InMemoryEngine EL Backend, EngineQuery, & Forkchoice Reconciliation. */
+#define MAKO_IMEL_CAP                            64
+#define MAKO_IMEL_BUILD_CAP                      8
+#define MAKO_IMEL_NONE                           (-1)
+
+#define MAKO_IMBLK_F_VALID                       1
+#define MAKO_IMBLK_F_PRUNED                      2
+#define MAKO_IMBLK_F_HAS_WROOT                   4
+#define MAKO_IMBLK_F_CANON                       8
+
+/* MakoInMemBlock (384 bytes = 48 qwords, 16-byte aligned; stride = (i<<8)+(i<<7)). */
+#define IMBLK_INFO                               0
+#define IMBLK_SYSCFG                             128
+#define IMBLK_STATE_ROOT                         288
+#define IMBLK_WITHDRAWALS_ROOT                   320
+#define IMBLK_FLAGS                              352
+#define IMBLK_GAS_USED                           360
+#define IMBLK_TX_COUNT                           368
+#define IMBLK_BASE_FEE                           376
+#define IMBLK_SIZE                               384
+
+/* MakoInMemEngine (27824 bytes, 16-byte aligned; static bounded EL backend). */
+#define IMEL_CFG                                 0
+#define IMEL_COUNT                               8
+#define IMEL_NEXT_SLOT                           16
+#define IMEL_HEAD_IDX                            24
+#define IMEL_SAFE_IDX                            32
+#define IMEL_FIN_IDX                             40
+#define IMEL_NEXT_PID                            48
+#define IMEL_SYNCING                             56
+#define IMEL_EL_SYNC_DONE                        64
+#define IMEL_FCU_CNT                             72
+#define IMEL_NEWP_CNT                            80
+#define IMEL_GETP_CNT                            88
+#define IMEL_BUILD_CNT                           96
+#define IMEL_PAD                                 104
+#define IMEL_PEND_PIDS                           112
+#define IMEL_PEND_BLKS                           176
+#define IMEL_BLOCKS                              3248
+#define IMEL_SIZE                                27824
+
+/* BlockNumberOrTag enum & EngineSyncStateUpdate bitmask. */
+#define MAKO_BLK_TAG_NUMBER                      0
+#define MAKO_BLK_TAG_LATEST                      1
+#define MAKO_BLK_TAG_SAFE                        2
+#define MAKO_BLK_TAG_FINALIZED                   3
+#define MAKO_BLK_TAG_GENESIS                     4
+
+#define MAKO_ESS_UPD_UNSAFE                      1
+#define MAKO_ESS_UPD_LOCAL_SAFE                  2
+#define MAKO_ESS_UPD_SAFE                        4
+#define MAKO_ESS_UPD_FINALIZED                   8
+
+/* MakoEngQueryOut (240 bytes, 16-byte aligned; EngineQueries::OutputAtBlock output). */
+#define ENGQ_BLK                                 0
+#define ENGQ_OUTPUT_ROOT                         128
+#define ENGQ_STATE_ROOT                          160
+#define ENGQ_STORAGE_ROOT                        192
+#define ENGQ_TASK_QLEN                           224
+#define ENGQ_EL_SYNC_DONE                        232
+#define ENGQ_SIZE                                240
+
+/* ForkchoiceCheckpointReader & L2ForkchoiceState reconciliation (sync/mod.rs parity). */
+#define MAKO_FCR_MAX_REORG_SEQ_WINS              5
+#define MAKO_FCR_ERR_CP_MISMATCH                 (-20)
+#define MAKO_FCR_ERR_NO_UNPRUNED                 (-21)
+#define MAKO_FCR_ERR_MISMATCH_FIN                (-22)
+#define MAKO_FCR_ERR_TOO_DEEP                    (-23)
+#define MAKO_FCR_ERR_FIN_NONCANON                (-24)
+
+/* MakoFcCheckpoint (272 bytes, 16-byte aligned). */
+#define FCR_HAS_SAFE                             0
+#define FCR_HAS_FIN                              8
+#define FCR_SAFE_CP                              16
+#define FCR_FIN_CP                               144
+#define FCR_SIZE                                 272
+
+/* MakoL2FcState (416 bytes, 16-byte aligned). */
+#define L2FC_UNSAFE                              0
+#define L2FC_SAFE                                128
+#define L2FC_FINALIZED                           256
+#define L2FC_UNSAFE_WALKED                       384
+#define L2FC_SAFE_WALKED                         392
+#define L2FC_USED_SAFE_CP                        400
+#define L2FC_USED_FIN_CP                         408
+#define L2FC_SIZE                                416
+
 #endif /* MAKO_CONSENSUS_INC */
