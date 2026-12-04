@@ -829,4 +829,30 @@
 #define EHTTP_SCRATCH_CAP                        48
 #define EHTTP_SIZE                               56
 
+/* Extended OP Stack consensus RPC method IDs (8..20: healthz, extended admin_*, opp2p_*). */
+#define MAKO_OPRPC_HEALTHZ                       8
+#define MAKO_OPRPC_ADMIN_CONDUCTOR_EN            9
+#define MAKO_OPRPC_ADMIN_RECOVER_MODE            10
+#define MAKO_OPRPC_ADMIN_SET_RECOVER             11
+#define MAKO_OPRPC_ADMIN_OVERRIDE_LEADER         12
+#define MAKO_OPRPC_P2P_SELF                      13
+#define MAKO_OPRPC_P2P_PEERS                     14
+#define MAKO_OPRPC_P2P_PEER_STATS                15
+#define MAKO_OPRPC_P2P_BLOCK_PEER                16
+#define MAKO_OPRPC_P2P_UNBLOCK_PEER              17
+#define MAKO_OPRPC_P2P_LIST_BLOCKED              18
+#define MAKO_OPRPC_P2P_PROTECT_PEER              19
+#define MAKO_OPRPC_P2P_UNPROTECT_PEER            20
+
+/* OpRpcExtCtx (64 bytes, 8-byte aligned; wires OpRpcCtx + PeerTable + MakoPeerGater + Node). */
+#define OPRPC_EXT_BASE                           0
+#define OPRPC_EXT_PEERS                          8
+#define OPRPC_EXT_GATER                          16
+#define OPRPC_EXT_SELF_ID                        24
+#define OPRPC_EXT_COND_EN                        32
+#define OPRPC_EXT_LEADER_OVRD                    40
+#define OPRPC_EXT_P2P_EN                         48
+#define OPRPC_EXT_NODE                           56
+#define OPRPC_EXT_SIZE                           64
+
 #endif /* MAKO_CONSENSUS_INC */
