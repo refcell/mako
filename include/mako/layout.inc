@@ -935,4 +935,52 @@
 #define MAKO_UPDVAL_BAD_DATA_LEN        5
 #define MAKO_DENIM_GAS_SCALE            10
 
+/* Engine API ExecutionPayload sidecar, SSZ bounds & canonical 2718 (sidecar.S) */
+#define MAKO_SC_MAX_DECOMP_ENV          10485760 /* 10 * (1 << 20) */
+#define MAKO_SC_MAX_TXS_PER_PAYLOAD     1048576  /* 1 << 20 */
+#define MAKO_SC_MAX_WITHDRAWALS         0        /* Base: empty withdrawals list */
+#define MAKO_SC_MAX_EXTRA_DATA          32       /* MAX_EXTRA_DATA_BYTES */
+#define MAKO_SC_V1_FIXED                508
+#define MAKO_SC_V2_FIXED                512
+#define MAKO_SC_V3_FIXED                528
+#define MAKO_SC_V4_FIXED                560
+#define MAKO_SC_V1_PREFIX               65       /* 65B sig */
+#define MAKO_SC_V2_PREFIX               65       /* 65B sig */
+#define MAKO_SC_V3_PREFIX               97       /* 65B sig + 32B beacon root */
+#define MAKO_SC_V4_PREFIX               97       /* 65B sig + 32B beacon root */
+#define MAKO_SC_EXTRA_DATA_OFF          436
+#define MAKO_SC_TXS_OFF                 504
+#define MAKO_SC_WITHDRAWALS_OFF         508
+
+/* MakoPayloadSidecar (72 bytes) */
+#define MAKO_SC_SIDECAR_NONE            0
+#define MAKO_SC_SIDECAR_V3              1
+#define MAKO_SC_SIDECAR_V4              2
+#define SC_KIND                         0        /* u64: 0=None, 1=V3, 2=V4 */
+#define SC_BEACON_ROOT                  8        /* 32B: parent_beacon_block_root */
+#define SC_REQUESTS_HASH                40       /* 32B: requests_hash */
+#define SC_SIZE                         72
+
+/* MakoPayloadSidecar Base validation status codes */
+#define MAKO_SC_VALID_OK                0
+#define MAKO_SC_VALID_BAD_VERSION       1
+#define MAKO_SC_VALID_NONEMPTY_BLOBS    2
+#define MAKO_SC_VALID_NONEMPTY_REQS     3
+#define MAKO_SC_VALID_KIND_MISMATCH     4
+#define MAKO_SC_VALID_BAD_REQ_HASH      5
+
+/* MakoPayloadReady (40 bytes) */
+#define PREADY_ID                       0        /* u64: PayloadId */
+#define PREADY_PARENT                   8        /* 32B: parent_hash */
+#define PREADY_SIZE                     40
+
+/* MakoSszEnvView (48 bytes) */
+#define SSZENV_FIXED_LEN                0        /* u64 */
+#define SSZENV_EXTRA_OFF                8        /* u64 */
+#define SSZENV_EXTRA_LEN                16       /* u64 */
+#define SSZENV_TXS_OFF                  24       /* u64 */
+#define SSZENV_TXS_LEN                  32       /* u64 */
+#define SSZENV_TX_COUNT                 40       /* u64 */
+#define SSZENV_SIZE                     48
+
 #endif /* MAKO_LAYOUT_INC */
