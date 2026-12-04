@@ -1711,6 +1711,86 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
         ),
     )
     checks += 1
+    # 15. ARMv8.2 NEON indexed-element & rounding/saturating shifts (isa_neon_idx.py).
+    idx_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_neon_idx_identities\n"
+        "    dup     v0.8h, w0\n"
+        "    dup     v1.8h, w1\n"
+        "    dup     v2.8h, w2\n"
+        "    mov     v3.16b, v0.16b\n"
+        "    mla     v3.8h, v1.8h, v2.h[5]\n"
+        "    mls     v3.8h, v1.8h, v2.h[5]\n"
+        "    eor     v4.16b, v3.16b, v0.16b\n"
+        "    umov    x0, v4.d[0]\n"
+        "    umov    x1, v4.d[1]\n"
+        "    orr     x0, x0, x1\n"
+        "    ret\n"
+        "FN_END selftest_neon_idx_identities\n"
+        "FN_BEGIN selftest_neon_idx_edges\n"
+        "    ldr     q0, [x0]\n"
+        "    ldr     q1, [x1]\n"
+        "    ldr     q2, [x2]\n"
+        "    sqdmlal v2.4s, v0.4h, v1.h[4]\n"
+        "    fmulx   v3.4s, v0.4s, v1.s[1]\n"
+        "    srshr   v4.16b, v0.16b, #8\n"
+        "    sqrshrun v5.8b, v0.8h, #4\n"
+        "    sqrshrun2 v5.16b, v1.8h, #4\n"
+        "    stp     q2, q3, [x3]\n"
+        "    stp     q4, q5, [x3, #32]\n"
+        "    ret\n"
+        "FN_END selftest_neon_idx_edges\n"
+    )
+    ix_s = td / "st_neon_idx.S"
+    ix_o = td / "st_neon_idx.o"
+    ix_dl = td / "libst_neon_idx.dylib"
+    ix_s.write_text(idx_asm)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(ix_s), "-o", str(ix_o),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(ix_o), "-o", str(ix_dl)])
+    ix_lib = ctypes.CDLL(str(ix_dl))
+    ix_fns = load_object(ix_o)
+    verify_function(
+        ix_fns["selftest_neon_idx_identities"],
+        ProofSpec(
+            name="selftest_neon_idx_identities",
+            postcond=lambda e, r: r.regs[0] == bv64(0),
+        ),
+    )
+    checks += 1
+    # a_ix: h[0..3] = -32768, 0, -32768, -32768 (s[0]=0x00008000, s[1]=0x80008000);
+    # b_ix: s[1] = -Inf (0xFF800000), h[4] = -32768 (0x8000); c_ix: s[0] = -10 (0xFFFFFFF6).
+    a_ix = b"".join(
+        w.to_bytes(4, "little") for w in (0x00008000, 0x80000000, 0x3F808000, 0x00FF0080)
+    )
+    b_ix = b"".join(
+        w.to_bytes(4, "little") for w in (0x00008000, 0xFF800000, 0x80008000, 0x7FFF0001)
+    )
+    c_ix = b"".join(
+        w.to_bytes(4, "little") for w in (0xFFFFFFF6, 0x7FFFFFFF, 0x80000000, 0x00000005)
+    )
+    out_ix = ctypes.create_string_buffer(64)
+    ix_lib.selftest_neon_idx_edges.argtypes = [ctypes.c_char_p] * 4
+    ix_lib.selftest_neon_idx_edges(
+        ctypes.create_string_buffer(a_ix, 16),
+        ctypes.create_string_buffer(b_ix, 16),
+        ctypes.create_string_buffer(c_ix, 16),
+        out_ix,
+    )
+    st_ix = _eval_concrete_fn(
+        ix_fns["selftest_neon_idx_edges"],
+        {0: 0x1000, 1: 0x2000, 2: 0x3000, 3: 0x4000},
+        {0x1000: a_ix, 0x2000: b_ix, 0x3000: c_ix, 0x4000: bytes(64)},
+    )
+    sem_ix = b"".join(
+        z3.simplify(load_le(st_ix.mem, bv64(0x4000 + o), 16)).as_long().to_bytes(16, "little")
+        for o in (0, 16, 32, 48)
+    )
+    assert out_ix.raw == sem_ix, (
+        f"neon_idx edges mismatch:\n  hw ={out_ix.raw.hex()}\n  sem={sem_ix.hex()}"
+    )
+    checks += 1
     return checks
 
 

@@ -1074,6 +1074,69 @@ def run_soundness_suite(td: Path | None = None) -> int:
         raise AssertionError(f"soundness failure: rodata UNSAT misclassified as {st_unsat}")
     n += 1
 
+    # 60. isa_neon_idx.py: SQDMLAL ARMv8 two-step saturation (0x7FFFFFF5) & SQRSHRUN clamping.
+    idx_snd_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_sqdmlal_exact\n"
+        "    movz    w0, #0x8000\n"
+        "    dup     v0.4h, w0\n"
+        "    dup     v1.8h, w0\n"
+        "    mov     w2, #-10\n"
+        "    dup     v2.4s, w2\n"
+        "    sqdmlal v2.4s, v0.4h, v1.h[3]\n"
+        "    umov    w0, v2.s[0]\n"
+        "    ret\n"
+        "FN_END snd_sqdmlal_exact\n"
+        "FN_BEGIN snd_sqrshrun_neg\n"
+        "    dup     v0.8h, w0\n"
+        "    sqrshrun v1.8b, v0.8h, #4\n"
+        "    umov    w0, v1.b[0]\n"
+        "    ret\n"
+        "FN_END snd_sqrshrun_neg\n"
+    )
+    ixs_s = td / "snd_neon_idx.S"
+    ixs_o = td / "snd_neon_idx.o"
+    ixs_s.write_text(idx_snd_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(ixs_s), "-o", str(ixs_o)],
+        check=True,
+    )
+    ixs_fns = load_object(ixs_o)
+    # ARMv8 SQDMLAL saturates 2*a*b to 0x7FFFFFFF first, then adds -10 -> 0x7FFFFFF5.
+    verify_function(
+        ixs_fns["snd_sqdmlal_exact"],
+        ProofSpec(name="snd_sqdmlal_ok", postcond=lambda e, r: r.regs[0] == bv64(0x7FFFFFF5)),
+    )
+    _expect_fail(
+        "sqdmlal_single_sat_must_fail",
+        lambda: verify_function(
+            ixs_fns["snd_sqdmlal_exact"],
+            ProofSpec(name="snd_sqdmlal_bad", postcond=lambda e, r: r.regs[0] == bv64(0x7FFFFFF6)),
+        ),
+    )
+    # Negative signed input to SQRSHRUN must saturate to 0 (rejecting non-zero wraparound).
+    verify_function(
+        ixs_fns["snd_sqrshrun_neg"],
+        ProofSpec(
+            name="snd_sqrshrun_ok",
+            precond=lambda st: z3.Extract(15, 0, st.regs[0]) < z3.BitVecVal(-16, 16),
+            postcond=lambda e, r: r.regs[0] == bv64(0),
+        ),
+    )
+    _expect_fail(
+        "sqrshrun_neg_nonzero_must_fail",
+        lambda: verify_function(
+            ixs_fns["snd_sqrshrun_neg"],
+            ProofSpec(
+                name="snd_sqrshrun_bad",
+                precond=lambda st: z3.Extract(15, 0, st.regs[0]) == z3.BitVecVal(0xFFF0, 16),
+                postcond=lambda e, r: r.regs[0] == bv64(0xFF),
+            ),
+        ),
+    )
+    n += 1
+
     return n
 
 
