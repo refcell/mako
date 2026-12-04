@@ -358,4 +358,62 @@
 #define HSCUR_SIZE             80
 
 
+/* Deduplicated MPT MultiProof node entry (64 bytes = 1 << 6, 16-byte aligned):
+ *   +0:  u8  hash[32]      keccak256(rlp_ptr[0..rlp_len))
+ *   +32: const u8 *rlp_ptr RLP-encoded trie node bytes
+ *   +40: u64 rlp_len       byte length (> 0)
+ *   +48: u64 flags         MP_NODE_F_USED (1), MP_NODE_F_ROOT (2)
+ *   +56: u64 reserved
+ */
+#define MP_NODE_HASH           0
+#define MP_NODE_PTR            32
+#define MP_NODE_LEN            40
+#define MP_NODE_FLAGS          48
+#define MP_NODE_SIZE           64
+#define MP_NODE_SHIFT          6
+#define MP_NODE_F_USED         1
+#define MP_NODE_F_ROOT         2
+
+/* Deduplicated content-addressed MPT MultiProof container (64 bytes, 16-byte aligned):
+ *   +0:  MakoMpNode *nodes   +8:  u64 cap         +16: u64 len
+ *   +24: u8 *arena           +32: u64 arena_cap   +40: u64 arena_len
+ *   +48: u64 dup_hits        +56: u64 reserved
+ */
+#define MP_NODES               0
+#define MP_CAP                 8
+#define MP_LEN                 16
+#define MP_ARENA               24
+#define MP_ARENA_CAP           32
+#define MP_ARENA_LEN           40
+#define MP_DUP_HITS            48
+#define MP_SIZE                64
+
+/* MultiProof account + storage slots target descriptor (32 bytes = 1 << 5, 16-byte aligned):
+ *   +0:  u8  addr[20]        raw Ethereum account address
+ *   +20: u32 slot_count      number of raw 32-byte storage slot keys in slots
+ *   +24: const U256 *slots   contiguous array of slot_count * U256 slot keys
+ */
+#define MP_TGT_ADDR            0
+#define MP_TGT_SLOTS_LEN       20
+#define MP_TGT_SLOTS_PTR       24
+#define MP_TGT_SIZE            32
+#define MP_TGT_SHIFT           5
+
+/* MultiProof verified account result (256 bytes = 1 << 8, 16-byte aligned).
+ * Offsets 0..143 mirror MakoEthAccountProof (EP_ACC_*) verbatim for zero-copy decoding:
+ *   +0:   u8  addr[20]       +24:  u64 exists     +32:  u64 nonce
+ *   +40:  u64 slot_count     +48:  U256 balance   +80:  u8  storage_hash[32]
+ *   +112: u8  code_hash[32]  +144: u64 slot_off   +152: u8  reserved[104]
+ */
+#define MP_ARES_ADDR           0
+#define MP_ARES_EXISTS         24
+#define MP_ARES_NONCE          32
+#define MP_ARES_SLOT_CNT       40
+#define MP_ARES_BALANCE        48
+#define MP_ARES_SHASH          80
+#define MP_ARES_CHASH          112
+#define MP_ARES_SLOT_OFF       144
+#define MP_ARES_SIZE           256
+#define MP_ARES_SHIFT          8
+
 #endif /* MAKO_TRIE_INC */
