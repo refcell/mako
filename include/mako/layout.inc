@@ -882,4 +882,57 @@
 #define ABIFP_MAX_ITEMS                 1024
 #define ABIFP_MAX_ORDS                  256
 
+/* Canonical 17-entry BaseUpgrade schedule (base-ref genesis/src/chain/upgrade.rs) */
+#define MAKO_SCHED_UPG_BEDROCK          0
+#define MAKO_SCHED_UPG_REGOLITH         1
+#define MAKO_SCHED_UPG_CANYON           2
+#define MAKO_SCHED_UPG_DELTA            3
+#define MAKO_SCHED_UPG_ECOTONE          4
+#define MAKO_SCHED_UPG_FJORD            5
+#define MAKO_SCHED_UPG_GRANITE          6
+#define MAKO_SCHED_UPG_HOLOCENE         7
+#define MAKO_SCHED_UPG_PECTRA_BLOB      8
+#define MAKO_SCHED_UPG_ISTHMUS          9
+#define MAKO_SCHED_UPG_JOVIAN           10
+#define MAKO_SCHED_UPG_AZUL             11
+#define MAKO_SCHED_UPG_BERYL            12
+#define MAKO_SCHED_UPG_COBALT           13
+#define MAKO_SCHED_UPG_DENIM            14
+#define MAKO_SCHED_UPG_EVEREST          15
+#define MAKO_SCHED_UPG_ZENITH           16
+#define MAKO_SCHED_UPG_COUNT            17
+
+/* MakoUpgSchedule (128 bytes = 16 x u64 timestamps for Regolith..Zenith; UINT64_MAX = None) */
+#define SCHED_REGOLITH                  0
+#define SCHED_CANYON                    8
+#define SCHED_DELTA                     16
+#define SCHED_ECOTONE                   24
+#define SCHED_FJORD                     32
+#define SCHED_GRANITE                   40
+#define SCHED_HOLOCENE                  48
+#define SCHED_PECTRA_BLOB               56
+#define SCHED_ISTHMUS                   64
+#define SCHED_JOVIAN                    72
+#define SCHED_AZUL                      80
+#define SCHED_BERYL                     88
+#define SCHED_COBALT                    96
+#define SCHED_DENIM                     104
+#define SCHED_EVEREST                   112
+#define SCHED_ZENITH                    120
+#define SCHED_SIZE                      128
+
+#define MAKO_ETH_FORK_PRE_SHANGHAI      6
+#define MAKO_FORK_COND_NEVER            0
+#define MAKO_FORK_COND_BLOCK            1
+#define MAKO_FORK_COND_TIMESTAMP        2
+
+/* SystemConfig UpdateDataValidator error codes (genesis/src/updates/validator.rs) */
+#define MAKO_UPDVAL_OK                  0
+#define MAKO_UPDVAL_BAD_LEN             1
+#define MAKO_UPDVAL_PTR_DECODE          2
+#define MAKO_UPDVAL_BAD_PTR             3
+#define MAKO_UPDVAL_LEN_DECODE          4
+#define MAKO_UPDVAL_BAD_DATA_LEN        5
+#define MAKO_DENIM_GAS_SCALE            10
+
 #endif /* MAKO_LAYOUT_INC */
