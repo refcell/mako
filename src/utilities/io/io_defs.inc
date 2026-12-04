@@ -143,4 +143,46 @@
 #define IPC_CONN_TX_MSGS      104   /* u64: saturating sent message count */
 #define IPC_CONN_SIZE         112
 
+/* Crash-safe Write-Ahead Log (WAL) over IoVtable disk ops (src/utilities/io/wal.S). */
+#define WAL_MAGIC_LO          0x574D    /* "MWAL" little-endian: 0x4C41574D */
+#define WAL_MAGIC_HI          0x4C41
+#define WAL_HDR_SIZE          24        /* 4B magic + 4B flags + 8B seq + 4B len + 4B crc32c */
+#define WAL_CRC_HDR_LEN       20        /* CRC32C covers header[0..20) || payload[0..len) */
+#define WAL_MAX_PAYLOAD       65536     /* max single-record payload (matches BUFIO_MAX_CAP) */
+#define WAL_MAX_LOG_BYTES_HI  0x4000    /* WAL_MAX_LOG_BYTES = 1 << 30 (1 GiB) via lsl #16 */
+#define WAL_IO_MAX_RETRIES    64        /* bounded retry cap for partial disk reads/writes */
+#define WAL_MAX_RECOVER_RECS  1048576   /* bounded max records per recover scan */
+
+/* WAL record type flags (low 8 bits of header flags; bits 8..31 reserved/zero). */
+#define WAL_TYPE_DATA         1
+#define WAL_TYPE_CHECKPOINT   2
+#define WAL_TYPE_TOMBSTONE    3
+
+/* WAL recovery stop reasons. */
+#define WAL_STOP_EOF          0         /* clean end-of-log (EOF or zero-padded tail) */
+#define WAL_STOP_TEAR         1         /* torn header or truncated payload */
+#define WAL_STOP_CORRUPT      2         /* bad magic/flags/len or CRC32C mismatch */
+#define WAL_STOP_SEQ_GAP      3         /* sequence number discontinuity */
+#define WAL_STOP_LIMIT        4         /* stopped at caller max_records limit */
+
+/* MakoWalRecHdr: 48 bytes (decoded in-memory header). */
+#define WAL_RH_MAGIC          0
+#define WAL_RH_FLAGS          8
+#define WAL_RH_SEQ            16
+#define WAL_RH_LEN            24
+#define WAL_RH_CRC            32
+#define WAL_RH_RESERVED       40
+#define WAL_RH_SIZE           48
+
+/* MakoWalState: 64 bytes (writer/recovery state over IoVtable disk ops). */
+#define WAL_VT                0
+#define WAL_WRITE_OFF         8
+#define WAL_NEXT_SEQ          16
+#define WAL_MAX_BYTES         24
+#define WAL_RECORDS           32
+#define WAL_CHECKPOINT_SEQ    40
+#define WAL_STOP_REASON       48
+#define WAL_TRUNCATE_OFF      56
+#define WAL_SIZE              64
+
 #endif /* MAKO_IO_DEFS_INC */
