@@ -212,6 +212,52 @@ FN_BEGIN mako_evm_state_reset_slots
     ret
 FN_END mako_evm_state_reset_slots
 
+/* void mako_evm_slot_zero_current(EvmSlotEntry *se).
+ * Zeroes the 32-byte current value of a storage slot entry. */
+FN_BEGIN mako_evm_slot_zero_current
+    stp     xzr, xzr, [x0, #EVM_SE_CURRENT]
+    stp     xzr, xzr, [x0, #(EVM_SE_CURRENT + 16)]
+    ret
+FN_END mako_evm_slot_zero_current
+
+/* void mako_evm_state_sweep_sd_slots(EvmState *st).
+ * EIP-6780: zeroes current value of every storage slot owned by a selfdestructed account
+ * before mako_evm_state_reset_accts clears EVM_AF_SELFDESTRUCT. */
+FN_BEGIN mako_evm_state_sweep_sd_slots
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    str     x23, [sp, #48]
+    mov     x19, x0                          // st
+    ldr     x20, [x19, #EVM_ST_SLOTS_PTR]    // slots_ptr
+    ldr     x21, [x19, #EVM_ST_SLOTS_LEN]    // slots_len
+    ldr     x22, [x19, #EVM_ST_ACCTS_PTR]    // accts_ptr
+    mov     x23, #0                          // i = 0
+.Lsss_loop:
+    cmp     x23, x21
+    b.hs    .Lsss_done
+    mov     x0, x19
+    add     x1, x20, x23, lsl #7             // &slots[i].addr (EVM_SE_ADDR == 0)
+    bl      SYM(mako_evm_state_find_acct)
+    tbnz    x0, #63, .Lsss_next
+    add     x2, x22, x0, lsl #7              // &accts[idx]
+    ldr     x3, [x2, #EVM_AE_FLAGS]
+    tst     x3, #EVM_AF_SELFDESTRUCT
+    b.eq    .Lsss_next
+    add     x0, x20, x23, lsl #7             // &slots[i]
+    bl      SYM(mako_evm_slot_zero_current)
+.Lsss_next:
+    add     x23, x23, #1
+    b       .Lsss_loop
+.Lsss_done:
+    ldr     x23, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+FN_END mako_evm_state_sweep_sd_slots
+
 /* void mako_evm_state_tx_reset(EvmState *st).
  * Commits transaction state, sweeps selfdestructs, clears transient storage and journal. */
 FN_BEGIN mako_evm_state_tx_reset
@@ -219,6 +265,8 @@ FN_BEGIN mako_evm_state_tx_reset
     mov     x29, sp
     stp     x19, xzr, [sp, #16]
     mov     x19, x0
+    bl      SYM(mako_evm_state_sweep_sd_slots)
+    mov     x0, x19
     bl      SYM(mako_evm_state_reset_accts)
     mov     x0, x19
     bl      SYM(mako_evm_state_reset_slots)

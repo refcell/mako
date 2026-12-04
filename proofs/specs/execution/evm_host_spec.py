@@ -196,9 +196,6 @@ def _host_call_handler(
         )
         st.regs[0] = ret
         return
-    if False:
-        clobber_caller_saved(st, f"vfn_{st.steps}")
-        return
     if target in ("mako_evm_frame_init", "mako_evm_analyze_jumpdests", "mako_evm_run"):
         clobber_caller_saved(st, f"run_{st.steps}")
         return
@@ -213,7 +210,6 @@ def _host_call_handler(
         return
     if target == "mako_evm_journal_revert":
         clobber_caller_saved(st, f"jr_{st.steps}")
-        st.regs[0] = bv64(MAKO_OK)
         return
     if target in ("mako_u256_is_zero", "mako_evm_eip7702_parse"):
         clobber_caller_saved(st, f"bool_{st.steps}")
@@ -259,6 +255,18 @@ def _host_call_handler(
         st.path_conds.append(
             z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_UNDERFLOW), ret == bv64(MAKO_ERR_FULL))
         )
+        st.regs[0] = ret
+        return
+    if target == "mako_evm_host_burn_balance":
+        clobber_caller_saved(st, f"bb_{st.steps}")
+        ret = z3.BitVec(f"bb_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(ret == bv64(MAKO_OK), ret == bv64(MAKO_ERR_FULL)))
+        st.regs[0] = ret
+        return
+    if target == "mako_addr_eq":
+        clobber_caller_saved(st, f"aeq_{st.steps}")
+        ret = z3.BitVec(f"aeq_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(ret == bv64(0), ret == bv64(1)))
         st.regs[0] = ret
         return
     if target in (
@@ -424,6 +432,13 @@ register_spec(ProofSpec(
 ))
 
 register_spec(ProofSpec(
+    name="mako_evm_host_burn_balance",
+    setup=lambda st: _setup_host_accts(st, ((1, 20, False),)),
+    precond=_pre_host_accts,
+    call_handler=_host_call_handler,
+))
+
+register_spec(ProofSpec(
     name="mako_evm_host_selfdestruct",
     stack_limit=256,
     setup=lambda st: st.regions.extend([
@@ -463,6 +478,17 @@ register_spec(ProofSpec(
     call_handler=_host_call_handler,
 ))
 
+
+def _post_host_exec_ret(e: SymState, r: SymState) -> z3.BoolRef:
+    del e
+    return z3.Or(
+        r.regs[0] == bv64(MAKO_OK),
+        r.regs[0] == bv64(MAKO_ERR_FULL),
+        r.regs[0] == bv64(MAKO_ERR_INVALID),
+        r.regs[0] == bv64(MAKO_ERR_BOUNDS),
+        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+    )
+
 register_spec(ProofSpec(
     name="mako_evm_host_call",
     stack_limit=352,
@@ -477,6 +503,7 @@ register_spec(ProofSpec(
         _disjoint(st.regs[1], bv64(EVM_CALL_PARAMS_SIZE), st.regs[2], bv64(EVM_CALL_RESULT_SIZE)),
     ),
     call_handler=_host_call_handler,
+    postcond=_post_host_exec_ret,
 ))
 
 register_spec(ProofSpec(
@@ -493,6 +520,7 @@ register_spec(ProofSpec(
         _disjoint(st.regs[1], bv64(EVM_CREATE_PARAMS_SIZE), st.regs[2], bv64(EVM_CALL_RESULT_SIZE)),
     ),
     call_handler=_host_call_handler,
+    postcond=_post_host_exec_ret,
 ))
 
 register_spec(ProofSpec(

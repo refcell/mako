@@ -40,6 +40,7 @@ EVM_ST_LOGS_CAP = 112
 EVM_AE_NONCE = 56
 EVM_AE_CODE_PTR = 64
 EVM_AE_CODE_LEN = 72
+EVM_SE_CURRENT = 96
 
 EVM_TXO_GAS_USED = 16
 EVM_TXO_GAS_REFUNDED = 24
@@ -50,6 +51,7 @@ MAKO_OK = 0
 MAKO_ERR_INVALID = -1
 MAKO_ERR_OVERFLOW = -2
 MAKO_ERR_UNDERFLOW = -3
+MAKO_ERR_NOT_FOUND = -13
 MAKO_ERR_FULL = -14
 EVM_SPEC_AZUL = 9
 EVM_TX_TYPE_DEPOSIT = 0x7E
@@ -179,9 +181,24 @@ def _etx_call_handler(
         clobber_caller_saved(st, tag)
         return
     if target in ("mako_evm_state_reset_accts", "mako_evm_state_reset_slots",
-                  "mako_evm_state_tx_reset"):
+                  "mako_evm_state_sweep_sd_slots", "mako_evm_state_tx_reset"):
         check_mem_access(st, st.regs[0], EVM_STATE_SIZE, True, obligations, f"rst_0x{st.pc:x}")
         clobber_caller_saved(st, tag)
+        return
+    if target == "mako_evm_slot_zero_current":
+        check_mem_access(st, st.regs[0], EVM_SE_SIZE, True, obligations, f"szc_0x{st.pc:x}")
+        clobber_caller_saved(st, tag)
+        return
+    if target == "mako_evm_state_find_acct":
+        st_ptr = st.regs[0]
+        check_mem_access(st, st_ptr, EVM_STATE_SIZE, False, obligations, f"fa_s_0x{st.pc:x}")
+        check_mem_access(st, st.regs[1], 20, False, obligations, f"fa_a_0x{st.pc:x}")
+        alen = st.mem.load(st_ptr + bv64(EVM_ST_ACCTS_LEN), 8)
+        clobber_caller_saved(st, tag)
+        st.path_conds.append(z3.Or(
+            st.regs[0] == bv64(MAKO_ERR_NOT_FOUND),
+            z3.ULT(st.regs[0], alen),
+        ))
         return
     if target in ("mako_evm_state_add_balance", "mako_evm_state_sub_balance"):
         check_mem_access(st, st.regs[0], EVM_STATE_SIZE, True, obligations, f"bal_s_0x{st.pc:x}")
@@ -567,6 +584,79 @@ register_spec(ProofSpec(
         ),
     ),
 ))
+
+register_spec(ProofSpec(
+    name="mako_evm_slot_zero_current",
+    setup=lambda st: st.regions.append(
+        MemRegion("slot", st.regs[0], bv64(EVM_SE_SIZE), writable=True),
+    ),
+    postcond=lambda e, r: z3.And(
+        r.mem.load(e.regs[0] + bv64(EVM_SE_CURRENT), 8) == bv64(0),
+        r.mem.load(e.regs[0] + bv64(EVM_SE_CURRENT + 8), 8) == bv64(0),
+        r.mem.load(e.regs[0] + bv64(EVM_SE_CURRENT + 16), 8) == bv64(0),
+        r.mem.load(e.regs[0] + bv64(EVM_SE_CURRENT + 24), 8) == bv64(0),
+    ),
+))
+
+
+def _setup_sweep_sd_slots(st: SymState) -> None:
+    st_p = st.regs[0]
+    slp, sll = z3.BitVec("sss_slp", 64), z3.BitVec("sss_sll", 64)
+    acp, acl = z3.BitVec("sss_acp", 64), z3.BitVec("sss_acl", 64)
+    st.sym_addrs.update({"slp": slp, "sll": sll, "acp": acp, "acl": acl})
+    st.mem = (
+        st.mem.store(st_p + bv64(EVM_ST_SLOTS_PTR), slp, 8)
+        .store(st_p + bv64(EVM_ST_SLOTS_LEN), sll, 8)
+        .store(st_p + bv64(EVM_ST_ACCTS_PTR), acp, 8)
+        .store(st_p + bv64(EVM_ST_ACCTS_LEN), acl, 8)
+    )
+    st.regions.extend([
+        MemRegion("state", st_p, bv64(EVM_STATE_SIZE), writable=False),
+        MemRegion("slots", slp, sll * bv64(EVM_SE_SIZE), writable=True),
+        MemRegion("accts", acp, acl * bv64(EVM_AE_SIZE), writable=False),
+    ])
+
+
+register_spec(ProofSpec(
+    name="mako_evm_state_sweep_sd_slots",
+    setup=_setup_sweep_sd_slots,
+    precond=lambda st: z3.And(
+        z3.ULE(st.sym_addrs["sll"], bv64(1024)),
+        z3.ULE(st.sym_addrs["acl"], bv64(1024)),
+        _disjoint(
+            st.regs[0], bv64(EVM_STATE_SIZE),
+            st.sym_addrs["slp"], st.sym_addrs["sll"] * bv64(EVM_SE_SIZE),
+        ),
+        _disjoint(
+            st.regs[0], bv64(EVM_STATE_SIZE),
+            st.sym_addrs["acp"], st.sym_addrs["acl"] * bv64(EVM_AE_SIZE),
+        ),
+        _disjoint(
+            st.sym_addrs["slp"], st.sym_addrs["sll"] * bv64(EVM_SE_SIZE),
+            st.sym_addrs["acp"], st.sym_addrs["acl"] * bv64(EVM_AE_SIZE),
+        ),
+    ),
+    call_handler=_etx_call_handler,
+    loops=(
+        LoopInvariant(
+            label=".Lsss_loop",
+            invariant=lambda e, st: z3.And(
+                _saved_frame(e, st, 64, (19, 20, 21, 22, 23)),
+                st.regs[19] == e.regs[0],
+                st.regs[20] == e.sym_addrs["slp"],
+                st.regs[21] == e.sym_addrs["sll"],
+                st.regs[22] == e.sym_addrs["acp"],
+                st.mem.load(st.regs[19] + bv64(EVM_ST_ACCTS_LEN), 8) == e.sym_addrs["acl"],
+                z3.ULE(st.regs[23], st.regs[21]),
+            ),
+            variant=lambda e, st: st.regs[21] - st.regs[23],
+            havoc_regs=(0, 1, 2, 3, 4, 19, 20, 21, 22, 23, 29),
+            havoc_mem=True,
+            havoc_sp=True,
+        ),
+    ),
+))
+
 
 register_spec(ProofSpec(
     name="mako_evm_state_tx_reset",

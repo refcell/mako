@@ -679,6 +679,41 @@ FN_BEGIN mako_evm_state_mark_selfdestruct
     ret
 FN_END mako_evm_state_mark_selfdestruct
 
+/* i64 mako_evm_host_burn_balance(EvmHost *host, const u8 addr[20]) -> MAKO_OK | FULL.
+ * EIP-6780: journals old balance and zeroes addr's balance when same-tx created contract
+ * self-destructs with beneficiary == self. */
+FN_BEGIN mako_evm_host_burn_balance
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    ldr     x19, [x0, #EVM_H_STATE_PTR]      // st
+    mov     x0, x19
+    add     x2, sp, #32                      // idx_out
+    bl      SYM(mako_evm_state_get_acct)
+    cbnz    x0, .Lhbb_done
+    ldr     x20, [sp, #32]                   // idx
+    ldr     x4, [x19, #EVM_ST_ACCTS_PTR]
+    add     x3, x4, x20, lsl #7
+    add     x3, x3, #EVM_AE_BALANCE
+    mov     x0, x19
+    mov     x1, #EVM_JK_BALANCE
+    mov     x2, x20
+    bl      SYM(mako_evm_journal_push)
+    cbnz    x0, .Lhbb_done
+    ldr     x4, [x19, #EVM_ST_ACCTS_PTR]
+    add     x3, x4, x20, lsl #7
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    stp     xzr, xzr, [x3, #EVM_AE_BALANCE]
+    stp     xzr, xzr, [x3, #(EVM_AE_BALANCE + 16)]
+    mov     x0, #MAKO_OK
+    ret
+.Lhbb_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_evm_host_burn_balance
+
 /* i64 mako_evm_host_selfdestruct(
  *     EvmHost *host, const u8 addr[20], const u8 benef[20], EvmSelfdestructInfo *sd_out). */
 FN_BEGIN mako_evm_host_selfdestruct
@@ -706,6 +741,22 @@ FN_BEGIN mako_evm_host_selfdestruct
     eor     x4, x0, #1                       // has_balance
     str     x4, [sp, #208]
 
+    /* EIP-6780: same-tx created contract with benef == self burns balance immediately. */
+    ldr     x5, [sp, #(48 + EVM_AI_FLAGS)]
+    tst     x5, #EVM_AF_CREATED
+    b.eq    .Lhsd_xfer
+    mov     x0, x20
+    mov     x1, x21
+    bl      SYM(mako_addr_eq)
+    cbz     x0, .Lhsd_xfer
+    ldr     x4, [sp, #208]
+    cbz     x4, .Lhsd_mark
+    mov     x0, x19
+    mov     x1, x20
+    bl      SYM(mako_evm_host_burn_balance)
+    cbnz    x0, .Lhsd_done
+    b       .Lhsd_mark
+.Lhsd_xfer:
     /* Transfer full balance from addr -> benef (journaled). */
     mov     x0, x19
     mov     x1, x20
@@ -713,6 +764,7 @@ FN_BEGIN mako_evm_host_selfdestruct
     add     x3, sp, #(48 + EVM_AI_BALANCE)
     bl      SYM(mako_evm_host_transfer)
     cbnz    x0, .Lhsd_done
+.Lhsd_mark:
     ldr     x0, [x19, #EVM_H_STATE_PTR]
     mov     x1, x20
     bl      SYM(mako_evm_state_mark_selfdestruct)
@@ -1297,6 +1349,7 @@ FN_BEGIN mako_evm_host_create
     mov     x0, x22
     ldr     x1, [sp, #264]
     bl      SYM(mako_evm_journal_revert)
+    mov     x0, #MAKO_OK
 .Lhcr_done:
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]

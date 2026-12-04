@@ -516,6 +516,8 @@ FN_BEGIN mako_evm_create_finish
     b.eq    .Lcrf_ok
     cmp     x5, #EVM_STATUS_RETURN
     b.eq    .Lcrf_ok
+    cmp     x5, #EVM_STATUS_SELFDESTRUCT
+    b.eq    .Lcrf_ok
 
     /* Failed / reverted CREATE: preserve returndata, push 0. */
     ldr     x1, [x20, #EVM_CRES_OUT_LEN]
