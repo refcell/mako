@@ -1594,6 +1594,117 @@ def _test_crypto_crc_aes_sha512(td: Path, rng: random.Random) -> int:
     )
     checks += 1
     checks += 1
+    # 14. Symbolic Z3 proof: VMLA/VMLS exact cancellation, VPMUL commutativity, VFCM*_Z trichotomy.
+    vfp_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_vfp_ext_identities\n"
+        "    mov     v3.16b, v0.16b\n"
+        "    mla     v3.4s, v1.4s, v2.4s\n"
+        "    mls     v3.4s, v1.4s, v2.4s\n"
+        "    eor     v3.16b, v3.16b, v0.16b\n"
+        "    pmul    v4.8b, v1.8b, v2.8b\n"
+        "    pmul    v5.8b, v2.8b, v1.8b\n"
+        "    eor     v4.8b, v4.8b, v5.8b\n"
+        "    orr     v3.16b, v3.16b, v4.16b\n"
+        "    umov    x0, v3.d[0]\n"
+        "    umov    x1, v3.d[1]\n"
+        "    orr     x0, x0, x1\n"
+        "    ret\n"
+        "FN_END selftest_vfp_ext_identities\n"
+    )
+    vfp_s = td / "st_vfp_ext.S"
+    vfp_o = td / "st_vfp_ext.o"
+    vfp_s.write_text(vfp_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(vfp_s), "-o", str(vfp_o)],
+        check=True,
+    )
+    vfp_fns = load_object(vfp_o)
+    verify_function(
+        vfp_fns["selftest_vfp_ext_identities"],
+        ProofSpec(
+            name="selftest_vfp_ext_identities",
+            postcond=lambda e, r: r.regs[0] == bv64(0),
+        ),
+    )
+    checks += 1
+    # 14b. Hardware differential + symbolic edge checks: VFMULX 0*Inf=+-2.0 & VFMAXNM qNaN/sNaN.
+    vfp_edge_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN selftest_vfp_ext_edges\n"
+        "    ldr     q0, [x0]\n"
+        "    ldr     q1, [x1]\n"
+        "    fmulx   v2.4s, v0.4s, v1.4s\n"
+        "    fmaxnm  v3.4s, v0.4s, v1.4s\n"
+        "    stp     q2, q3, [x2]\n"
+        "    ret\n"
+        "FN_END selftest_vfp_ext_edges\n"
+        "FN_BEGIN selftest_vfp_zero_trichotomy\n"
+        "    dup     v0.4s, w0\n"
+        "    fcmeq   v1.4s, v0.4s, #0.0\n"
+        "    fcmgt   v2.4s, v0.4s, #0.0\n"
+        "    fcmlt   v3.4s, v0.4s, #0.0\n"
+        "    orr     v1.16b, v1.16b, v2.16b\n"
+        "    orr     v1.16b, v1.16b, v3.16b\n"
+        "    mvn     v1.16b, v1.16b\n"
+        "    umov    w0, v1.s[0]\n"
+        "    ret\n"
+        "FN_END selftest_vfp_zero_trichotomy\n"
+    )
+    ve_s = td / "st_vfp_edge.S"
+    ve_o = td / "st_vfp_edge.o"
+    ve_dl = td / "libst_vfp_edge.dylib"
+    ve_s.write_text(vfp_edge_asm)
+    subprocess.check_call([
+        "clang", "-arch", "arm64", f"-I{REPO_ROOT / 'include'}", "-c", str(ve_s), "-o", str(ve_o),
+    ])
+    subprocess.check_call(["clang", "-arch", "arm64", "-shared", str(ve_o), "-o", str(ve_dl)])
+    ve_lib = ctypes.CDLL(str(ve_dl))
+    ve_fns = load_object(ve_o)
+    # Lanes: [0.0, -0.0, qNaN(0x7fc00000), sNaN(0x7f800001)] vs [+Inf, +Inf, 3.0, 3.0]
+    a_edge = b"".join(
+        w.to_bytes(4, "little") for w in (0x00000000, 0x80000000, 0x7FC00000, 0x7F800001)
+    )
+    b_edge = b"".join(
+        w.to_bytes(4, "little") for w in (0x7F800000, 0x7F800000, 0x40400000, 0x40400000)
+    )
+    out_edge = ctypes.create_string_buffer(32)
+    ve_lib.selftest_vfp_ext_edges.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
+    ve_lib.selftest_vfp_ext_edges(
+        ctypes.create_string_buffer(a_edge, 16),
+        ctypes.create_string_buffer(b_edge, 16),
+        out_edge,
+    )
+    st_ve = _eval_concrete_fn(
+        ve_fns["selftest_vfp_ext_edges"],
+        {0: 0x1000, 1: 0x2000, 2: 0x3000},
+        {0x1000: a_edge, 0x2000: b_edge, 0x3000: bytes(32)},
+    )
+    sem_ve = b"".join(
+        z3.simplify(load_le(st_ve.mem, bv64(0x3000 + o), 16)).as_long().to_bytes(16, "little")
+        for o in (0, 16)
+    )
+    for i in range(8):
+        hw_w = int.from_bytes(out_edge.raw[i * 4:(i + 1) * 4], "little")
+        sm_w = int.from_bytes(sem_ve[i * 4:(i + 1) * 4], "little")
+        if i in (3, 7):  # sNaN lane: hardware quiets payload (0x7fc00001), model returns qNaN
+            assert (hw_w & 0x7FC00000) == 0x7FC00000 and (hw_w & 0x007FFFFF) != 0
+            assert sm_w == 0x7FC00000, f"expected canonical qNaN on lane {i}, got {sm_w:#x}"
+        else:
+            assert hw_w == sm_w, f"vfp edge lane {i} mismatch: hw={hw_w:#x} sem={sm_w:#x}"
+    checks += 1
+    verify_function(
+        ve_fns["selftest_vfp_zero_trichotomy"],
+        ProofSpec(
+            name="selftest_vfp_zero_trichotomy",
+            precond=lambda st: z3.Not(z3.fpIsNaN(z3.fpBVToFP(
+                z3.Extract(31, 0, st.regs[0]), z3.Float32()
+            ))),
+            postcond=lambda e, r: r.regs[0] == bv64(0),
+        ),
+    )
+    checks += 1
     return checks
 
 

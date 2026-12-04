@@ -48,7 +48,11 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
    `isa_neon_wide.py`: widening long/wide `SADDL`/`UADDL`/`SADDW`/`UADDW`/`SSUBL`/`USUBL`/`SSUBW`/
    `USUBW`/`SMULL`/`UMULL`/`SMLAL`/`UMLAL`/`SMLSL`/`UMLSL`/`SABDL`/`UABDL` (`*2`), pairwise `ADDP`/
    `SMAXP`/`SMINP`/`UMAXP`/`UMINP`/`SADDLP`/`UADDLP`/`SADALP`/`UADALP`, across-vector `SADDLV`/
-   `UADDLV`, and signed zero-compares `CMEQ`/`CMGT`/`CMGE`/`CMLT`/`CMLE #0`),
+   `UADDLV`, and signed zero-compares `CMEQ`/`CMGT`/`CMGE`/`CMLT`/`CMLE #0`; `isa_vfp_ext.py`:
+   vector FP rounding/minmax/pairwise/zero-cmp/convert `VFMAXNM`/`VFMINNM`/`VFADDP`/`VFMAXP`/
+   `VFMINP`/`VFMAXNMP`/`VFMINNMP`/`VFACGT`/`VFACGE`/`VFMULX`/`VFRINT*`/`VFCM*_Z`/`VFMAXV`/
+   `VFMINV`/`VFMAXNMV`/`VFMINNMV`/`VFCVTN`/`VFCVTL` and integer `VMLA`/`VMLS`/`VPMUL`/
+   `VSQDMULH`/`VSQRDMULH`),
    with sound `QF_BV`-proven mod-$2^{64}$ read-over-write simplification.
 4. **Universal Safety + Functional Refinement (`proofs/verifier/spec_api.py`):**
    For every function `f`, Z3 proves `UNSAT` on the negation of:
@@ -114,10 +118,10 @@ The TCB consists of:
 To shrink the ISA-modeling risk, `just verify-selftest` (`proofs/verifier/selftest_cpu.py` +
 `fuzz_isa_cpu.py`) links compiled assembly into a native shared library and differentially tests
 our formal AArch64 operational semantics directly against real Apple Silicon hardware execution
-across randomized + boundary inputs covering 100% of executable decoded opcodes (357 opcodes,
+across randomized + boundary inputs covering 100% of executable decoded opcodes (388 opcodes,
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, structure LD2-4/ST2-4/LD1R-4R, Crypto, LSE,
 LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/FP32/FP64, widening/pairwise/sat).
-`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 54 fail-closed checks
+`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 56 fail-closed checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,

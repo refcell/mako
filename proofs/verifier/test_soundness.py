@@ -24,6 +24,7 @@ from spec_api import (  # noqa: E402
     ProofSpec,
     _abstract_selects_norm,
     _try_qflia_unsat,
+    _try_monotone_fastpath,
     assert_only_modified,
     check_contract_cycles,
     check_smt2_file,
@@ -887,6 +888,100 @@ def run_soundness_suite(td: Path | None = None) -> int:
         raise AssertionError("soundness failure: AST get_id() recycling aliased Select in norm")
     if _try_qflia_unsat(rc_false, timeout_ms=500, allow_nia=True):
         raise AssertionError("soundness failure: AST get_id() recycling aliased Select in qflia")
+    n += 1
+
+    # 55. VSQDMULH MIN_INT*MIN_INT saturation must saturate to MAX_INT (fail-closed on wrap).
+    sqd_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_sqdmulh_sat\n"
+        "    dup     v0.4s, w0\n"
+        "    sqdmulh v0.4s, v0.4s, v0.4s\n"
+        "    umov    w0, v0.s[0]\n"
+        "    ret\n"
+        "FN_END snd_sqdmulh_sat\n"
+    )
+    sqd_s = td / "snd_sqdmulh.S"
+    sqd_o = td / "snd_sqdmulh.o"
+    sqd_s.write_text(sqd_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(sqd_s), "-o", str(sqd_o)],
+        check=True,
+    )
+    sqd_fn = load_object(sqd_o)["snd_sqdmulh_sat"]
+    _expect_fail(
+        "sqdmulh_min_x_min_must_not_wrap",
+        lambda: verify_function(
+            sqd_fn,
+            ProofSpec(
+                name="snd_sqdmulh_bad",
+                precond=lambda st: z3.Extract(31, 0, st.regs[0]) == z3.BitVecVal(0x80000000, 32),
+                postcond=lambda e, r: z3.Extract(31, 0, r.regs[0]) == z3.BitVecVal(0x80000000, 32),
+            ),
+        ),
+    )
+    verify_function(
+        sqd_fn,
+        ProofSpec(
+            name="snd_sqdmulh_ok",
+            precond=lambda st: z3.Extract(31, 0, st.regs[0]) == z3.BitVecVal(0x80000000, 32),
+            postcond=lambda e, r: z3.Extract(31, 0, r.regs[0]) == z3.BitVecVal(0x7FFFFFFF, 32),
+        ),
+    )
+    n += 1
+
+    # 56. QF_BVFP logic selection & AUFBV ForAll Skolem+Select(Store) fast-path must fail closed.
+    fp_asm = (
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd_fp_cmpz\n"
+        "    dup     v0.4s, w0\n"
+        "    fcmeq   v1.4s, v0.4s, #0.0\n"
+        "    fcmgt   v2.4s, v0.4s, #0.0\n"
+        "    orr     v1.16b, v1.16b, v2.16b\n"
+        "    umov    w0, v1.s[0]\n"
+        "    ret\n"
+        "FN_END snd_fp_cmpz\n"
+    )
+    fp_s = td / "snd_fp_cmpz.S"
+    fp_o = td / "snd_fp_cmpz.o"
+    fp_s.write_text(fp_asm)
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(fp_s), "-o", str(fp_o)],
+        check=True,
+    )
+    fp_fn = load_object(fp_o)["snd_fp_cmpz"]
+    _expect_fail(
+        "fp_cmpz_negative_not_ge_zero",
+        lambda: verify_function(
+            fp_fn,
+            ProofSpec(
+                name="snd_fp_cmpz_bad",
+                precond=lambda st: z3.Not(z3.fpIsNaN(z3.fpBVToFP(
+                    z3.Extract(31, 0, st.regs[0]), z3.Float32()
+                ))),
+                postcond=lambda e, r: z3.Extract(31, 0, r.regs[0]) == z3.BitVecVal(0xFFFFFFFF, 32),
+            ),
+        ),
+    )
+    au_m = z3.Array("au_m", z3.BitVecSort(64), z3.BitVecSort(8))
+    au_x, au_y, au_n, au_k, au_i = z3.BitVecs("au_x au_y au_n au_k au_i", 64)
+    au_v = z3.BitVec("au_v", 8)
+    au_bad = z3.Implies(
+        z3.And(
+            z3.ULT(au_k, au_n),
+            z3.ForAll([au_i], z3.Implies(z3.ULT(au_i, au_n), z3.Select(au_m, au_y + au_i) == 0)),
+        ),
+        z3.ForAll(
+            [au_i],
+            z3.Implies(
+                z3.ULT(au_i, au_n),
+                z3.Select(z3.Store(au_m, au_x + au_k, au_v), au_y + au_i) == 0,
+            ),
+        ),
+    )
+    if _try_monotone_fastpath(au_bad, "AUFBV"):
+        raise AssertionError("soundness failure: AUFBV Skolem fastpath proved overlapping Store")
     n += 1
 
     return n

@@ -506,11 +506,37 @@ def _has_quantifier(expr: z3.ExprRef) -> bool:
 
 
 def _logic_for(exprs: List[z3.BoolRef]) -> str:
-    if any(_has_quantifier(e) for e in exprs):
-        return "AUFBV"
-    if any(_has_array(e) for e in exprs):
-        return "QF_AUFBV"
-    return "QF_BV"
+    """Select the tightest Z3 logic covering quantifiers, arrays, and IEEE-754 floats."""
+    has_q = False
+    has_arr = False
+    has_fp = False
+    seen: set[int] = set()
+    stack: List[z3.ExprRef] = list(exprs)
+    while stack:
+        cur = stack.pop()
+        cid = cur.get_id()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if z3.is_quantifier(cur):
+            has_q = True
+            if has_fp:
+                break
+            stack.append(cur.body())
+            continue
+        sk = cur.sort_kind()
+        if sk == z3.Z3_ARRAY_SORT:
+            has_arr = True
+        elif sk in (z3.Z3_FLOATING_POINT_SORT, z3.Z3_ROUNDING_MODE_SORT):
+            has_fp = True
+            if has_q:
+                break
+        stack.extend(cur.children())
+    if has_q:
+        return "AUFBVFP" if has_fp else "AUFBV"
+    if has_arr:
+        return "QF_AUFBVFP" if has_fp else "QF_AUFBV"
+    return "QF_BVFP" if has_fp else "QF_BV"
 
 
 def _is_sat(conds: List[z3.BoolRef]) -> bool:
@@ -969,6 +995,61 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
                     s.set("timeout", 2000)
                     s.add(*all_c)
                     if s.check() == z3.unsat:
+                        return True
+        # 2a. Unary ForAll goal: fresh Skolem + universal instantiation + Select(Store) -> QF_UFLIA.
+        if z3.is_quantifier(goal) and goal.is_forall() and goal.num_vars() == 1:
+            used = _collect_var_names(hyps + [goal])
+            sk_name = "__mako_fa_sk"
+            n = 0
+            while sk_name in used:
+                n += 1
+                sk_name = f"__mako_fa_sk_{n}"
+            sk = z3.Const(sk_name, goal.var_sort(0))
+            body = z3.substitute_vars(goal.body(), sk)
+            if not _has_quantifier(body):
+                qf_h = [h for h in hyps if not _has_quantifier(h)]
+                inst_h: List[z3.BoolRef] = []
+                for h in hyps:
+                    if (
+                        z3.is_quantifier(h)
+                        and h.is_forall()
+                        and h.num_vars() == 1
+                        and h.var_sort(0) == sk.sort()
+                    ):
+                        hb = z3.substitute_vars(h.body(), sk)
+                        if not _has_quantifier(hb):
+                            inst_h.append(hb)
+                if inst_h:
+                    ss_memo: Dict[int, Tuple[z3.ExprRef, z3.ExprRef]] = {}
+                    aborted = [False]
+
+                    def _exp_ss(node: z3.ExprRef) -> z3.ExprRef:
+                        nid = node.get_id()
+                        ent = ss_memo.get(nid)
+                        if ent is not None:
+                            return ent[1]
+                        if len(ss_memo) > 4096:
+                            aborted[0] = True
+                            return node
+                        ch = [_exp_ss(c) for c in node.children()]
+                        if aborted[0]:
+                            return node
+                        if z3.is_select(node) and z3.is_store(ch[0]):
+                            st_arr = ch[0]
+                            res_n = z3.If(
+                                ch[1] == st_arr.arg(1),
+                                st_arr.arg(2),
+                                _exp_ss(z3.Select(st_arr.arg(0), ch[1])),
+                            )
+                        elif ch:
+                            res_n = node.decl()(*ch)
+                        else:
+                            res_n = node
+                        ss_memo[nid] = (node, res_n)
+                        return res_n
+
+                    cand = _exp_ss(z3.Implies(z3.And(*(qf_h + inst_h)), body))
+                    if not aborted[0] and _try_qflia_unsat(cand, timeout_ms=500):
                         return True
         return False
     # 2b. Fast exact mod-2^w QF_LIA / QF_UFLIA abstraction (pointer/interval/const-div).
