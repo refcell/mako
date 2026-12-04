@@ -313,6 +313,16 @@ def _ed_call_handler(st: SymState, target: str, obligations: list) -> None:
         st.mem = _store_pt(st.mem, d, out)
         clobber_caller_saved(st, f"smul_{st.steps}")
         return
+    if target == "mako_ed25519_scalar_mul_base_comb":
+        d, s = st.regs[0], st.regs[1]
+        check_mem_access(st, d, 128, True, obligations, f"smbc_d_{st.steps}")
+        check_mem_access(st, s, 32, False, obligations, f"smbc_s_{st.steps}")
+        sv = _load_u256(st.mem, s)
+        out = (_UF_SMUL_X(sv, *ED_BASE_TUP), _UF_SMUL_Y(sv, *ED_BASE_TUP),
+               _UF_SMUL_Z(sv, *ED_BASE_TUP), _UF_SMUL_T(sv, *ED_BASE_TUP))
+        st.mem = _store_pt(st.mem, d, out)
+        clobber_caller_saved(st, f"smbc_{st.steps}")
+        return
     if target == "mako_ed25519_scalar_mul_base":
         d, s = st.regs[0], st.regs[1]
         check_mem_access(st, d, 128, True, obligations, f"smulb_d_{st.steps}")

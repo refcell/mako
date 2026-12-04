@@ -615,3 +615,150 @@ FN_BEGIN mako_test_ed25519_shamir
     add     sp, sp, #896
     ret
 FN_END mako_test_ed25519_shamir
+
+/* =========================================================================
+ * Test 4: 4-table 4-bit Lim-Lee Comb base-point scalar mul differential
+ * ========================================================================= */
+
+SECTION_RODATA
+.p2align 4
+.Led_comb_test_B_enc:
+    .quad 0x6666666666666658, 0x6666666666666666
+    .quad 0x6666666666666666, 0x6666666666666666
+.Led_comb_test_L:
+    .quad 0x5812631a5cf5d3ed, 0x14def9dea2f79cd6
+    .quad 0x0000000000000000, 0x1000000000000000
+.text
+
+/* Stack (640B):
+ *   +0..31  : saved regs
+ *   +32..63 : prng[32]
+ *   +64..95 : s[32]
+ *   +96..223: B_pt[128]
+ *   +224..351: R_comb[128]
+ *   +352..479: R_ref[128]
+ *   +480..607: id_pt[128]
+ */
+FN_BEGIN mako_test_ed25519_comb
+    sub     sp, sp, #640
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+
+    /* Decode independent RFC 8032 base point B and Identity O */
+    add     x0, sp, #96
+    ADR_PAGE(x1, .Led_comb_test_B_enc)
+    ADD_PAGEOFF(x1, .Led_comb_test_B_enc)
+    bl      SYM(mako_ed25519_point_decode)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+    add     x0, sp, #480
+    bl      SYM(mako_ed25519_point_identity)
+
+    /* A. s = 0 -> [0]B == O */
+    stp     xzr, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    add     x0, sp, #224
+    add     x1, sp, #64
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
+    add     x0, sp, #224
+    add     x1, sp, #480
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+
+    /* B. s = 1 -> [1]B == B */
+    mov     x0, #1
+    str     x0, [sp, #64]
+    add     x0, sp, #224
+    add     x1, sp, #64
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
+    add     x0, sp, #224
+    add     x1, sp, #96
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+
+    /* C. s = L -> [L]B == O */
+    add     x0, sp, #224
+    ADR_PAGE(x1, .Led_comb_test_L)
+    ADD_PAGEOFF(x1, .Led_comb_test_L)
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
+    add     x0, sp, #224
+    add     x1, sp, #480
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+
+    /* D. s = 2^256 - 1 -> comb(s) == scalar_mul(s, B) */
+    mov     x0, #-1
+    stp     x0, x0, [sp, #64]
+    stp     x0, x0, [sp, #80]
+    add     x0, sp, #224
+    add     x1, sp, #64
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
+    add     x0, sp, #352
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_ed25519_scalar_mul)
+    add     x0, sp, #224
+    add     x1, sp, #352
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+
+    /* E. 16 PRNG scalars: differential comb(s) == scalar_mul(s, B) */
+    add     x0, sp, #32
+    movz    x1, #0xc0ab
+    movk    x1, #0xed25, lsl #16
+    bl      SYM(mako_prng_seed)
+    mov     x19, #16
+.Led_ct_loop:
+    mov     x20, #0
+.Led_ct_fill:
+    add     x0, sp, #32
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #64
+    str     x0, [x1, x20, lsl #3]
+    add     x20, x20, #1
+    cmp     x20, #4
+    b.lo    .Led_ct_fill
+    add     x0, sp, #224
+    add     x1, sp, #64
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
+    add     x0, sp, #352
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_ed25519_scalar_mul)
+    add     x0, sp, #224
+    add     x1, sp, #352
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+    subs    x19, x19, #1
+    b.ne    .Led_ct_loop
+
+    /* F. Alias-safe dst == s (scalar stored in first 32B of dst) */
+    ldp     x0, x1, [sp, #64]
+    ldp     x2, x3, [sp, #80]
+    stp     x0, x1, [sp, #224]
+    stp     x2, x3, [sp, #240]
+    add     x0, sp, #224
+    add     x1, sp, #224
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
+    add     x0, sp, #224
+    add     x1, sp, #352
+    bl      SYM(mako_ed25519_point_eq)
+    cmp     x0, #1
+    b.ne    .Led_ct_fail
+
+    mov     x0, #0
+    b       .Led_ct_done
+.Led_ct_fail:
+    mov     x0, #1
+.Led_ct_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #640
+    ret
+FN_END mako_test_ed25519_comb

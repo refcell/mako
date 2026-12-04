@@ -422,14 +422,12 @@ FN_BEGIN mako_ed25519_scalar_mul
 FN_END mako_ed25519_scalar_mul
 
 /* void mako_ed25519_scalar_mul_base(EdExt *dst, const U256 *s)
- * Constant-time base-point scalar multiplication: dst = [s]B.
+ * Constant-time base-point scalar multiplication: dst = [s]B via 4-table 4-bit Comb.
  */
 FN_BEGIN mako_ed25519_scalar_mul_base
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
-    ADR_PAGE(x2, .Led_base)
-    ADD_PAGEOFF(x2, .Led_base)
-    bl      SYM(mako_ed25519_scalar_mul)
+    bl      SYM(mako_ed25519_scalar_mul_base_comb)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_ed25519_scalar_mul_base
