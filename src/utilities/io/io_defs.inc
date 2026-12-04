@@ -185,4 +185,36 @@
 #define WAL_TRUNCATE_OFF      56
 #define WAL_SIZE              64
 
+/* Lock-free AArch64 LDAR/STLR SPSC ring buffer (src/utilities/io/spsc.S).
+ * 192 bytes = 3 x 64-byte cache lines to eliminate producer/consumer false sharing:
+ *   Line 0 (0..63):    immutable config {buf, cap, mask, flags}
+ *   Line 1 (64..127):  producer-owned {tail, cached_head, produced_ops, reserved_len}
+ *   Line 2 (128..191): consumer-owned {head, cached_tail, consumed_ops, peeked_len} */
+#define SPSC_MAX_CAP_SHIFT    30        /* max capacity = 1 << 30 (1 GiB) */
+#define SPSC_CACHELINE        64
+
+#define SPSC_BUF              0
+#define SPSC_CAP              8
+#define SPSC_MASK             16
+#define SPSC_FLAGS            24
+
+#define SPSC_TAIL             64        /* monotonic write cursor (STLR prod / LDAR cons) */
+#define SPSC_CACHED_HEAD      72        /* producer-private shadow of head */
+#define SPSC_PRODUCED         80        /* saturating producer commit counter */
+#define SPSC_RESERVED_LEN     88        /* active zero-copy write reservation length */
+
+#define SPSC_HEAD             128       /* monotonic read cursor (STLR cons / LDAR prod) */
+#define SPSC_CACHED_TAIL      136       /* consumer-private shadow of tail */
+#define SPSC_CONSUMED         144       /* saturating consumer commit counter */
+#define SPSC_PEEKED_LEN       152       /* active zero-copy read reservation length */
+
+#define SPSC_SIZE             192
+
+/* MakoSpscSpan: 32 bytes (two-segment zero-copy wrap-around slice descriptor). */
+#define SPSC_SPAN_PTR0        0
+#define SPSC_SPAN_LEN0        8
+#define SPSC_SPAN_PTR1        16
+#define SPSC_SPAN_LEN1        24
+#define SPSC_SPAN_SIZE        32
+
 #endif /* MAKO_IO_DEFS_INC */
