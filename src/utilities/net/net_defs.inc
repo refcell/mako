@@ -133,4 +133,40 @@
 #define ENR_R_SIG             112
 #define ENR_R_SIZE            176
 
+/* libp2p Multiaddr protocol codes & zero-alloc MakoMultiaddr (384 bytes). */
+#define MA_PROTO_IP4          4
+#define MA_PROTO_TCP          6
+#define MA_PROTO_IP6          41
+#define MA_PROTO_DNS4         54
+#define MA_PROTO_DNS6         55
+#define MA_PROTO_UDP          273
+#define MA_PROTO_P2P          421
+#define MA_PROTO_QUIC_V1      461
+
+#define MA_FLAG_IP4           1
+#define MA_FLAG_IP6           2
+#define MA_FLAG_DNS4          4
+#define MA_FLAG_DNS6          8
+#define MA_FLAG_TCP           16
+#define MA_FLAG_UDP           32
+#define MA_FLAG_QUIC_V1       64
+#define MA_FLAG_P2P           128
+
+#define MA_MAX_COMPONENTS     8
+#define MA_MAX_HOST_LEN       253
+#define MA_MAX_PEER_LEN       64
+#define MA_MAX_B58_LEN        96
+#define MA_MAX_BIN_LEN        512
+#define MA_MAX_TEXT_LEN       512
+
+#define MA_FLAGS              0
+#define MA_IPV4               8
+#define MA_PORT               16
+#define MA_HOST_LEN           24
+#define MA_PEER_LEN           32
+#define MA_IP6                40
+#define MA_PEER               56
+#define MA_HOST               120
+#define MA_SIZE               384
+
 #endif /* MAKO_NET_DEFS_INC */
