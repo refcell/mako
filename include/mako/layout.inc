@@ -1485,4 +1485,118 @@
 #define GHDR_PASSER_ROOT                104       /* u8[32] (Isthmus L2ToL1MessagePasser root) */
 #define GHDR_SIZE                       144
 
+/* Base RPC Block, Log, Genesis & Engine Payload V1..V5 / Envelope (rpc_block.S) */
+#define MAKO_RPCB_PV_V1                 1
+#define MAKO_RPCB_PV_V2                 2
+#define MAKO_RPCB_PV_V3                 3
+#define MAKO_RPCB_PV_V4                 4
+#define MAKO_RPCB_FLD_CORE              1         /* 14 core V1 fields present */
+#define MAKO_RPCB_FLD_WITHDRAWALS       2         /* withdrawals field present */
+#define MAKO_RPCB_FLD_BLOB_GAS          4         /* blobGasUsed present */
+#define MAKO_RPCB_FLD_EXCESS_BLOB       8         /* excessBlobGas present */
+#define MAKO_RPCB_FLD_WD_ROOT           16        /* withdrawalsRoot present */
+#define MAKO_RPCB_PERR_OK               0
+#define MAKO_RPCB_PERR_BAD_VERSION      1
+#define MAKO_RPCB_PERR_NONEMPTY_WD      2         /* BasePayloadError::NonEmptyL1Withdrawals */
+#define MAKO_RPCB_PERR_BLOB_TX          3         /* BasePayloadError::BlobTransaction */
+#define MAKO_RPCB_PERR_NONEMPTY_BLOBS   4         /* BasePayloadError::NonEmptyBlobVersionedHash */
+#define MAKO_RPCB_PERR_NONEMPTY_REQS    5         /* BasePayloadError::NonEmptyELRequests */
+#define MAKO_RPCB_PERR_BAD_REQ_HASH     6         /* requests_hash != EMPTY_REQUESTS_HASH */
+#define MAKO_RPCB_PERR_MISSING_BEACON   7         /* Missing parent_beacon_block_root */
+#define MAKO_RPCB_PERR_BAD_ENVELOPE     8         /* Invalid envelope framing / version */
+#define MAKO_RPCB_PATTR_PRE_HOLOCENE    0
+#define MAKO_RPCB_PATTR_HOLOCENE        1
+#define MAKO_RPCB_PATTR_JOVIAN          2
+
+/* MakoRpcHeaderMeta (48 bytes): BaseHeaderResponse metadata + timestampMs */
+#define MAKO_RPCB_HM_HAS_TS_MS          1
+#define MAKO_RPCB_HM_HAS_BASE_FEE       2
+#define MAKO_RPCB_HM_HAS_WD_ROOT        4
+#define MAKO_RPCB_HM_HAS_BEACON         8
+#define MAKO_RPCB_HM_HAS_REQS           16
+#define RPCB_HM_NUMBER                  0         /* u64 */
+#define RPCB_HM_TIMESTAMP               8         /* u64: seconds */
+#define RPCB_HM_TIMESTAMP_MS            16        /* u64: milliseconds */
+#define RPCB_HM_GAS_LIMIT               24        /* u64 */
+#define RPCB_HM_GAS_USED                32        /* u64 */
+#define RPCB_HM_FLAGS                   40        /* u64: MAKO_RPCB_HM_HAS_* */
+#define RPCB_HM_SIZE                    48
+
+/* MakoRpcLogMeta (48 bytes): BaseLogResponse metadata + blockTimestampMs */
+#define MAKO_RPCB_LM_HAS_BLOCK_NUM      1
+#define MAKO_RPCB_LM_HAS_TX_IDX         2
+#define MAKO_RPCB_LM_HAS_LOG_IDX        4
+#define MAKO_RPCB_LM_HAS_TS             8
+#define MAKO_RPCB_LM_HAS_TS_MS          16
+#define MAKO_RPCB_LM_REMOVED            32
+#define RPCB_LM_BLOCK_NUM               0         /* u64 */
+#define RPCB_LM_TX_IDX                  8         /* u64 */
+#define RPCB_LM_LOG_IDX                 16        /* u64 */
+#define RPCB_LM_BLOCK_TS                24        /* u64: seconds */
+#define RPCB_LM_BLOCK_TS_MS             32        /* u64: milliseconds */
+#define RPCB_LM_FLAGS                   40        /* u64: MAKO_RPCB_LM_* */
+#define RPCB_LM_SIZE                    48
+
+/* MakoRpcTxMeta (104 bytes): Base RPC Transaction & TransactionSerdeHelper metadata */
+#define MAKO_RPCB_TX_HAS_BLOCK          1
+#define MAKO_RPCB_TX_HAS_TS             2
+#define MAKO_RPCB_TX_HAS_TS_MS          4
+#define MAKO_RPCB_TX_HAS_DEP_NONCE      8
+#define MAKO_RPCB_TX_HAS_DEP_VER        16
+#define MAKO_RPCB_TX_HAS_EFF_PRICE      32
+#define MAKO_RPCB_TX_HAS_FROM           64
+#define MAKO_RPCB_TX_INNER_GAS_PRICE    128
+#define MAKO_RPCB_SER_EMIT_FROM         1
+#define MAKO_RPCB_SER_EMIT_HASH         2
+#define MAKO_RPCB_SER_EMIT_GAS_PRICE    4
+#define MAKO_RPCB_SER_EMIT_DEP_NONCE    8
+#define MAKO_RPCB_SER_EMIT_DEP_VER      16
+#define MAKO_RPCB_SER_EMIT_TS_MS        32
+#define RPCB_TX_TYPE                    0         /* u64: EIP-2718 tx type */
+#define RPCB_TX_BLOCK_NUM               8         /* u64 */
+#define RPCB_TX_INDEX                   16        /* u64 */
+#define RPCB_TX_BLOCK_TS                24        /* u64 */
+#define RPCB_TX_BLOCK_TS_MS             32        /* u64 */
+#define RPCB_TX_EFF_GAS_PRICE           40        /* u64 */
+#define RPCB_TX_DEP_NONCE               48        /* u64 */
+#define RPCB_TX_DEP_RCPT_VER            56        /* u64 */
+#define RPCB_TX_FLAGS                   64        /* u64: MAKO_RPCB_TX_* */
+#define RPCB_TX_SER_FLAGS               72        /* u64: MAKO_RPCB_SER_* */
+#define RPCB_TX_FROM                    80        /* u8[20] (+4 pad) */
+#define RPCB_TX_SIZE                    104
+
+/* MakoRpcGenInfo (168 bytes): Base RPC GenesisInfo, UpgradeInfo & FeeInfo */
+#define MAKO_RPCB_GI_COUNT              15        /* 0..8 OP forks + 9..14 Base forks */
+#define MAKO_RPCB_GI_HAS_ADMIN          32768     /* (1 << 15) */
+#define MAKO_RPCB_GI_FEE_PRESENT        1
+#define MAKO_RPCB_GI_FEE_HAS_ELAST      2
+#define MAKO_RPCB_GI_FEE_HAS_DENOM      4
+#define MAKO_RPCB_GI_FEE_HAS_CANYON     8
+#define RPCB_GI_PRESENT                 0         /* u64 bitmask: bits 0..14 + bit 15 admin */
+#define RPCB_GI_TIMES                   8         /* u64[15] (120B) */
+#define RPCB_GI_ADMIN                   128       /* u8[20] (+4 pad) */
+#define RPCB_GI_FEE_ELAST               152       /* u32 */
+#define RPCB_GI_FEE_DENOM               156       /* u32 */
+#define RPCB_GI_FEE_CANYON              160       /* u32 */
+#define RPCB_GI_FEE_FLAGS               164       /* u32: MAKO_RPCB_GI_FEE_* */
+#define RPCB_GI_SIZE                    168
+
+/* MakoRpcEnvSummary (152 bytes): BaseExecutionPayloadEnvelope / NetworkPayloadEnvelope / V5 */
+#define MAKO_RPCB_ENV_HAS_BEACON        1
+#define MAKO_RPCB_ENV_HAS_SIG           2
+#define MAKO_RPCB_ENV_HAS_PHASH         4
+#define MAKO_RPCB_ENV_OVERRIDE_BLD      8
+#define MAKO_RPCB_ENV_IS_V5             16
+#define RPCB_ENV_VERSION                0         /* u64: 1..4 */
+#define RPCB_ENV_FLAGS                  8         /* u64: MAKO_RPCB_ENV_* */
+#define RPCB_ENV_SSZ_OFF                16        /* u64 */
+#define RPCB_ENV_SSZ_LEN                24        /* u64 */
+#define RPCB_ENV_BEACON_ROOT            32        /* u8[32] */
+#define RPCB_ENV_PAYLOAD_HASH           64        /* u8[32] */
+#define RPCB_ENV_SIG_OFF                96        /* u64 */
+#define RPCB_ENV_REQ_COUNT              104       /* u64 */
+#define RPCB_ENV_BLOB_COUNT             112       /* u64 */
+#define RPCB_ENV_BLOCK_VAL              120       /* u8[32]: U256 blockValue */
+#define RPCB_ENV_SIZE                   152
+
 #endif /* MAKO_LAYOUT_INC */
