@@ -109,6 +109,57 @@
 #define CAR_EVM_LOG_RLP_CAP      8192
 #define CAR_EVM_LOG_DATA         328512  /* 8192B (persistent child log data pool) */
 #define CAR_EVM_LOG_DATA_CAP     8192
-#define CAR_SIZE                 339968
+/* Roomy canonical StateDB backing tables (32 accts, 64 slots, 16 tslots, 16 codes, 128 jrn). */
+#define CAR_DB_ACCTS_CAP         32
+#define CAR_DB_SLOTS_CAP         64
+#define CAR_DB_TSLOTS_CAP        16
+#define CAR_DB_CODES_CAP         16
+#define CAR_DB_CODE_DATA_CAP     4096
+#define CAR_DB_JRN_CAP           128
+#define CAR_CDB_ACCTS            339968  /* 4096B  (32 * 128B) */
+#define CAR_CDB_SLOTS            344064  /* 8192B  (64 * 128B) */
+#define CAR_CDB_TSLOTS           352256  /* 2048B  (16 * 128B) */
+#define CAR_CDB_CODES            354304  /* 1024B  (16 * 64B) */
+#define CAR_CDB_CODE_DATA        355328  /* 4096B */
+#define CAR_CDB_JRN              359424  /* 16384B (128 * 128B) */
+/* Live Engine API V3/V4 server, staging DB, and payload/trie build workspace. */
+#define CAR_ENG_SRV              375808  /* 400B   (MakoEngineServer) */
+#define CAR_ENG_WORK_DB          376208  /* 160B   (staging MakoStateDb) */
+#define CAR_WDB_ACCTS            376368  /* 4096B  (32 * 128B) */
+#define CAR_WDB_SLOTS            380464  /* 8192B  (64 * 128B) */
+#define CAR_WDB_TSLOTS           388656  /* 2048B  (16 * 128B) */
+#define CAR_WDB_CODES            390704  /* 1024B  (16 * 64B) */
+#define CAR_WDB_CODE_DATA        391728  /* 4096B */
+#define CAR_WDB_JRN              395824  /* 16384B (128 * 128B) */
+#define CAR_ENG_PSCR             412208  /* 80B    (MakoPayloadScratch) */
+#define CAR_ENG_SR               412288  /* 48B    (MakoDbStateRootScratch) */
+#define CAR_ENG_BLOCKS           412336  /* 3200B  (4 * 800B MakoEngineBlock) */
+#define CAR_ENG_BLOCKS_CAP       4
+#define CAR_ENG_JOBS             415536  /* 1664B  (2 * 832B MakoEngineJob) */
+#define CAR_ENG_JOBS_CAP         2
+#define CAR_ENG_WORK_TXS         417200  /* 256B   (16 * 16B Slice) */
+#define CAR_ENG_WORK_TX_CAP      16
+#define CAR_ENG_WORK_ARENA       417456  /* 4096B */
+#define CAR_ENG_WORK_ARENA_CAP   4096
+#define CAR_ENG_JOB_TXS          421552  /* 512B   (32 * 16B Slice) */
+#define CAR_ENG_JOB_TX_CAP       32
+#define CAR_ENG_JOB_ARENA        422064  /* 8192B */
+#define CAR_ENG_JOB_ARENA_CAP    8192
+#define CAR_ENG_RCPT_SLICES      430256  /* 256B   (16 * 16B Slice) */
+#define CAR_ENG_RCPT_ARENA       430512  /* 4096B */
+#define CAR_ENG_RCPT_ARENA_CAP   4096
+#define CAR_ENG_POOL_TXS         434608  /* 64B    (4 * 16B Slice) */
+#define CAR_ENG_POOL_TX_CAP      4
+#define CAR_ENG_HDR_RLP          434672  /* 2048B */
+#define CAR_ENG_HDR_RLP_CAP      2048
+#define CAR_ENG_RLP_TMP          436720  /* 4096B */
+#define CAR_ENG_RLP_TMP_CAP      4096
+#define CAR_ENG_TRIE             440816  /* 55360B (MakoTrieBuilder) */
+#define CAR_ENG_ACCT_MPT         496176  /* 5552B  (MakoMpt) */
+#define CAR_ENG_STOR_MPT         501728  /* 5552B  (MakoMpt) */
+#define CAR_ENG_ACCT_NODES       507280  /* 65536B (128 * 512B MakoMptNode) */
+#define CAR_ENG_STOR_NODES       572816  /* 65536B (128 * 512B MakoMptNode) */
+#define CAR_ENG_MPT_NODES_CAP    128
+#define CAR_SIZE                 638976
 
 #endif /* MAKO_EXEC_NODE_RUNTIME_INC */

@@ -8,6 +8,7 @@
 #include "../rpc/rpc.inc"
 #include "../../consensus/consensus.inc"
 #include "../../batcher/throttle/throttle.inc"
+#include "../engine/engine.inc"
 #include "runtime.inc"
 
 .text
@@ -815,6 +816,145 @@ FN_BEGIN mako_node_bind_rpc_evm
     ret
 FN_END mako_node_bind_rpc_evm
 
+/* 17c. void mako_node_arena_init_dbs(u8 *arena).
+ * Initializes canonical CAR_DB and staging CAR_ENG_WORK_DB with matching roomy tables. */
+FN_BEGIN mako_node_arena_init_dbs
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0                         /* arena */
+    add     x0, x19, #CAR_DB
+    bl      SYM(mako_db_init)
+    add     x0, x19, #CAR_DB
+    CAR_PTR x1, x19, CAR_CDB_ACCTS
+    mov     x2, #CAR_DB_ACCTS_CAP
+    CAR_PTR x3, x19, CAR_CDB_SLOTS
+    mov     x4, #CAR_DB_SLOTS_CAP
+    CAR_PTR x5, x19, CAR_CDB_TSLOTS
+    mov     x6, #CAR_DB_TSLOTS_CAP
+    bl      SYM(mako_db_bind_tables)
+    add     x0, x19, #CAR_DB
+    CAR_PTR x1, x19, CAR_CDB_CODES
+    mov     x2, #CAR_DB_CODES_CAP
+    CAR_PTR x3, x19, CAR_CDB_CODE_DATA
+    mov     x4, #CAR_DB_CODE_DATA_CAP
+    CAR_PTR x5, x19, CAR_CDB_JRN
+    mov     x6, #CAR_DB_JRN_CAP
+    bl      SYM(mako_db_bind_code_journal)
+    CAR_PTR x20, x19, CAR_ENG_WORK_DB
+    mov     x0, x20
+    bl      SYM(mako_db_init)
+    mov     x0, x20
+    CAR_PTR x1, x19, CAR_WDB_ACCTS
+    mov     x2, #CAR_DB_ACCTS_CAP
+    CAR_PTR x3, x19, CAR_WDB_SLOTS
+    mov     x4, #CAR_DB_SLOTS_CAP
+    CAR_PTR x5, x19, CAR_WDB_TSLOTS
+    mov     x6, #CAR_DB_TSLOTS_CAP
+    bl      SYM(mako_db_bind_tables)
+    mov     x0, x20
+    CAR_PTR x1, x19, CAR_WDB_CODES
+    mov     x2, #CAR_DB_CODES_CAP
+    CAR_PTR x3, x19, CAR_WDB_CODE_DATA
+    mov     x4, #CAR_DB_CODE_DATA_CAP
+    CAR_PTR x5, x19, CAR_WDB_JRN
+    mov     x6, #CAR_DB_JRN_CAP
+    bl      SYM(mako_db_bind_code_journal)
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #32
+    ret
+FN_END mako_node_arena_init_dbs
+
+/* 17d. void mako_node_arena_init_eng_scr(u8 *arena).
+ * Populates MakoDbStateRootScratch and MakoPayloadScratch inside the static CLI arena. */
+FN_BEGIN mako_node_arena_init_eng_scr
+    CAR_PTR x8, x0, CAR_ENG_SR
+    CAR_PTR x10, x0, CAR_ENG_ACCT_MPT
+    CAR_PTR x11, x0, CAR_ENG_ACCT_NODES
+    stp     x10, x11, [x8, #DB_SR_ACCT_MPT]
+    mov     x10, #CAR_ENG_MPT_NODES_CAP
+    CAR_PTR x11, x0, CAR_ENG_STOR_MPT
+    stp     x10, x11, [x8, #DB_SR_ACCT_MAX]
+    CAR_PTR x11, x0, CAR_ENG_STOR_NODES
+    stp     x11, x10, [x8, #DB_SR_STOR_NODES]
+    CAR_PTR x9, x0, CAR_ENG_PSCR
+    CAR_PTR x10, x0, CAR_ENG_TRIE
+    stp     x10, x8, [x9, #PSCR_TRIE_BLD]
+    CAR_PTR x10, x0, CAR_ENG_HDR_RLP
+    mov     x11, #CAR_ENG_HDR_RLP_CAP
+    stp     x10, x11, [x9, #PSCR_HDR_RLP_BUF]
+    CAR_PTR x10, x0, CAR_ENG_RLP_TMP
+    mov     x11, #CAR_ENG_RLP_TMP_CAP
+    stp     x10, x11, [x9, #PSCR_RLP_TMP_BUF]
+    stp     xzr, xzr, [x9, #PSCR_IO_VT]
+    CAR_PTR x10, x0, CAR_ENG_POOL_TXS
+    mov     x11, #CAR_ENG_POOL_TX_CAP
+    stp     x10, x11, [x9, #PSCR_POOL_TXS]
+    ret
+FN_END mako_node_arena_init_eng_scr
+
+/* 17e. i64 mako_node_boot_engine(u8 *arena, u64 chain_id, const MakoGenesisAnchor *gen)
+ *        -> MAKO_OK or negative error. Wires live Engine API V3/V4 server onto shared DB/EVM. */
+FN_BEGIN mako_node_boot_engine
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x0                         /* arena */
+    mov     x20, x1                         /* chain_id */
+    mov     x21, x2                         /* gen */
+    CAR_PTR x22, x19, CAR_ENG_SRV
+    bl      SYM(mako_node_arena_init_eng_scr)
+    mov     x0, x22
+    mov     x1, #ENGS_SIZE
+    bl      SYM(mako_bytes_zero)
+    add     x10, x19, #CAR_DB
+    CAR_PTR x11, x19, CAR_ENG_WORK_DB
+    stp     x10, x11, [x22, #ENGS_DB]
+    add     x10, x19, #CAR_POOL
+    CAR_PTR x11, x19, CAR_ENG_PSCR
+    stp     x10, x11, [x22, #ENGS_TXPOOL]
+    CAR_PTR x10, x19, CAR_ENG_SR
+    stp     x10, xzr, [x22, #ENGS_SR]
+    CAR_PTR x10, x19, CAR_ENG_BLOCKS
+    mov     x11, #CAR_ENG_BLOCKS_CAP
+    stp     x10, x11, [x22, #ENGS_BLOCKS]
+    CAR_PTR x10, x19, CAR_ENG_JOBS
+    mov     x11, #CAR_ENG_JOBS_CAP
+    stp     x10, x11, [x22, #ENGS_JOBS]
+    CAR_PTR x10, x19, CAR_ENG_JOB_TXS
+    mov     x11, #CAR_ENG_JOB_TX_CAP
+    stp     x10, x11, [x22, #ENGS_JOB_TX_SLICES]
+    CAR_PTR x10, x19, CAR_ENG_JOB_ARENA
+    mov     x11, #CAR_ENG_JOB_ARENA_CAP
+    stp     x10, x11, [x22, #ENGS_JOB_TX_ARENA]
+    CAR_PTR x10, x19, CAR_ENG_WORK_TXS
+    mov     x11, #CAR_ENG_WORK_TX_CAP
+    stp     x10, x11, [x22, #ENGS_WORK_TX_SLICES]
+    CAR_PTR x10, x19, CAR_ENG_WORK_ARENA
+    mov     x11, #CAR_ENG_WORK_ARENA_CAP
+    stp     x10, x11, [x22, #ENGS_WORK_TX_ARENA]
+    mov     x11, #(ENG_F_EIP4788 | ENG_F_EIP2935 | ENG_F_JOVIAN_DA | ENG_F_ISTHMUS_V4)
+    stp     x20, x11, [x22, #ENGS_CHAIN_ID]
+    CAR_PTR x10, x19, CAR_ENG_RCPT_SLICES
+    CAR_PTR x11, x19, CAR_ENG_RCPT_ARENA
+    stp     x10, x11, [x22, #ENGS_RCPT_SLICES]
+    mov     x10, #CAR_ENG_RCPT_ARENA_CAP
+    mov     x11, #MAKO_UPG_JOVIAN
+    stp     x10, x11, [x22, #ENGS_RCPT_ARENA_CAP]
+    mov     x0, x22
+    CAR_PTR x1, x19, CAR_EVM_ARENA
+    bl      SYM(mako_exec_eng_bind_evm_arena)
+    mov     x0, x22
+    add     x1, x19, #CAR_GEN_HDR
+    add     x2, x21, #GEN_L2_HASH
+    bl      SYM(mako_exec_eng_init)
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+FN_END mako_node_boot_engine
+
 /* 17. i64 mako_node_boot_el(u8 *arena, u64 chain_id, const MakoGenesisAnchor *gen)
  *       -> MAKO_OK or negative error.
  * Wires StateDB, TxPool, EthRpcServer, stores genesis block 0, and verifies eth_chainId HTTP. */
@@ -830,30 +970,8 @@ FN_BEGIN mako_node_boot_el
     add     x0, x19, #CAR_GEN_HDR
     mov     x1, x21
     bl      SYM(mako_node_build_genesis_hdr)
-    add     x0, x19, #CAR_DB
-    bl      SYM(mako_db_init)
-    add     x0, x19, #CAR_DB
-    movz    x9, #CAR_DB_ACCTS
-    add     x1, x19, x9
-    mov     x2, #8
-    movz    x9, #CAR_DB_SLOTS
-    add     x3, x19, x9
-    mov     x4, #8
-    movz    x9, #CAR_DB_TSLOTS
-    add     x5, x19, x9
-    mov     x6, #4
-    bl      SYM(mako_db_bind_tables)
-    add     x0, x19, #CAR_DB
-    movz    x9, #CAR_DB_CODES
-    add     x1, x19, x9
-    mov     x2, #8
-    movz    x9, #CAR_DB_CODE_DATA
-    add     x3, x19, x9
-    mov     x4, #1024
-    movz    x9, #CAR_DB_JRN
-    add     x5, x19, x9
-    mov     x6, #8
-    bl      SYM(mako_db_bind_code_journal)
+    mov     x0, x19
+    bl      SYM(mako_node_arena_init_dbs)
     add     x0, x19, #CAR_POOL
     add     x1, x19, #CAR_POOL_SLOTS
     mov     x2, #4
@@ -888,6 +1006,12 @@ FN_BEGIN mako_node_boot_el
     bl      SYM(mako_ethrpc_store_block)
     cmp     x0, #0
     b.lt    .Lbel_ret
+    /* 2b. Boot live Engine API V3/V4 server on shared StateDB, TxPool, and EVM arena. */
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    bl      SYM(mako_node_boot_engine)
+    cbnz    x0, .Lbel_ret
     /* 3. Self-check live eth_chainId HTTP pipeline. */
     add     x0, x19, #CAR_RPC_SRV
     ADR_PAGE(x1, SYM(mako_cli_s_probe_http))

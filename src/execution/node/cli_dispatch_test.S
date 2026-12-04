@@ -40,6 +40,30 @@ L_ct_call_http:
     .ascii "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 128\r\n\r\n"
     .ascii "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"eth_call\",\"params\":["
     .ascii "{\"to\":\"0x0000000000000000000000000000000000000002\",\"data\":\"0x\"},\"latest\"]}"
+L_ct_expect_val:.ascii "\"VALID\""
+L_ct_expect_pid:.ascii "\"payloadId\":\"0x03"
+L_ct_expect_bn1:.ascii "\"blockNumber\":\"0x1\""
+L_ct_expect_wr: .ascii "\"withdrawalsRoot\":\"0x"
+L_ct_fcu_http:
+    .ascii "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 862\r\n\r\n"
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"engine_forkchoiceUpdatedV3\","
+    .ascii "\"params\":[{\"headBlockHash\":\"0xf712aa9241cc24369b143cf6dce85f09"
+    .ascii "02a9731e70d66818a3a5845b296c73dd\",\"safeBlockHash\":\"0xf712aa9241"
+    .ascii "cc24369b143cf6dce85f0902a9731e70d66818a3a5845b296c73dd\",\"finalized"
+    .ascii "BlockHash\":\"0xf712aa9241cc24369b143cf6dce85f0902a9731e70d66818a3a5"
+    .ascii "845b296c73dd\"},{\"timestamp\":\"0x648a5ce5\",\"prevRandao\":\"0x0000"
+    .ascii "000000000000000000000000000000000000000000000000000000000002\","
+    .ascii "\"suggestedFeeRecipient\":\"0x00000000000000000000000000000000000000fe\","
+    .ascii "\"withdrawals\":[],\"parentBeaconBlockRoot\":\"0x00000000000000000000"
+    .ascii "00000000000000000000000000000000000000000003\",\"transactions\":["
+    .ascii "\"0x7ef856a000000000000000000000000000000000000000000000000000000000"
+    .ascii "00000001940000000000000000000000000000000000000011940000000000000000"
+    .ascii "0000000000000000000000aa82100082100082c3508080\"],"
+    .ascii "\"noTxPool\":true,\"gasLimit\":\"0x1c9c380\"}]}"
+L_ct_gp_http:
+    .ascii "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 87\r\n\r\n"
+    .ascii "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"engine_getPayloadV4\","
+    .ascii "\"params\":[\"0x0300000000000000\"]}"
 
 SECTION_BSS
 .p2align 4
@@ -49,8 +73,7 @@ B_ct_io_vt:     .skip IO_VT_SIZE
 B_ct_cfg:       .skip CLI_CFG_SIZE
 B_ct_argv:      .skip 64
 B_ct_nrun:      .skip NRUN_SIZE
-B_ct_eng_srv:   .skip ENGS_SIZE
-B_ct_eng_blks:  .skip (ENGBLK_SIZE * 2)
+B_ct_gp_req:    .skip 160
 B_ct_rx:        .skip 4096
 B_ct_tx:        .skip 4096
 B_ct_tmp:       .skip 4096
@@ -449,21 +472,10 @@ FN_BEGIN mako_test_cli_live_tcp_http_and_engine
     bl      SYM(mako_node_boot_el)
     cbnz    x0, .Ltl_fail
 
-    /* 2. Init minimal Engine API server (no JWT required for loopback probe). */
-    ADR_PAGE(x23, B_ct_eng_srv)
-    ADD_PAGEOFF(x23, B_ct_eng_srv)
-    mov     x0, x23
-    mov     x1, #ENGS_SIZE
-    bl      SYM(mako_bytes_zero)
-    ADR_PAGE(x1, B_ct_eng_blks)
-    ADD_PAGEOFF(x1, B_ct_eng_blks)
-    mov     x2, #2
-    stp     x1, x2, [x23, #ENGS_BLOCKS]
-    mov     x0, x23
-    add     x1, x20, #CAR_GEN_HDR
-    add     x2, x21, #GEN_L2_HASH
-    bl      SYM(mako_exec_eng_init)
-    cbnz    x0, .Ltl_fail
+    /* 2. Use the real Engine API V3/V4 server booted by mako_node_boot_el. */
+    movz    x9, #(CAR_ENG_SRV & 0xffff)
+    movk    x9, #((CAR_ENG_SRV >> 16) & 0xffff), lsl #16
+    add     x23, x20, x9
 
     /* 3. Wire MakoNodeRunCtx buffers, servers, and mock IoVtable. */
     bl      L_ct_reset_mock_io
@@ -598,11 +610,132 @@ FN_BEGIN mako_test_cli_live_tcp_http_and_engine
     bl      SYM(mako_os_close)
     movn    x22, #0
 
-    /* 7. Verify request counters == (2, 1). */
+    /* 6c. Live TCP AuthRPC: engine_forkchoiceUpdatedV3 builds Block 1 with 1 deposit tx. */
+    ldr     x0, [x19, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_connect
+    cmp     x0, #0
+    b.lt    .Ltl_fail
+    mov     x22, x0
+    ADR_PAGE(x1, L_ct_fcu_http)
+    ADD_PAGEOFF(x1, L_ct_fcu_http)
+    mov     x2, #919
+    bl      SYM(mako_os_write)
+    cmp     x0, #919
+    b.ne    .Ltl_fail
+    mov     x0, x19
+    mov     x1, #1
+    mov     x2, #200
+    bl      SYM(mako_node_run_loop)
+    cbnz    x0, .Ltl_fail
+    mov     x0, x22
+    ADR_PAGE(x1, B_ct_resp)
+    ADD_PAGEOFF(x1, B_ct_resp)
+    mov     x2, #4096
+    bl      SYM(mako_os_read)
+    cmp     x0, #40
+    b.lt    .Ltl_fail
+    mov     x24, x0                         /* resp len */
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_val)
+    ADD_PAGEOFF(x2, L_ct_expect_val)
+    mov     x3, #7
+    bl      L_ct_contains
+    cbz     x0, .Ltl_fail
+    /* Locate "\"payloadId\":\"0x03" in B_ct_resp and patch 18-byte pid into B_ct_gp_req+122. */
+    ADR_PAGE(x0, B_ct_gp_req)
+    ADD_PAGEOFF(x0, B_ct_gp_req)
+    ADR_PAGE(x1, L_ct_gp_http)
+    ADD_PAGEOFF(x1, L_ct_gp_http)
+    mov     x2, #143
+    bl      SYM(mako_bytes_copy)
+    ADR_PAGE(x9, B_ct_resp)
+    ADD_PAGEOFF(x9, B_ct_resp)
+    ADR_PAGE(x10, L_ct_expect_pid)
+    ADD_PAGEOFF(x10, L_ct_expect_pid)
+    mov     x11, #0
+.Ltl_find_pid:
+    add     x12, x11, #31
+    cmp     x12, x24
+    b.hi    .Ltl_fail
+    mov     x13, #0
+.Ltl_fp_cmp:
+    cmp     x13, #17
+    b.hs    .Ltl_fp_hit
+    add     x14, x11, x13
+    ldrb    w15, [x9, x14]
+    ldrb    w16, [x10, x13]
+    cmp     w15, w16
+    b.ne    .Ltl_fp_next
+    add     x13, x13, #1
+    b       .Ltl_fp_cmp
+.Ltl_fp_next:
+    add     x11, x11, #1
+    b       .Ltl_find_pid
+.Ltl_fp_hit:
+    /* Copy 18-byte "0x03..." from B_ct_resp + x11 + 13 to B_ct_gp_req + 122. */
+    ADR_PAGE(x0, B_ct_gp_req)
+    ADD_PAGEOFF(x0, B_ct_gp_req)
+    add     x0, x0, #122
+    add     x1, x9, x11
+    add     x1, x1, #13
+    mov     x2, #18
+    bl      SYM(mako_bytes_copy)
+    mov     x0, x22
+    bl      SYM(mako_os_close)
+    movn    x22, #0
+
+    /* 6d. Live TCP AuthRPC: engine_getPayloadV4 fetches the built Block 1 payload. */
+    ldr     x0, [x19, #NRUN_AUTH_PORT]
+    bl      L_ct_tcp_connect
+    cmp     x0, #0
+    b.lt    .Ltl_fail
+    mov     x22, x0
+    ADR_PAGE(x1, B_ct_gp_req)
+    ADD_PAGEOFF(x1, B_ct_gp_req)
+    mov     x2, #143
+    bl      SYM(mako_os_write)
+    cmp     x0, #143
+    b.ne    .Ltl_fail
+    mov     x0, x19
+    mov     x1, #1
+    mov     x2, #200
+    bl      SYM(mako_node_run_loop)
+    cbnz    x0, .Ltl_fail
+    mov     x0, x22
+    ADR_PAGE(x1, B_ct_resp)
+    ADD_PAGEOFF(x1, B_ct_resp)
+    mov     x2, #4096
+    bl      SYM(mako_os_read)
+    cmp     x0, #100
+    b.lt    .Ltl_fail
+    mov     x24, x0
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_bn1)
+    ADD_PAGEOFF(x2, L_ct_expect_bn1)
+    mov     x3, #19
+    bl      L_ct_contains
+    cbz     x0, .Ltl_fail
+    ADR_PAGE(x0, B_ct_resp)
+    ADD_PAGEOFF(x0, B_ct_resp)
+    mov     x1, x24
+    ADR_PAGE(x2, L_ct_expect_wr)
+    ADD_PAGEOFF(x2, L_ct_expect_wr)
+    mov     x3, #21
+    bl      L_ct_contains
+    cbz     x0, .Ltl_fail
+    mov     x0, x22
+    bl      SYM(mako_os_close)
+    movn    x22, #0
+
+    /* 7. Verify request counters == (2, 3). */
     ldp     x1, x2, [x19, #NRUN_HTTP_REQS]
     cmp     x1, #2
     b.ne    .Ltl_fail
-    cmp     x2, #1
+    cmp     x2, #3
     b.ne    .Ltl_fail
 
     mov     x0, x19

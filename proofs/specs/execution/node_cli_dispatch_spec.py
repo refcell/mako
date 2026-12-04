@@ -1,4 +1,4 @@
-"""100% formal machine-code Z3 specs for src/execution/node/cli_dispatch.S (26 functions).
+"""100% formal machine-code Z3 specs for src/execution/node/cli_dispatch.S (29 functions).
 
 Verifies:
   - Extended CLI parsing (`--dev-l1` + standard subcommands + bounded flags loop),
@@ -72,7 +72,62 @@ CAR_EVM_LOG_RLP = 320320
 CAR_EVM_LOG_RLP_CAP = 8192
 CAR_EVM_LOG_DATA = 328512
 CAR_EVM_LOG_DATA_CAP = 8192
-CAR_SIZE = 339968
+CAR_DB = 2064
+CAR_POOL = 2224
+CAR_GEN_HDR = 1024
+CAR_DB_ACCTS_CAP = 32
+CAR_DB_SLOTS_CAP = 64
+CAR_DB_TSLOTS_CAP = 16
+CAR_DB_CODES_CAP = 16
+CAR_DB_CODE_DATA_CAP = 4096
+CAR_DB_JRN_CAP = 128
+CAR_CDB_ACCTS = 339968
+CAR_CDB_SLOTS = 344064
+CAR_CDB_TSLOTS = 352256
+CAR_CDB_CODES = 354304
+CAR_CDB_CODE_DATA = 355328
+CAR_CDB_JRN = 359424
+CAR_ENG_SRV = 375808
+CAR_ENG_WORK_DB = 376208
+CAR_WDB_ACCTS = 376368
+CAR_WDB_SLOTS = 380464
+CAR_WDB_TSLOTS = 388656
+CAR_WDB_CODES = 390704
+CAR_WDB_CODE_DATA = 391728
+CAR_WDB_JRN = 395824
+CAR_ENG_PSCR = 412208
+CAR_ENG_SR = 412288
+CAR_ENG_BLOCKS = 412336
+CAR_ENG_BLOCKS_CAP = 4
+CAR_ENG_JOBS = 415536
+CAR_ENG_JOBS_CAP = 2
+CAR_ENG_WORK_TXS = 417200
+CAR_ENG_WORK_TX_CAP = 16
+CAR_ENG_WORK_ARENA = 417456
+CAR_ENG_WORK_ARENA_CAP = 4096
+CAR_ENG_JOB_TXS = 421552
+CAR_ENG_JOB_TX_CAP = 32
+CAR_ENG_JOB_ARENA = 422064
+CAR_ENG_JOB_ARENA_CAP = 8192
+CAR_ENG_RCPT_SLICES = 430256
+CAR_ENG_RCPT_ARENA = 430512
+CAR_ENG_RCPT_ARENA_CAP = 4096
+CAR_ENG_POOL_TXS = 434608
+CAR_ENG_POOL_TX_CAP = 4
+CAR_ENG_HDR_RLP = 434672
+CAR_ENG_HDR_RLP_CAP = 2048
+CAR_ENG_RLP_TMP = 436720
+CAR_ENG_RLP_TMP_CAP = 4096
+CAR_ENG_TRIE = 440816
+CAR_ENG_ACCT_MPT = 496176
+CAR_ENG_STOR_MPT = 501728
+CAR_ENG_ACCT_NODES = 507280
+CAR_ENG_STOR_NODES = 572816
+CAR_ENG_MPT_NODES_CAP = 128
+CAR_SIZE = 638976
+ENGS_SIZE = 400
+ENG_FLAGS_DEFAULT = 30
+MAKO_UPG_JOVIAN = 9
 
 MAKO_OK = 0
 MAKO_ERR_INVALID = (1 << 64) - 1
@@ -858,8 +913,85 @@ register_spec(ProofSpec(
 ))
 
 # ----------------------------------------------------------------------------
-# 17. mako_node_boot_el
+# 17c. mako_node_arena_init_dbs
 # ----------------------------------------------------------------------------
+def _ch_arena_init_dbs(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    a = bv64(ARENA_BASE)
+    if target == "mako_db_init":
+        obligations.append((
+            f"aid_init_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.Or(
+                st.regs[0] == a + bv64(CAR_DB),
+                st.regs[0] == a + bv64(CAR_ENG_WORK_DB),
+            )),
+        ))
+        clobber_caller_saved(st, f"aidi_{st.steps}")
+        return
+    if target == "mako_db_bind_tables":
+        obligations.append((
+            f"aid_bt_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[2] == bv64(CAR_DB_ACCTS_CAP),
+                st.regs[4] == bv64(CAR_DB_SLOTS_CAP),
+                st.regs[6] == bv64(CAR_DB_TSLOTS_CAP),
+            )),
+        ))
+        clobber_caller_saved(st, f"aidt_{st.steps}")
+        return
+    if target == "mako_db_bind_code_journal":
+        obligations.append((
+            f"aid_bcj_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[2] == bv64(CAR_DB_CODES_CAP),
+                st.regs[4] == bv64(CAR_DB_CODE_DATA_CAP),
+                st.regs[6] == bv64(CAR_DB_JRN_CAP),
+            )),
+        ))
+        clobber_caller_saved(st, f"aidc_{st.steps}")
+        return
+    raise AssertionError(f"unexpected call {target} in mako_node_arena_init_dbs")
+
+register_spec(ProofSpec(
+    name="mako_node_arena_init_dbs",
+    setup=_setup_arena_only,
+    call_handler=_ch_arena_init_dbs,
+    postcond=lambda e, r: z3.BoolVal(True),
+))
+
+# ----------------------------------------------------------------------------
+# 17d. mako_node_arena_init_eng_scr
+# ----------------------------------------------------------------------------
+def _post_arena_init_eng_scr(e: SymState, r: SymState) -> z3.BoolRef:
+    a = e.regs[0]
+    sr = a + bv64(CAR_ENG_SR)
+    ps = a + bv64(CAR_ENG_PSCR)
+    return z3.And(
+        load_le(r.mem, sr + bv64(0), 8) == a + bv64(CAR_ENG_ACCT_MPT),
+        load_le(r.mem, sr + bv64(8), 8) == a + bv64(CAR_ENG_ACCT_NODES),
+        load_le(r.mem, sr + bv64(16), 8) == bv64(CAR_ENG_MPT_NODES_CAP),
+        load_le(r.mem, sr + bv64(24), 8) == a + bv64(CAR_ENG_STOR_MPT),
+        load_le(r.mem, sr + bv64(32), 8) == a + bv64(CAR_ENG_STOR_NODES),
+        load_le(r.mem, sr + bv64(40), 8) == bv64(CAR_ENG_MPT_NODES_CAP),
+        load_le(r.mem, ps + bv64(0), 8) == a + bv64(CAR_ENG_TRIE),
+        load_le(r.mem, ps + bv64(8), 8) == sr,
+        load_le(r.mem, ps + bv64(16), 8) == a + bv64(CAR_ENG_HDR_RLP),
+        load_le(r.mem, ps + bv64(24), 8) == bv64(CAR_ENG_HDR_RLP_CAP),
+        load_le(r.mem, ps + bv64(32), 8) == a + bv64(CAR_ENG_RLP_TMP),
+        load_le(r.mem, ps + bv64(40), 8) == bv64(CAR_ENG_RLP_TMP_CAP),
+        load_le(r.mem, ps + bv64(48), 8) == bv64(0),
+        load_le(r.mem, ps + bv64(56), 8) == bv64(0),
+        load_le(r.mem, ps + bv64(64), 8) == a + bv64(CAR_ENG_POOL_TXS),
+        load_le(r.mem, ps + bv64(72), 8) == bv64(CAR_ENG_POOL_TX_CAP),
+    )
+
+register_spec(ProofSpec(
+    name="mako_node_arena_init_eng_scr",
+    setup=_setup_arena_only,
+    postcond=_post_arena_init_eng_scr,
+))
+
 def _setup_boot_el(st: SymState) -> None:
     st.regs[0] = bv64(ARENA_BASE)
     st.regs[2] = bv64(GEN_BASE)
@@ -868,16 +1000,110 @@ def _setup_boot_el(st: SymState) -> None:
         MemRegion("gen", bv64(GEN_BASE), bv64(GEN_SIZE), writable=False),
     ])
 
+# ----------------------------------------------------------------------------
+# 17e. mako_node_boot_engine
+# ----------------------------------------------------------------------------
+def _ch_boot_engine(
+    st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
+) -> None:
+    a = bv64(ARENA_BASE)
+    srv = a + bv64(CAR_ENG_SRV)
+    if target == "mako_node_arena_init_eng_scr":
+        obligations.append((f"be_scr_0x{st.pc:x}", z3.Implies(_pcond(st), st.regs[0] == a)))
+        clobber_caller_saved(st, f"bescr_{st.steps}")
+        return
+    if target == "mako_bytes_zero":
+        obligations.append((
+            f"be_zero_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(st.regs[0] == srv, st.regs[1] == bv64(ENGS_SIZE))),
+        ))
+        clobber_caller_saved(st, f"bez_{st.steps}")
+        return
+    if target == "mako_exec_eng_bind_evm_arena":
+        obligations.append((
+            f"be_evm_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == srv,
+                st.regs[1] == a + bv64(CAR_EVM_ARENA),
+            )),
+        ))
+        clobber_caller_saved(st, f"beevm_{st.steps}")
+        return
+    if target == "mako_exec_eng_init":
+        obligations.append((
+            f"be_init_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == srv,
+                st.regs[1] == a + bv64(CAR_GEN_HDR),
+                st.regs[2] == bv64(GEN_BASE + 32),
+            )),
+        ))
+        clobber_caller_saved(st, f"beini_{st.steps}")
+        st.regs[0] = _ret_err_or_ok(st, "beini_rc")
+        return
+    raise AssertionError(f"unexpected call {target} in mako_node_boot_engine")
+
+def _post_boot_engine(e: SymState, r: SymState) -> z3.BoolRef:
+    a = e.regs[0]
+    srv = a + bv64(CAR_ENG_SRV)
+    return z3.And(
+        z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_INVALID)),
+        load_le(r.mem, srv + bv64(0), 8) == a + bv64(CAR_DB),
+        load_le(r.mem, srv + bv64(8), 8) == a + bv64(CAR_ENG_WORK_DB),
+        load_le(r.mem, srv + bv64(16), 8) == a + bv64(CAR_POOL),
+        load_le(r.mem, srv + bv64(24), 8) == a + bv64(CAR_ENG_PSCR),
+        load_le(r.mem, srv + bv64(32), 8) == a + bv64(CAR_ENG_SR),
+        load_le(r.mem, srv + bv64(40), 8) == bv64(0),
+        load_le(r.mem, srv + bv64(64), 8) == a + bv64(CAR_ENG_BLOCKS),
+        load_le(r.mem, srv + bv64(72), 8) == bv64(CAR_ENG_BLOCKS_CAP),
+        load_le(r.mem, srv + bv64(96), 8) == a + bv64(CAR_ENG_JOBS),
+        load_le(r.mem, srv + bv64(104), 8) == bv64(CAR_ENG_JOBS_CAP),
+        load_le(r.mem, srv + bv64(120), 8) == a + bv64(CAR_ENG_JOB_TXS),
+        load_le(r.mem, srv + bv64(128), 8) == bv64(CAR_ENG_JOB_TX_CAP),
+        load_le(r.mem, srv + bv64(144), 8) == a + bv64(CAR_ENG_JOB_ARENA),
+        load_le(r.mem, srv + bv64(152), 8) == bv64(CAR_ENG_JOB_ARENA_CAP),
+        load_le(r.mem, srv + bv64(168), 8) == a + bv64(CAR_ENG_WORK_TXS),
+        load_le(r.mem, srv + bv64(176), 8) == bv64(CAR_ENG_WORK_TX_CAP),
+        load_le(r.mem, srv + bv64(184), 8) == a + bv64(CAR_ENG_WORK_ARENA),
+        load_le(r.mem, srv + bv64(192), 8) == bv64(CAR_ENG_WORK_ARENA_CAP),
+        load_le(r.mem, srv + bv64(200), 8) == e.regs[1],
+        load_le(r.mem, srv + bv64(208), 8) == bv64(ENG_FLAGS_DEFAULT),
+        load_le(r.mem, srv + bv64(320), 8) == a + bv64(CAR_ENG_RCPT_SLICES),
+        load_le(r.mem, srv + bv64(328), 8) == a + bv64(CAR_ENG_RCPT_ARENA),
+        load_le(r.mem, srv + bv64(336), 8) == bv64(CAR_ENG_RCPT_ARENA_CAP),
+        load_le(r.mem, srv + bv64(344), 8) == bv64(MAKO_UPG_JOVIAN),
+    )
+
+register_spec(ProofSpec(
+    name="mako_node_boot_engine",
+    setup=_setup_boot_el,
+    call_handler=_ch_boot_engine,
+    postcond=_post_boot_engine,
+))
+
+# ----------------------------------------------------------------------------
+# 17. mako_node_boot_el
+# ----------------------------------------------------------------------------
 
 def _ch_boot_el(
     st: SymState, target: str, obligations: List[Tuple[str, z3.BoolRef]]
 ) -> None:
     if target in (
-        "mako_node_build_genesis_hdr", "mako_db_init", "mako_db_bind_tables",
-        "mako_db_bind_code_journal", "mako_ethrpc_server_init", "mako_ethrpc_bind_store",
-        "mako_node_bind_rpc_evm",
+        "mako_node_build_genesis_hdr", "mako_node_arena_init_dbs",
+        "mako_ethrpc_server_init", "mako_ethrpc_bind_store", "mako_node_bind_rpc_evm",
     ):
         clobber_caller_saved(st, f"bel_{st.steps}")
+        return
+    if target == "mako_node_boot_engine":
+        obligations.append((
+            f"bel_eng_0x{st.pc:x}",
+            z3.Implies(_pcond(st), z3.And(
+                st.regs[0] == bv64(ARENA_BASE),
+                st.regs[2] == bv64(GEN_BASE),
+            )),
+        ))
+        clobber_caller_saved(st, f"beng_{st.steps}")
+        st.regs[0] = _ret_err_or_ok(st, "beng_rc")
         return
     if target == "mako_txpool_init":
         clobber_caller_saved(st, f"tpi_{st.steps}")
