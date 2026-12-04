@@ -821,4 +821,65 @@
 #define MAKO_ACT_SLOT_FEATURES          0
 #define MAKO_ACT_SLOT_ADMIN             1
 
+/* B20CoreStorage & B20AssetExtensionStorage ERC-7201 slot offsets */
+#define MAKO_B20_SLOT_NAME              0
+#define MAKO_B20_SLOT_SYMBOL            1
+#define MAKO_B20_SLOT_CONTRACT_URI      2
+#define MAKO_B20_SLOT_TOTAL_SUPPLY      3
+#define MAKO_B20_SLOT_BALANCES          4
+#define MAKO_B20_SLOT_ALLOWANCES        5
+#define MAKO_B20_SLOT_ROLES             6
+#define MAKO_B20_SLOT_ROLE_ADMINS       7
+#define MAKO_B20_SLOT_ADMIN_COUNT       8
+#define MAKO_B20_SLOT_TRANSFER_POLS     9
+#define MAKO_B20_SLOT_MINT_POL          10
+#define MAKO_B20_SLOT_PAUSED            11
+#define MAKO_B20_SLOT_SUPPLY_CAP        12
+#define MAKO_B20_SLOT_NONCES            13
+#define MAKO_B20_SLOT_SEIZE_POLS        14
+
+#define MAKO_B20_ASSET_SLOT_DECIMALS    0
+#define MAKO_B20_ASSET_SLOT_MULTIPLIER  1
+#define MAKO_B20_ASSET_SLOT_ANN_IDS     2
+#define MAKO_B20_ASSET_SLOT_EXTRA_META  3
+#define MAKO_B20_ASSET_SLOT_PENDING_MUL 4
+
+/* Precompile EVM gas schedule constants (EIP-2200/2929/3529, Yellow Paper) */
+#define MAKO_B20A_GAS_KECCAK            30
+#define MAKO_B20A_GAS_KECCAK_WORD       6
+#define MAKO_B20A_GAS_LOG               375
+#define MAKO_B20A_GAS_LOG_TOPIC         375
+#define MAKO_B20A_GAS_LOG_BYTE          8
+#define MAKO_B20A_GAS_CODE_DEPOSIT      200
+#define MAKO_B20A_GAS_CREATE            32000
+#define MAKO_B20A_GAS_WARM_READ         100
+#define MAKO_B20A_GAS_COLD_ACCT_ADD     2500
+#define MAKO_B20A_GAS_COLD_SLOAD_ADD    2000
+#define MAKO_B20A_GAS_COLD_SLOAD        2100
+#define MAKO_B20A_GAS_CALL_STIPEND      2300
+#define MAKO_B20A_GAS_SSTORE_SET        20000
+#define MAKO_B20A_GAS_SSTORE_RESET      2900
+#define MAKO_B20A_GAS_SSTORE_CLEARS     4800
+
+/* ERC-8056 scheduled multiplier validation status codes */
+#define MAKO_B20A_SCHED_OK              0
+#define MAKO_B20A_SCHED_BAD_MUL         1
+#define MAKO_B20A_SCHED_IN_PAST         2
+#define MAKO_B20A_SCHED_TOO_FAR         3
+#define MAKO_B20A_SCHED_EXISTS          4
+
+/* MakoAbiFpSpec (72 bytes) for streaming AbiFingerprint::compute */
+#define ABIFP_SELS_PTR                  0
+#define ABIFP_N_SELS                    8
+#define ABIFP_EV_PTR                    16
+#define ABIFP_N_EV                      24
+#define ABIFP_ERR_PTR                   32
+#define ABIFP_N_ERR                     40
+#define ABIFP_ENUM_COUNT                48
+#define ABIFP_ORDS_PTR                  56
+#define ABIFP_N_ORDS                    64
+#define ABIFP_SPEC_SIZE                 72
+#define ABIFP_MAX_ITEMS                 1024
+#define ABIFP_MAX_ORDS                  256
+
 #endif /* MAKO_LAYOUT_INC */
