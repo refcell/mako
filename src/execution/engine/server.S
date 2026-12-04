@@ -653,6 +653,7 @@ FN_BEGIN mako_exec_eng_build_and_cache
     str     x1, [sp, #(720 + POUT_RCPT_SLICES)]
     str     x2, [sp, #(720 + POUT_RCPT_ARENA)]
     str     x3, [sp, #(720 + POUT_RCPT_ARENA_CAP)]
+    str     xzr, [x19, #ENGS_LAST_TX_CNT]   /* payload build reuses scratch tx/rcpt tables */
     ldr     x0, [x19, #ENGS_WORK_DB]
     mov     x1, x20
     mov     x2, x21
@@ -1121,6 +1122,7 @@ FN_BEGIN mako_exec_eng_run_new_payload
     ldr     x3, [x19, #ENGS_PSCR]
     bl      SYM(mako_exec_eng_fill_txs_root)
     cbnz    x0, .Lrnp_ret
+    str     xzr, [x19, #ENGS_LAST_TX_CNT]   /* invalidate previous tx count until commit */
     ldr     x0, [x19, #ENGS_WORK_DB]
     mov     x1, x20
     mov     x2, x21
@@ -1143,6 +1145,7 @@ FN_BEGIN mako_exec_eng_run_new_payload
     add     x2, x21, #HDR_HASH
     bl      SYM(mako_exec_eng_store_block)
     tbnz    x0, #63, .Lrnp_ret
+    str     x22, [x19, #ENGS_LAST_TX_CNT]   /* publish tx count for Engine->RPC sync */
     mov     x0, #MAKO_OK
     b       .Lrnp_ret
 .Lrnp_invalid:

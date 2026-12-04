@@ -135,7 +135,7 @@ CAR_JWT_RAW = 639008
 CAR_JWT_RAW_CAP = 128
 CAR_RPC_BLOCKS = 639136
 CAR_RPC_BLOCKS_CAP = 4
-CAR_SIZE = 642464
+CAR_SIZE = 673792
 ENGS_SIZE = 400
 ENGBLK_SIZE = 800
 ENGBLK_HASH = 720
@@ -1393,12 +1393,14 @@ def _ch_sync_eng_to_rpc(
         st.path_conds.append(z3.Or(p == bv64(0), p == bv64(EBLK_BASE)))
         st.regs[0] = p
         return
-    if target == "mako_node_sync_one_eng_block":
+    if target == "mako_node_sync_eng_block_ex":
         obligations.append((
-            f"ser_one_0x{st.pc:x}",
+            f"ser_ex_0x{st.pc:x}",
             z3.Implies(_pcond(st), z3.And(
-                st.regs[0] == bv64(RPC_BASE),
-                st.regs[1] == bv64(EBLK_BASE),
+                st.regs[0] == bv64(ENG_BASE),
+                st.regs[1] == bv64(RPC_BASE),
+                st.regs[2] == bv64(EBLK_BASE),
+                z3.ULE(st.regs[3], bv64(1)),
             )),
         ))
         clobber_caller_saved(st, f"sero_{st.steps}")
@@ -1460,7 +1462,8 @@ def _ch_boot_el(
 ) -> None:
     if target in (
         "mako_node_build_genesis_hdr", "mako_node_arena_init_dbs",
-        "mako_ethrpc_server_init", "mako_ethrpc_bind_store", "mako_node_bind_rpc_evm",
+        "mako_ethrpc_server_init", "mako_ethrpc_bind_store",
+        "mako_node_bind_rpc_evm", "mako_node_bind_rpc_ext",
     ):
         clobber_caller_saved(st, f"bel_{st.steps}")
         return

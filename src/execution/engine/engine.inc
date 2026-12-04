@@ -105,7 +105,8 @@
 #define ENGS_UPG_ID                    344     /* u64 (MAKO_UPG_* active upgrade) */
 #define ENGS_WORK_EXTRA                352     /* u8[32]: scratch extraData buffer */
 #define ENGS_EVM_ARENA                 384     /* const MakoBlockEvmArena * (optional; 0 = EOA) */
-#define ENGS_RESERVED                  392     /* u64 */
+#define ENGS_LAST_TX_CNT               392     /* u64: tx count of last VALID newPayload */
+#define ENGS_RESERVED                  392     /* u64 alias */
 #define ENGS_SIZE                      400
 
 #endif /* MAKO_EXEC_ENGINE_INC */

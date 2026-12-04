@@ -13,12 +13,6 @@
 
 .text
 
-.macro CAR_PTR reg, base, off
-    movz    \reg, #((\off) & 0xffff)
-    movk    \reg, #(((\off) >> 16) & 0xffff), lsl #16
-    add     \reg, \base, \reg
-.endm
-
 /* ============================================================================
  * Group A — Static Arena Pointer, Extended CLI Parsing, & Config Validation
  * ============================================================================ */
@@ -1155,9 +1149,13 @@ FN_BEGIN mako_node_sync_eng_to_rpc
     mov     x1, x22
     bl      SYM(mako_node_eng_block_at)
     cbz     x0, .Lnser_next
-    mov     x1, x0
-    mov     x0, x20
-    bl      SYM(mako_node_sync_one_eng_block)
+    mov     x2, x0                          /* eblk */
+    mov     x0, x19                         /* eng */
+    mov     x1, x20                         /* rpc */
+    add     x9, x22, #1
+    cmp     x9, x21
+    cset    x3, eq                          /* is_latest */
+    bl      SYM(mako_node_sync_eng_block_ex)
 .Lnser_next:
     add     x22, x22, #1
     b       .Lnser_loop
@@ -1208,12 +1206,10 @@ FN_BEGIN mako_node_boot_el
     add     x0, x19, #CAR_RPC_SRV
     CAR_PTR x1, x19, CAR_RPC_BLOCKS
     mov     x2, #CAR_RPC_BLOCKS_CAP
-    movz    x9, #CAR_RCPTS
-    add     x3, x19, x9
-    mov     x4, #2
-    movz    x9, #CAR_TX_HASHES
-    add     x5, x19, x9
-    mov     x6, #8
+    CAR_PTR x3, x19, CAR_RPC_RCPTS
+    mov     x4, #CAR_RPC_RCPTS_CAP
+    CAR_PTR x5, x19, CAR_RPC_TX_HASHES
+    mov     x6, #CAR_RPC_TX_HASHES_CAP
     bl      SYM(mako_ethrpc_bind_store)
     mov     x0, x19
     bl      SYM(mako_node_bind_rpc_evm)
@@ -1232,6 +1228,9 @@ FN_BEGIN mako_node_boot_el
     mov     x2, x21
     bl      SYM(mako_node_boot_engine)
     cbnz    x0, .Lbel_ret
+    /* 2c. Bind live EthRpc Phase-2 extension (eth_getLogs / EIP-1186 eth_getProof / peers). */
+    mov     x0, x19
+    bl      SYM(mako_node_bind_rpc_ext)
     /* 3. Self-check live eth_chainId HTTP pipeline. */
     add     x0, x19, #CAR_RPC_SRV
     ADR_PAGE(x1, SYM(mako_cli_s_probe_http))

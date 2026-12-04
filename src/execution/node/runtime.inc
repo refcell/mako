@@ -165,6 +165,27 @@
 #define CAR_JWT_RAW_CAP          128
 #define CAR_RPC_BLOCKS           639136  /* 3328B (4 * 832B MakoEthBlockRec, matches ENG) */
 #define CAR_RPC_BLOCKS_CAP       4
-#define CAR_SIZE                 642464
+#define CAR_RPC_RCPTS            642464  /* 7680B  (16 * 480B MakoEthReceiptRec) */
+#define CAR_RPC_RCPTS_CAP        16
+#define CAR_RPC_TX_HASHES        650144  /* 1024B  (32 * 32B tx hashes) */
+#define CAR_RPC_TX_HASHES_CAP    32
+#define CAR_RPC_EXT              651168  /* 96B    (MakoEthRpcExt) */
+#define CAR_RPC_LOGS             651264  /* 8704B  (32 * 272B MakoEthLogRec) */
+#define CAR_RPC_LOGS_CAP         32
+#define CAR_RPC_LOG_DATA         659968  /* 4096B  (log data arena) */
+#define CAR_RPC_LOG_DATA_CAP     4096
+#define CAR_RPC_PROOF_NODES      664064  /* 1024B  (64 * 16B Slice) */
+#define CAR_RPC_PROOF_NODES_CAP  64
+#define CAR_RPC_PROOF_ARENA      665088  /* 8192B  (EIP-1186 proof RLP arena) */
+#define CAR_RPC_PROOF_ARENA_CAP  8192
+#define CAR_SYNC_TX_HASHES       673280  /* 512B   (16 * 32B scratch sync tx hashes) */
+#define NODE_SYNC_MAX_TXS        16      /* max txs synced/blk (CAR_ENG_WORK_TX_CAP) */
+#define CAR_SIZE                 673792
+
+.macro CAR_PTR reg, base, off
+    movz    \reg, #((\off) & 0xffff)
+    movk    \reg, #(((\off) >> 16) & 0xffff), lsl #16
+    add     \reg, \base, \reg
+.endm
 
 #endif /* MAKO_EXEC_NODE_RUNTIME_INC */
