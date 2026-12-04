@@ -22,6 +22,7 @@ L_sc_e2e:   .ascii "mako-sim: e2e first="
 L_sc_zkw:   .ascii "mako-sim: zkworker first="
 L_sc_reg:   .ascii "mako-sim: registrar first="
 L_sc_pipe:  .ascii "mako-sim: pipeline first="
+L_sc_agg:   .ascii "mako-sim: agg first="
 
 /* u64 mako_sim_parse_u64_cstr(const char *s, u64 default_val) -> parsed u64 or default_val. */
 FN_BEGIN mako_sim_parse_u64_cstr
@@ -200,7 +201,7 @@ FN_BEGIN mako_sim_write_u64_dec
     ret
 FN_END mako_sim_write_u64_dec
 
-/* u64 mako_sim_parse_mode(u64 ch0, u64 *out_v2_def, u64 ch1, u64 ch2) -> 0..11. */
+/* u64 mako_sim_parse_mode(u64 ch0, u64 *out_v2_def, u64 ch1, u64 ch2) -> 0..12. */
 FN_BEGIN mako_sim_parse_mode
     mov     x4, x2                             /* ch1 */
     mov     x6, x3                             /* ch2 */
@@ -259,19 +260,77 @@ FN_BEGIN mako_sim_parse_mode
     b       .Lspm_done
 .Lspm_z:
     cmp     x0, #122                           /* 'z' -> zkworker (mode 9) */
-    b.ne    .Lspm_done
+    b.ne    .Lspm_a
     mov     x2, #8
     mov     x3, #9
+    b       .Lspm_done
+.Lspm_a:
+    cmp     x0, #97                            /* 'a' -> agg (mode 12) */
+    b.ne    .Lspm_done
+    mov     x2, #8
+    mov     x3, #12
 .Lspm_done:
     str     x2, [x1]
     mov     x0, x3
     ret
 FN_END mako_sim_parse_mode
 
+/* void mako_sim_print_banner_hi(u64 mode). Writes banner prefix for modes 7..12. */
+FN_BEGIN mako_sim_print_banner_hi
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    mov     x3, x0
+    mov     x0, #MAKO_FD_STDOUT
+    cmp     x3, #7
+    b.eq    .Lspbh_eq
+    cmp     x3, #8
+    b.eq    .Lspbh_e2e
+    cmp     x3, #9
+    b.eq    .Lspbh_zkw
+    cmp     x3, #10
+    b.eq    .Lspbh_reg
+    cmp     x3, #11
+    b.eq    .Lspbh_pipe
+    ADR_PAGE(x1, L_sc_agg)
+    ADD_PAGEOFF(x1, L_sc_agg)
+    mov     x2, #20
+    b       .Lspbh_wr
+.Lspbh_eq:
+    ADR_PAGE(x1, L_sc_equiv)
+    ADD_PAGEOFF(x1, L_sc_equiv)
+    mov     x2, #29
+    b       .Lspbh_wr
+.Lspbh_e2e:
+    ADR_PAGE(x1, L_sc_e2e)
+    ADD_PAGEOFF(x1, L_sc_e2e)
+    mov     x2, #20
+    b       .Lspbh_wr
+.Lspbh_zkw:
+    ADR_PAGE(x1, L_sc_zkw)
+    ADD_PAGEOFF(x1, L_sc_zkw)
+    mov     x2, #25
+    b       .Lspbh_wr
+.Lspbh_reg:
+    ADR_PAGE(x1, L_sc_reg)
+    ADD_PAGEOFF(x1, L_sc_reg)
+    mov     x2, #26
+    b       .Lspbh_wr
+.Lspbh_pipe:
+    ADR_PAGE(x1, L_sc_pipe)
+    ADD_PAGEOFF(x1, L_sc_pipe)
+    mov     x2, #25
+.Lspbh_wr:
+    bl      SYM(mako_os_write)
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END mako_sim_print_banner_hi
+
 /* void mako_sim_print_banner(u64 mode). Writes mode banner prefix to stdout. */
 FN_BEGIN mako_sim_print_banner
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
+    cmp     x0, #7
+    b.hs    .Lspb_hi
     mov     x3, x0
     mov     x0, #MAKO_FD_STDOUT
     cmp     x3, #1
@@ -286,16 +345,6 @@ FN_BEGIN mako_sim_print_banner
     b.eq    .Lspb_pt
     cmp     x3, #6
     b.eq    .Lspb_ch
-    cmp     x3, #7
-    b.eq    .Lspb_eq
-    cmp     x3, #8
-    b.eq    .Lspb_e2e
-    cmp     x3, #9
-    b.eq    .Lspb_zkw
-    cmp     x3, #10
-    b.eq    .Lspb_reg
-    cmp     x3, #11
-    b.eq    .Lspb_pipe
     ADR_PAGE(x1, L_sc_seed)
     ADD_PAGEOFF(x1, L_sc_seed)
     mov     x2, #15
@@ -329,33 +378,12 @@ FN_BEGIN mako_sim_print_banner
     ADR_PAGE(x1, L_sc_chal)
     ADD_PAGEOFF(x1, L_sc_chal)
     mov     x2, #26
-    b       .Lspb_wr
-.Lspb_eq:
-    ADR_PAGE(x1, L_sc_equiv)
-    ADD_PAGEOFF(x1, L_sc_equiv)
-    mov     x2, #29
-    b       .Lspb_wr
-.Lspb_e2e:
-    ADR_PAGE(x1, L_sc_e2e)
-    ADD_PAGEOFF(x1, L_sc_e2e)
-    mov     x2, #20
-    b       .Lspb_wr
-.Lspb_zkw:
-    ADR_PAGE(x1, L_sc_zkw)
-    ADD_PAGEOFF(x1, L_sc_zkw)
-    mov     x2, #25
-    b       .Lspb_wr
-.Lspb_reg:
-    ADR_PAGE(x1, L_sc_reg)
-    ADD_PAGEOFF(x1, L_sc_reg)
-    mov     x2, #26
-    b       .Lspb_wr
-.Lspb_pipe:
-    ADR_PAGE(x1, L_sc_pipe)
-    ADD_PAGEOFF(x1, L_sc_pipe)
-    mov     x2, #25
 .Lspb_wr:
     bl      SYM(mako_os_write)
+    ldp     x29, x30, [sp], #16
+    ret
+.Lspb_hi:
+    bl      SYM(mako_sim_print_banner_hi)
     ldp     x29, x30, [sp], #16
     ret
 FN_END mako_sim_print_banner
@@ -391,6 +419,8 @@ FN_BEGIN mako_sim_dispatch_pair
     b.eq    .Lsdp_reg
     cmp     x4, #11
     b.eq    .Lsdp_pipe
+    cmp     x4, #12
+    b.eq    .Lsdp_agg
     bl      SYM(mako_sim_run_swarm)
     b       .Lsdp_ret
 .Lsdp_min:
@@ -425,6 +455,9 @@ FN_BEGIN mako_sim_dispatch_pair
     b       .Lsdp_ret
 .Lsdp_pipe:
     bl      SYM(mako_sim_pipeline_swarm)
+    b       .Lsdp_ret
+.Lsdp_agg:
+    bl      SYM(mako_sim_agg_swarm)
 .Lsdp_ret:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32

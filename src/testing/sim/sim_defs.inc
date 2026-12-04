@@ -230,4 +230,34 @@
 #define PIPED_DIGEST          96
 #define PIPED_INTERVAL_STEP   100
 
+/* MakoAggDstState (128 bytes): end-to-end Nitro Enclave Pool + SP1 Range/Agg
+ * continuity + Admin pause/resume + Anchor updater multi-epoch DST state:
+ *  [0]   seed              (u64 deterministic PRNG seed)
+ *  [8]   epochs            (u64 total epochs executed)
+ *  [16]  enclave_leases    (u64 healthy on-chain Nitro enclave leases)
+ *  [24]  enclave_cooldowns (u64 Nitro enclave failures tripping circuit breaker)
+ *  [32]  ranges_aggregated (u64 contiguous SP1 range proofs verified & committed)
+ *  [40]  admin_pauses      (u64 admin_stopProposer / admin_startProposer cycles)
+ *  [48]  anchors_updated   (u64 monotonic AnchorStateRegistry updates committed)
+ *  [56]  last_anchor_blk   (u64 last anchored L2 block — strictly monotonic)
+ *  [64]  range_gaps        (u64 — safety invariant: MUST stay 0)
+ *  [72]  unhealthy_accepts (u64 — safety invariant: MUST stay 0)
+ *  [80]  anchor_regress    (u64 — safety invariant: MUST stay 0)
+ *  [88]  digest            (u64 deterministic state commitment)
+ *  [96..127] reserved */
+#define AGGD_SIZE              128
+#define AGGD_SEED              0
+#define AGGD_EPOCHS            8
+#define AGGD_ENCLAVE_LEASES    16
+#define AGGD_ENCLAVE_COOLDOWNS 24
+#define AGGD_RANGES_AGG        32
+#define AGGD_ADMIN_PAUSES      40
+#define AGGD_ANCHORS_UPDATED   48
+#define AGGD_LAST_ANCHOR_BLK   56
+#define AGGD_RANGE_GAPS        64
+#define AGGD_UNHEALTHY_ACCEPTS 72
+#define AGGD_ANCHOR_REGRESS    80
+#define AGGD_DIGEST            88
+#define AGGD_RANGE_STEP        100
+
 #endif /* MAKO_TESTING_SIM_DEFS_INC */
