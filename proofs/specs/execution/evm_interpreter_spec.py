@@ -163,6 +163,8 @@ def _interp_call_handler(
         "mako_evm_fast_alu_op",
         "mako_evm_fast_unary_op",
         "mako_evm_fast_jump_op",
+        "mako_evm_fast_lo",
+        "mako_evm_fast_hi",
     ):
         check_mem_access(st, st.regs[0], EVM_FRAME_SIZE, True, obligations, f"fop_f_0x{st.pc:x}")
         clobber_caller_saved(st, f"fast_{st.steps}")

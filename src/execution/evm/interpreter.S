@@ -390,47 +390,15 @@ FN_BEGIN mako_evm_run
     cbz     x0, .Lrun_slow                   // STOP (0x00)
     mov     x1, x0
     mov     x0, x19
-    cmp     x1, #0x19
-    b.ls    .Lrun_f_alu
+    cmp     x1, #0xA0
+    b.hs    .Lrun_slow
     cmp     x1, #0x50
-    b.lo    .Lrun_slow
-    b.eq    .Lrun_f_stk                      // POP (0x50)
-    cmp     x1, #0x56
-    b.lo    .Lrun_slow
-    cmp     x1, #0x57
-    b.ls    .Lrun_f_jmp                      // JUMP / JUMPI
-    cmp     x1, #0x5B
-    b.eq    .Lrun_f_stk                      // JUMPDEST (0x5B)
-    cmp     x1, #0x5F
-    b.lo    .Lrun_slow
-    cmp     x1, #0x67
-    b.ls    .Lrun_f_push                     // PUSH0..PUSH8
-    cmp     x1, #0x80
-    b.lo    .Lrun_slow
-    cmp     x1, #0x9F
-    b.hi    .Lrun_slow
-.Lrun_f_stk:
-    bl      SYM(mako_evm_fast_stack_op)
+    b.hs    .Lrun_f_hi
+    bl      SYM(mako_evm_fast_lo)
     cbnz    x0, .Lrun_loop
     b       .Lrun_slow
-.Lrun_f_alu:
-    cmp     x1, #0x15
-    b.eq    .Lrun_f_un
-    cmp     x1, #0x19
-    b.eq    .Lrun_f_un
-    bl      SYM(mako_evm_fast_alu_op)
-    cbnz    x0, .Lrun_loop
-    b       .Lrun_slow
-.Lrun_f_un:
-    bl      SYM(mako_evm_fast_unary_op)
-    cbnz    x0, .Lrun_loop
-    b       .Lrun_slow
-.Lrun_f_jmp:
-    bl      SYM(mako_evm_fast_jump_op)
-    cbnz    x0, .Lrun_loop
-    b       .Lrun_slow
-.Lrun_f_push:
-    bl      SYM(mako_evm_fast_push_op)
+.Lrun_f_hi:
+    bl      SYM(mako_evm_fast_hi)
     cbnz    x0, .Lrun_loop
 .Lrun_slow:
     mov     x0, x19

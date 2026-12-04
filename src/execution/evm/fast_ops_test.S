@@ -25,12 +25,26 @@ L_fo_code:       .space 64
 
     SECTION_RODATA
     .p2align 3
-/* Table of 32 hot opcodes for seeded differential fuzzing. */
+/* Table of 64 hot opcodes for seeded differential fuzzing (includes v2 fast ops). */
 L_fo_hot_ops:
     .byte 0x5F, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66
-    .byte 0x67, 0x50, 0x5B, 0x80, 0x81, 0x82, 0x8F, 0x90
-    .byte 0x91, 0x92, 0x9F, 0x01, 0x03, 0x14, 0x15, 0x16
-    .byte 0x17, 0x18, 0x19, 0x56, 0x57, 0x5B, 0x60, 0x00
+    .byte 0x67, 0x68, 0x69, 0x6B, 0x6D, 0x6F, 0x50, 0x5B
+    .byte 0x80, 0x81, 0x82, 0x8F, 0x90, 0x91, 0x92, 0x9F
+    .byte 0x01, 0x03, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15
+    .byte 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x35
+    .byte 0x51, 0x52, 0x56, 0x57, 0x5B, 0x60, 0x60, 0x61
+    .byte 0x68, 0x6F, 0x10, 0x12, 0x1A, 0x1B, 0x1C, 0x35
+    .byte 0x51, 0x52, 0x80, 0x90, 0x01, 0x03, 0x19, 0x00
+
+/* 48-byte deterministic calldata fixture for CALLDATALOAD fast/partial/EOF tests. */
+L_fo_calldata:
+    .byte 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF
+    .byte 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10
+    .byte 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88
+    .byte 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00
+    .byte 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE
+    .byte 0x13, 0x37, 0xC0, 0xDE, 0x42, 0x42, 0x99, 0x88
+L_fo_calldata_end:
 
 /* Edge case 1: PUSH0 + PUSH1..PUSH8 + ADD/SUB/XOR/OR/AND/EQ/ISZERO/NOT + DUP/SWAP/POP. */
 L_fo_edge_ops:
@@ -80,6 +94,77 @@ L_fo_loop10k:
     .byte 0x00                               // 0x11: STOP
 L_fo_loop10k_end:
 
+/* Edge case v2-a: PUSH9, PUSH12, PUSH16 + LT/GT/SLT/SGT (incl. MIN_INT256 & -1). */
+L_fo_v2_cmp_push:
+    .byte 0x68, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99
+    .byte 0x6B, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
+    .byte 0x6F, 0xF0, 0xE1, 0xD2, 0xC3, 0xB4, 0xA5, 0x96, 0x87
+    .byte 0x78, 0x69, 0x5A, 0x4B, 0x3C, 0x2D, 0x1E, 0x0F
+    .byte 0x81, 0x81, 0x10                   // DUP2, DUP2, LT
+    .byte 0x82, 0x82, 0x11                   // DUP3, DUP3, GT
+    .byte 0x5F, 0x19                         // PUSH0, NOT (= -1 = 2^256 - 1)
+    .byte 0x5F, 0x81, 0x12                   // PUSH0, DUP2, SLT (-1 <s 0 -> 1)
+    .byte 0x5F, 0x82, 0x13                   // PUSH0, DUP3, SGT (-1 >s 0 -> 0)
+    .byte 0x60, 0x01, 0x60, 0xFF, 0x1B       // 1 << 255 = MIN_INT256
+    .byte 0x80, 0x19                         // DUP1, NOT (= MAX_INT256)
+    .byte 0x81, 0x81, 0x12                   // MIN_INT256 <s MAX_INT256 -> 1
+    .byte 0x82, 0x82, 0x13                   // MIN_INT256 >s MAX_INT256 -> 0
+    .byte 0x82, 0x83, 0x13                   // MAX_INT256 >s MIN_INT256 -> 1
+    .byte 0x00
+L_fo_v2_cmp_push_end:
+
+/* Edge case v2-b: Truncated PUSH16 at EOF (only 10 bytes left -> fallback). */
+L_fo_v2_trunc16:
+    .byte 0x6F, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99
+L_fo_v2_trunc16_end:
+
+/* Edge case v2-c: BYTE, SHL, SHR across limb boundaries (0,1,63,64,65,128,192,255,256,2^100). */
+L_fo_v2_bits:
+    .byte 0x6F, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF
+    .byte 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10
+    .byte 0x80, 0x60, 0x00, 0x1B             // SHL 0
+    .byte 0x81, 0x60, 0x01, 0x1B             // SHL 1
+    .byte 0x82, 0x60, 0x3F, 0x1B             // SHL 63
+    .byte 0x83, 0x60, 0x40, 0x1B             // SHL 64
+    .byte 0x84, 0x60, 0x41, 0x1B             // SHL 65
+    .byte 0x85, 0x60, 0x80, 0x1B             // SHL 128
+    .byte 0x86, 0x60, 0xC0, 0x1B             // SHL 192
+    .byte 0x87, 0x60, 0xFF, 0x1B             // SHL 255
+    .byte 0x88, 0x61, 0x01, 0x00, 0x1B       // SHL 256 -> 0
+    .byte 0x89, 0x60, 0x01, 0x60, 0x64, 0x1B, 0x1B // SHL (1<<100) -> 0
+    .byte 0x89, 0x60, 0x80, 0x1B             // base << 128 (populates upper 2 limbs)
+    .byte 0x80, 0x60, 0x00, 0x1C             // SHR 0
+    .byte 0x81, 0x60, 0x07, 0x1C             // SHR 7
+    .byte 0x82, 0x60, 0x40, 0x1C             // SHR 64
+    .byte 0x83, 0x60, 0x81, 0x1C             // SHR 129
+    .byte 0x84, 0x61, 0x01, 0x00, 0x1C       // SHR 256 -> 0
+    .byte 0x85, 0x60, 0x00, 0x1A             // BYTE 0 (MSB)
+    .byte 0x86, 0x60, 0x0F, 0x1A             // BYTE 15
+    .byte 0x87, 0x60, 0x1F, 0x1A             // BYTE 31 (LSB)
+    .byte 0x88, 0x60, 0x20, 0x1A             // BYTE 32 -> 0
+    .byte 0x89, 0x60, 0x01, 0x60, 0x64, 0x1B, 0x1A // BYTE (1<<100) -> 0
+    .byte 0x00
+L_fo_v2_bits_end:
+
+/* Edge case v2-d: MSTORE/MLOAD (expand + in-bounds fast) & CALLDATALOAD (full/tail/EOF). */
+L_fo_v2_mem_cdl:
+    .byte 0x60, 0x00, 0x35                   // CALLDATALOAD(0) -> full 32B fast path
+    .byte 0x60, 0x00, 0x52                   // MSTORE(0, cd[0..32]) -> expands mem 0->32 (fallback)
+    .byte 0x60, 0x10, 0x35                   // CALLDATALOAD(16) -> boundary 48-32=16 fast
+    .byte 0x60, 0x20, 0x52                   // MSTORE(32, cd[16..48]) -> expand 32->64
+    .byte 0x60, 0x00, 0x51                   // MLOAD(0) -> in-bounds fast path
+    .byte 0x60, 0x10, 0x51                   // MLOAD(16) -> unaligned in-bounds fast path
+    .byte 0x60, 0x20, 0x51                   // MLOAD(32) -> exact boundary in-bounds fast path
+    .byte 0x6F, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11, 0x22
+    .byte 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x00
+    .byte 0x60, 0x08, 0x52                   // MSTORE(8, val) -> unaligned in-bounds fast path!
+    .byte 0x60, 0x08, 0x51                   // MLOAD(8) -> reads back exact val via fast path!
+    .byte 0x60, 0x14, 0x35                   // CALLDATALOAD(20) -> partial tail fallback
+    .byte 0x60, 0x30, 0x35                   // CALLDATALOAD(48) -> past EOF -> fast-path 0
+    .byte 0x60, 0x01, 0x60, 0x80, 0x1B, 0x35 // CALLDATALOAD(1<<128) -> high limbs -> fast-path 0
+    .byte 0x00
+L_fo_v2_mem_cdl_end:
+
     .text
 
 /* Helper: L_fo_init_frame(frame=x0, stack=x1, mem=x2, code=x3, clen=x4, gas=x5, spec=x6) */
@@ -103,6 +188,11 @@ L_fo_init_frame:
     ADR_PAGE(x0, L_fo_jd)
     ADD_PAGEOFF(x0, L_fo_jd)
     str     x0, [x19, #EVM_F_JUMPDEST]
+    ADR_PAGE(x0, L_fo_calldata)
+    ADD_PAGEOFF(x0, L_fo_calldata)
+    str     x0, [x19, #EVM_F_CD_PTR]
+    mov     x0, #(L_fo_calldata_end - L_fo_calldata)
+    str     x0, [x19, #EVM_F_CD_LEN]
     str     x23, [x19, #EVM_F_SPEC_ID]
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
@@ -128,6 +218,7 @@ L_fo_diff_run:
     mov     x1, x20
     ADR_PAGE(x2, L_fo_jd)
     ADD_PAGEOFF(x2, L_fo_jd)
+    mov     x3, #64
     bl      SYM(mako_evm_analyze_jumpdests)
 
     /* Init fast frame & run via mako_evm_run. */
@@ -207,6 +298,19 @@ L_fo_diff_run:
     ADD_PAGEOFF(x0, L_fo_stack_fast)
     ADR_PAGE(x1, L_fo_stack_slow)
     ADD_PAGEOFF(x1, L_fo_stack_slow)
+    bl      SYM(mako_bytes_eq)
+    cmp     x0, #1
+    b.ne    .Lfdr_fail
+    ldr     x0, [x23, #EVM_F_MEM_LEN]
+    ldr     x1, [x24, #EVM_F_MEM_LEN]
+    cmp     x0, x1
+    b.ne    .Lfdr_fail
+    cbz     x0, .Lfdr_ok
+    mov     x2, x0
+    ADR_PAGE(x0, L_fo_mem_fast)
+    ADD_PAGEOFF(x0, L_fo_mem_fast)
+    ADR_PAGE(x1, L_fo_mem_slow)
+    ADD_PAGEOFF(x1, L_fo_mem_slow)
     bl      SYM(mako_bytes_eq)
     cmp     x0, #1
     b.ne    .Lfdr_fail
@@ -290,7 +394,7 @@ FN_BEGIN mako_test_evm_fast_path_differential
     movz    x1, #0xCAFE
     movk    x1, #0x1337, lsl #16
     bl      SYM(mako_prng_seed)
-    mov     x20, #128
+    mov     x20, #256
     ADR_PAGE(x21, L_fo_code)
     ADD_PAGEOFF(x21, L_fo_code)
     ADR_PAGE(x22, L_fo_hot_ops)
@@ -300,7 +404,7 @@ FN_BEGIN mako_test_evm_fast_path_differential
 .Lft_gen:
     add     x0, sp, #64
     bl      SYM(mako_prng_next)
-    and     x1, x0, #31
+    and     x1, x0, #63
     ldrb    w2, [x22, x1]
     strb    w2, [x21, x23]
     add     x23, x23, #1
@@ -325,6 +429,7 @@ FN_BEGIN mako_test_evm_fast_path_differential
     mov     x1, #(L_fo_loop10k_end - L_fo_loop10k)
     ADR_PAGE(x2, L_fo_jd)
     ADD_PAGEOFF(x2, L_fo_jd)
+    mov     x3, #64
     bl      SYM(mako_evm_analyze_jumpdests)
     ADR_PAGE(x20, L_fo_frame_fast)
     ADD_PAGEOFF(x20, L_fo_frame_fast)
@@ -374,3 +479,62 @@ FN_BEGIN mako_test_evm_fast_path_differential
     ldp     x29, x30, [sp], #96
     ret
 FN_END mako_test_evm_fast_path_differential
+
+/* Test: v2 fast-path diff (PUSH9..16, cmp, BYTE, SHL/SHR, MLOAD/MSTORE, CALLDATALOAD). */
+FN_BEGIN mako_test_evm_fast_path_v2_ops
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+
+    /* 1. PUSH9/12/16 + LT/GT/SLT/SGT incl. MIN_INT256 / MAX_INT256 / -1. */
+    ADR_PAGE(x0, L_fo_v2_cmp_push)
+    ADD_PAGEOFF(x0, L_fo_v2_cmp_push)
+    mov     x1, #(L_fo_v2_cmp_push_end - L_fo_v2_cmp_push)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv2_fail
+
+    /* 2. Truncated PUSH16 at EOF -> fallback exact match. */
+    ADR_PAGE(x0, L_fo_v2_trunc16)
+    ADD_PAGEOFF(x0, L_fo_v2_trunc16)
+    mov     x1, #(L_fo_v2_trunc16_end - L_fo_v2_trunc16)
+    mov     x2, #1000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv2_fail
+
+    /* 3. BYTE, SHL, SHR across every limb/bit boundary + out-of-range. */
+    ADR_PAGE(x0, L_fo_v2_bits)
+    ADD_PAGEOFF(x0, L_fo_v2_bits)
+    mov     x1, #(L_fo_v2_bits_end - L_fo_v2_bits)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv2_fail
+
+    /* 4. MSTORE/MLOAD (expand + in-bounds) + CALLDATALOAD (full/partial/EOF). */
+    ADR_PAGE(x0, L_fo_v2_mem_cdl)
+    ADD_PAGEOFF(x0, L_fo_v2_mem_cdl)
+    mov     x1, #(L_fo_v2_mem_cdl_end - L_fo_v2_mem_cdl)
+    mov     x2, #10000
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv2_fail
+
+    /* 4b. Same memory/calldata program with tight OOG budget (gas=25). */
+    ADR_PAGE(x0, L_fo_v2_mem_cdl)
+    ADD_PAGEOFF(x0, L_fo_v2_mem_cdl)
+    mov     x1, #(L_fo_v2_mem_cdl_end - L_fo_v2_mem_cdl)
+    mov     x2, #25
+    mov     x3, #EVM_SPEC_AZUL
+    bl      L_fo_diff_run
+    cbnz    x0, .Lfv2_fail
+
+    mov     x0, #0
+    b       .Lfv2_done
+.Lfv2_fail:
+    mov     x0, #1
+.Lfv2_done:
+    ldp     x29, x30, [sp], #16
+    ret
+FN_END mako_test_evm_fast_path_v2_ops
