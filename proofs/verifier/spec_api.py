@@ -693,12 +693,25 @@ def _expand_select_store(expr: z3.ExprRef, limit: int = 4096) -> Optional[z3.Exp
         if aborted[0]:
             return node
         if z3.is_select(node) and z3.is_store(ch[0]):
-            st_arr = ch[0]
-            res_n = z3.If(
-                ch[1] == st_arr.arg(1),
-                st_arr.arg(2),
-                _exp_ss(z3.Select(st_arr.arg(0), ch[1])),
-            )
+            arr = ch[0]
+            idx_e = ch[1]
+            while z3.is_store(arr):
+                diff = z3.simplify(idx_e - arr.arg(1))
+                if z3.is_bv_value(diff):
+                    if diff.as_long() == 0:
+                        res_n = arr.arg(2)
+                        ss_memo[nid] = (node, res_n)
+                        return res_n
+                    arr = arr.arg(0)
+                    continue
+                res_n = z3.If(
+                    idx_e == arr.arg(1),
+                    arr.arg(2),
+                    _exp_ss(z3.Select(arr.arg(0), idx_e)),
+                )
+                ss_memo[nid] = (node, res_n)
+                return res_n
+            res_n = z3.Select(arr, idx_e)
         elif ch:
             res_n = node.decl()(*ch)
         else:
@@ -818,8 +831,119 @@ def _abstract_selects_norm(expr: z3.ExprRef) -> z3.ExprRef:
     return _rec(expr)
 
 
-def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = False) -> bool:
-    """Sound mod-2^w QF_LIA/QF_NIA abstraction for pointer/interval/mul obligations."""
+def _contig_mask(kv: int) -> Optional[Tuple[int, int]]:
+    if kv <= 0:
+        return None
+    lo = (kv & -kv).bit_length() - 1
+    shifted = kv >> lo
+    return (lo, shifted.bit_length()) if (shifted & (shifted + 1)) == 0 else None
+
+
+def _flat_concat_merged(n: z3.ExprRef) -> List[z3.ExprRef]:
+    out: List[z3.ExprRef] = []
+    st: List[z3.ExprRef] = [n]
+    while st:
+        x = st.pop()
+        if z3.is_app(x):
+            xk = x.decl().kind()
+            if xk == z3.Z3_OP_CONCAT:
+                for c in reversed(x.children()):
+                    st.append(c)
+                continue
+            if xk == z3.Z3_OP_EXTRACT and x.num_args() == 1:
+                h, l = x.params()
+                src = x.arg(0)
+                if h == src.sort().size() - 1 and l == 0:
+                    st.append(src)
+                    continue
+                if z3.is_app(src) and src.decl().kind() == z3.Z3_OP_EXTRACT and src.num_args() == 1:
+                    _, l2 = src.params()
+                    st.append(z3.Extract(h + l2, l + l2, src.arg(0)))
+                    continue
+        out.append(x)
+    merged: List[z3.ExprRef] = []
+    for p in out:
+        if (
+            merged
+            and z3.is_app(merged[-1])
+            and merged[-1].decl().kind() == z3.Z3_OP_EXTRACT
+            and z3.is_app(p)
+            and p.decl().kind() == z3.Z3_OP_EXTRACT
+            and merged[-1].arg(0).get_id() == p.arg(0).get_id()
+        ):
+            h1, l1 = merged[-1].params()
+            h2, l2 = p.params()
+            if l1 == h2 + 1:
+                src = p.arg(0)
+                if h1 == src.sort().size() - 1 and l2 == 0:
+                    merged[-1] = src
+                else:
+                    merged[-1] = z3.Extract(h1, l2, src)
+                continue
+        merged.append(p)
+    return merged
+
+
+def _slice_concat(parts: List[z3.ExprRef], hi: int, lo: int) -> z3.ExprRef:
+    total = sum(p.sort().size() for p in parts)
+    cur = total
+    picked: List[z3.ExprRef] = []
+    for p in parts:
+        pw = p.sort().size()
+        p_hi = cur - 1
+        p_lo = cur - pw
+        cur -= pw
+        ov_hi = min(hi, p_hi)
+        ov_lo = max(lo, p_lo)
+        if ov_hi >= ov_lo:
+            if ov_hi == p_hi and ov_lo == p_lo:
+                picked.append(p)
+            else:
+                picked.append(z3.Extract(ov_hi - p_lo, ov_lo - p_lo, p))
+    return picked[0] if len(picked) == 1 else z3.Concat(*picked)
+
+
+def _rotr_args(n: z3.ExprRef) -> Optional[Tuple[z3.ExprRef, int]]:
+    k = n.decl().kind()
+    ch = n.children()
+    if k == z3.Z3_OP_ROTATE_RIGHT and len(ch) == 1:
+        return (ch[0], n.params()[0] % n.sort().size())
+    if k == z3.Z3_OP_EXT_ROTATE_RIGHT and len(ch) == 2 and z3.is_bv_value(ch[1]):
+        return (ch[0], ch[1].as_long() % n.sort().size())
+    return None
+
+
+def _bv_bit_range(n: z3.ExprRef) -> Tuple[int, int]:
+    w = n.sort().size()
+    if z3.is_bv_value(n):
+        v = n.as_long()
+        return (w, -1) if v == 0 else ((v & -v).bit_length() - 1, v.bit_length() - 1)
+    if not z3.is_app(n):
+        return (0, w - 1)
+    k = n.decl().kind()
+    ch = n.children()
+    if k == z3.Z3_OP_ZERO_EXT:
+        return _bv_bit_range(ch[0])
+    if k == z3.Z3_OP_BSHL and len(ch) == 2 and z3.is_bv_value(ch[1]):
+        sh = ch[1].as_long()
+        return (w, -1) if sh >= w else (sh, w - 1)
+    if k == z3.Z3_OP_BLSHR and len(ch) == 2 and z3.is_bv_value(ch[1]):
+        sh = ch[1].as_long()
+        return (w, -1) if sh >= w else (0, w - 1 - sh)
+    if k == z3.Z3_OP_BAND and len(ch) == 2:
+        r0, r1 = _bv_bit_range(ch[0]), _bv_bit_range(ch[1])
+        lo_i, hi_i = max(r0[0], r1[0]), min(r0[1], r1[1])
+        return (w, -1) if lo_i > hi_i else (lo_i, hi_i)
+    return (0, w - 1)
+
+
+def _try_qflia_unsat(
+    prop: z3.BoolRef,
+    timeout_ms: int = 50,
+    allow_nia: bool = False,
+    wide: bool = False,
+) -> bool:
+    """Sound mod-2^w QF_LIA/QF_NIA abstraction for pointer/interval/wide-BV/mul obligations."""
     if _has_quantifier(prop):
         return False
     if z3.is_true(prop):
@@ -840,6 +964,94 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
             bounds.append(z3.And(iv >= 0, iv < (1 << width)))
         return iv
 
+    def _signed_int(a: z3.ArithRef, w: int) -> z3.ArithRef:
+        half = 1 << (w - 1)
+        return z3.If(a < half, a, a - (1 << w))
+
+    def _extract_bits(a: z3.ArithRef, sw: int, hi: int, lo: int) -> z3.ArithRef:
+        if hi == sw - 1 and lo == 0:
+            return a
+        if hi == lo == sw - 1:
+            return z3.If(a >= (1 << (sw - 1)), z3.IntVal(1), z3.IntVal(0))
+        if lo == 0 and sw - (hi + 1) == 1:
+            mod = 1 << (hi + 1)
+            return z3.If(a < mod, a, a - mod)
+        if lo == 0 and sw - (hi + 1) == 2:
+            mod = 1 << (hi + 1)
+            return z3.If(
+                a < mod,
+                a,
+                z3.If(a < 2 * mod, a - mod, z3.If(a < 3 * mod, a - 2 * mod, a - 3 * mod)),
+            )
+        if hi == sw - 1 and sw - lo == 2:
+            s = 1 << lo
+            return z3.If(
+                a < s,
+                z3.IntVal(0),
+                z3.If(a < 2 * s, z3.IntVal(1), z3.If(a < 3 * s, z3.IntVal(2), z3.IntVal(3))),
+            )
+        r = _fresh_int(("extr", a.get_id(), hi, lo), hi - lo + 1)
+        if lo == 0:
+            q = z3.Int(f"__mako_liaeq_{len(vars_map)}_{len(bounds)}")
+            bounds.append(z3.And(q >= 0, q < (1 << (sw - hi - 1)), a == (1 << (hi + 1)) * q + r))
+        elif hi == sw - 1:
+            lo_r = z3.Int(f"__mako_liaer_{len(vars_map)}_{len(bounds)}")
+            bounds.append(z3.And(lo_r >= 0, lo_r < (1 << lo), a == (1 << lo) * r + lo_r))
+        else:
+            q = z3.Int(f"__mako_liaeq_{len(vars_map)}_{len(bounds)}")
+            lo_r = z3.Int(f"__mako_liaer_{len(vars_map)}_{len(bounds)}")
+            bounds.append(
+                z3.And(
+                    q >= 0,
+                    q < (1 << (sw - hi - 1)),
+                    lo_r >= 0,
+                    lo_r < (1 << lo),
+                    a == (1 << (hi + 1)) * q + (1 << lo) * r + lo_r,
+                )
+            )
+        return r
+
+    def _extract_bv(n: z3.ExprRef, hi: int, lo: int) -> Optional[z3.ExprRef]:
+        sw = n.sort().size()
+        if hi == sw - 1 and lo == 0:
+            return _rec(n)
+        if z3.is_app(n):
+            k = n.decl().kind()
+            ch = n.children()
+            if k == z3.Z3_OP_EXTRACT and len(ch) == 1:
+                _, l2 = n.params()
+                return _extract_bv(ch[0], hi + l2, lo + l2)
+            if k == z3.Z3_OP_CONCAT:
+                parts = _flat_concat_merged(n)
+                keep.extend(parts)
+                sl = _slice_concat(parts, hi, lo)
+                keep.append(sl)
+                return _rec(sl)
+            if k == z3.Z3_OP_ZERO_EXT:
+                inner = ch[0]
+                iw = inner.sort().size()
+                if lo >= iw:
+                    return z3.IntVal(0)
+                return _extract_bv(inner, min(hi, iw - 1), lo)
+            rr = _rotr_args(n)
+            if rr is not None:
+                base_n, sh = rr
+                if sh == 0:
+                    return _extract_bv(base_n, hi, lo)
+                s_lo = (lo + sh) % sw
+                s_hi = (hi + sh) % sw
+                if s_lo <= s_hi and (hi - lo) == (s_hi - s_lo):
+                    return _extract_bv(base_n, s_hi, s_lo)
+            if hi == lo and k in (z3.Z3_OP_BXOR, z3.Z3_OP_BOR, z3.Z3_OP_BAND) and len(ch) == 2:
+                b0, b1 = _extract_bv(ch[0], hi, lo), _extract_bv(ch[1], hi, lo)
+                if b0 is not None and b1 is not None:
+                    if k == z3.Z3_OP_BXOR:
+                        return z3.If(b0 == b1, z3.IntVal(0), z3.IntVal(1))
+                    if k == z3.Z3_OP_BOR:
+                        return z3.If(z3.Or(b0 != 0, b1 != 0), z3.IntVal(1), z3.IntVal(0))
+                    return z3.If(z3.And(b0 == 1, b1 == 1), z3.IntVal(1), z3.IntVal(0))
+        a = _rec(n)
+        return None if a is None else _extract_bits(a, sw, hi, lo)
     def _rec(n: z3.ExprRef) -> Optional[z3.ExprRef]:
         nid = n.get_id()
         hit = cache.get(nid)
@@ -902,18 +1114,34 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
                 res = fd(*rc)
                 if z3.is_bv_sort(n.sort()):
                     bounds.append(z3.And(res >= 0, res < (1 << n.sort().size())))
-        elif allow_nia and k == z3.Z3_OP_CONCAT and n.sort().size() <= 64:
-            rc = [_rec(c) for c in ch]
-            if any(x is None for x in rc):
+        elif wide and k == z3.Z3_OP_ZERO_EXT and len(ch) == 1:
+            res = _rec(ch[0])
+            if res is None:
                 return None
-            acc = rc[0]
-            for c, r in zip(ch[1:], rc[1:]):
-                acc = acc * (1 << c.sort().size()) + r
-            res = acc
+        elif k == z3.Z3_OP_CONCAT and (wide or (allow_nia and n.sort().size() <= 64)):
+            parts = _flat_concat_merged(n) if wide else ch
+            if wide:
+                keep.extend(parts)
+            if len(parts) == 1:
+                res = _rec(parts[0])
+                if res is None:
+                    return None
+            else:
+                rc = [_rec(c) for c in parts]
+                if any(x is None for x in rc):
+                    return None
+                acc = rc[0]
+                for c, r in zip(parts[1:], rc[1:]):
+                    acc = acc * (1 << c.sort().size()) + r
+                res = acc
         elif k == z3.Z3_OP_EXTRACT and len(ch) == 1:
             hi, lo = n.params()
             sw = ch[0].sort().size()
-            if hi == sw - 1 and lo == 0:
+            if wide:
+                res = _extract_bv(ch[0], hi, lo)
+                if res is None:
+                    return None
+            elif hi == sw - 1 and lo == 0:
                 a = _rec(ch[0])
                 if a is None:
                     return None
@@ -934,6 +1162,166 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
                 res = r
             else:
                 res = _fresh_int(("op", nid), n.sort().size())
+        elif wide and _rotr_args(n) is not None:
+            rr = _rotr_args(n)
+            assert rr is not None
+            base_n, sh = rr
+            sw = n.sort().size()
+            if sh == 0:
+                res = _rec(base_n)
+                if res is None:
+                    return None
+            else:
+                lo_p = _extract_bv(base_n, sh - 1, 0)
+                hi_p = _extract_bv(base_n, sw - 1, sh)
+                if lo_p is None or hi_p is None:
+                    return None
+                res = lo_p * (1 << (sw - sh)) + hi_p
+        elif wide and k == z3.Z3_OP_BLSHR and len(ch) == 2 and z3.is_bv_value(ch[1]):
+            sw = n.sort().size()
+            sh = ch[1].as_long()
+            if sh == 0:
+                res = _rec(ch[0])
+            elif sh >= sw:
+                res = z3.IntVal(0)
+            else:
+                res = _extract_bv(ch[0], sw - 1, sh)
+            if res is None:
+                return None
+        elif wide and k == z3.Z3_OP_BSHL and len(ch) == 2 and z3.is_bv_value(ch[1]):
+            sw = n.sort().size()
+            sh = ch[1].as_long()
+            if sh == 0:
+                res = _rec(ch[0])
+            elif sh >= sw:
+                res = z3.IntVal(0)
+            else:
+                lo_p = _extract_bv(ch[0], sw - sh - 1, 0)
+                res = None if lo_p is None else lo_p * (1 << sh)
+            if res is None:
+                return None
+        elif wide and k == z3.Z3_OP_BAND and len(ch) == 2:
+            w = n.sort().size()
+            all1 = (1 << w) - 1
+            if z3.is_bv_value(ch[0]) or z3.is_bv_value(ch[1]):
+                kv = ch[0].as_long() if z3.is_bv_value(ch[0]) else ch[1].as_long()
+                vc = ch[1] if z3.is_bv_value(ch[0]) else ch[0]
+                if kv == 0:
+                    res = z3.IntVal(0)
+                elif kv == all1:
+                    res = _rec(vc)
+                    if res is None:
+                        return None
+                elif z3.is_bv_value(vc):
+                    res = z3.IntVal(kv & vc.as_long())
+                elif (
+                    z3.is_app(vc)
+                    and vc.decl().kind() == z3.Z3_OP_ITE
+                    and z3.is_bv_value(vc.arg(1))
+                    and z3.is_bv_value(vc.arg(2))
+                ):
+                    c0 = _rec(vc.arg(0))
+                    if c0 is None:
+                        return None
+                    res = z3.If(
+                        c0,
+                        z3.IntVal(kv & vc.arg(1).as_long()),
+                        z3.IntVal(kv & vc.arg(2).as_long()),
+                    )
+                else:
+                    cm = _contig_mask(kv)
+                    if cm is not None:
+                        lo_m, m_len = cm
+                        bits = _extract_bv(vc, lo_m + m_len - 1, lo_m)
+                        if bits is None:
+                            return None
+                        res = bits * (1 << lo_m) if lo_m > 0 else bits
+                    else:
+                        va = _rec(vc)
+                        if va is None:
+                            return None
+                        fr = _fresh_int(("op", nid), w)
+                        res = z3.If(
+                            va == 0,
+                            z3.IntVal(0),
+                            z3.If(va == all1, z3.IntVal(kv), fr),
+                        )
+            else:
+                a, b = _rec(ch[0]), _rec(ch[1])
+                if a is None or b is None:
+                    return None
+                if z3.is_int_value(a) and z3.is_int_value(b):
+                    res = z3.IntVal(a.as_long() & b.as_long())
+                else:
+                    r0, r1 = _bv_bit_range(ch[0]), _bv_bit_range(ch[1])
+                    if r0[0] > r1[1] or r1[0] > r0[1]:
+                        res = z3.IntVal(0)
+                    else:
+                        fr = _fresh_int(("op", nid), w)
+                        bounds.append(z3.And(fr <= a, fr <= b))
+                        b01 = z3.If(z3.And(a == 1, b == 1), z3.IntVal(1), z3.IntVal(0))
+                        res = z3.If(
+                            z3.Or(a == 0, b == 0),
+                            z3.IntVal(0),
+                            z3.If(
+                                a == all1,
+                                b,
+                                z3.If(b == all1, a, z3.If(z3.And(a <= 1, b <= 1), b01, fr)),
+                            ),
+                        )
+        elif wide and k == z3.Z3_OP_BOR and len(ch) == 2:
+            w = n.sort().size()
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            if z3.is_int_value(a) and z3.is_int_value(b):
+                res = z3.IntVal(a.as_long() | b.as_long())
+            else:
+                r0, r1 = _bv_bit_range(ch[0]), _bv_bit_range(ch[1])
+                if r0[0] > r1[1] or r1[0] > r0[1]:
+                    res = a + b
+                else:
+                    fr = _fresh_int(("op", nid), w)
+                    bounds.append(z3.And(fr >= a, fr >= b, fr <= a + b))
+                    b01 = z3.If(z3.Or(a != 0, b != 0), z3.IntVal(1), z3.IntVal(0))
+                    res = z3.If(
+                        a == 0, b, z3.If(b == 0, a, z3.If(z3.And(a <= 1, b <= 1), b01, fr))
+                    )
+        elif wide and k == z3.Z3_OP_BXOR and len(ch) == 2:
+            w = n.sort().size()
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            if z3.is_int_value(a) and z3.is_int_value(b):
+                res = z3.IntVal(a.as_long() ^ b.as_long())
+            else:
+                r0, r1 = _bv_bit_range(ch[0]), _bv_bit_range(ch[1])
+                if r0[0] > r1[1] or r1[0] > r0[1]:
+                    res = a + b
+                else:
+                    fr = _fresh_int(("op", nid), w)
+                    bounds.append(z3.Implies(a != b, z3.And(fr >= 1, fr <= a + b)))
+                    b01 = z3.If(a == b, z3.IntVal(0), z3.IntVal(1))
+                    res = z3.If(
+                        a == 0,
+                        b,
+                        z3.If(
+                            b == 0,
+                            a,
+                            z3.If(a == b, z3.IntVal(0), z3.If(z3.And(a <= 1, b <= 1), b01, fr)),
+                        ),
+                    )
+        elif wide and k == z3.Z3_OP_BNOT and len(ch) == 1:
+            a = _rec(ch[0])
+            if a is None:
+                return None
+            res = z3.IntVal((1 << n.sort().size()) - 1) - a
+        elif wide and k == z3.Z3_OP_BNEG and len(ch) == 1:
+            a = _rec(ch[0])
+            if a is None:
+                return None
+            mod = 1 << n.sort().size()
+            res = z3.If(a == 0, z3.IntVal(0), mod - a)
         elif k in (z3.Z3_OP_AND, z3.Z3_OP_OR, z3.Z3_OP_NOT, z3.Z3_OP_IMPLIES):
             rc = [_rec(c) for c in ch]
             if any(x is None for x in rc):
@@ -971,6 +1359,20 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
                 res = a >= b
             else:
                 res = a > b
+        elif wide and k in (z3.Z3_OP_SLEQ, z3.Z3_OP_SLT, z3.Z3_OP_SGEQ, z3.Z3_OP_SGT):
+            w = ch[0].sort().size()
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            sa, sb = _signed_int(a, w), _signed_int(b, w)
+            if k == z3.Z3_OP_SLEQ:
+                res = sa <= sb
+            elif k == z3.Z3_OP_SLT:
+                res = sa < sb
+            elif k == z3.Z3_OP_SGEQ:
+                res = sa >= sb
+            else:
+                res = sa > sb
         elif k == z3.Z3_OP_BADD:
             mod = 1 << n.sort().size()
             rc = [_rec(c) for c in ch]
@@ -1008,17 +1410,32 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
                 q = z3.Int(f"__mako_liamq_{len(vars_map)}_{len(bounds)}")
                 bounds.append(z3.And(q >= 0, q < kv, a * kv == mod * q + m))
                 res = m
-        elif allow_nia and k == z3.Z3_OP_BMUL and len(ch) == 2 and n.sort().size() <= 64:
+        elif allow_nia and k == z3.Z3_OP_BMUL and len(ch) == 2 and (
+            n.sort().size() <= (128 if wide else 64)
+        ):
             w = n.sort().size()
             mod = 1 << w
             a, b = _rec(ch[0]), _rec(ch[1])
             if a is None or b is None:
                 return None
             has_nia[0] = True
-            m = _fresh_int(("muln", a.get_id(), b.get_id(), w), w)
-            q = z3.Int(f"__mako_niamq_{len(vars_map)}_{len(bounds)}")
-            bounds.append(z3.And(q >= 0, a * b == mod * q + m))
-            res = m
+            w0 = (
+                ch[0].arg(0).sort().size()
+                if (z3.is_app(ch[0]) and ch[0].decl().kind() == z3.Z3_OP_ZERO_EXT)
+                else ch[0].sort().size()
+            )
+            w1 = (
+                ch[1].arg(0).sort().size()
+                if (z3.is_app(ch[1]) and ch[1].decl().kind() == z3.Z3_OP_ZERO_EXT)
+                else ch[1].sort().size()
+            )
+            if wide and w0 + w1 <= w:
+                res = a * b
+            else:
+                m = _fresh_int(("muln", a.get_id(), b.get_id(), w), w)
+                q = z3.Int(f"__mako_niamq_{len(vars_map)}_{len(bounds)}")
+                bounds.append(z3.And(q >= 0, a * b == mod * q + m))
+                res = m
         elif (
             k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I, z3.Z3_OP_BUREM, z3.Z3_OP_BUREM_I)
             and len(ch) == 2
@@ -1037,6 +1454,34 @@ def _try_qflia_unsat(prop: z3.BoolRef, timeout_ms: int = 50, allow_nia: bool = F
                 qv = z3.Int(f"__mako_liadq_{len(divrem_map)}")
                 rv = z3.Int(f"__mako_liadr_{len(divrem_map)}")
                 bounds.append(z3.And(qv >= 0, qv < mod, rv >= 0, rv < kv, a == kv * qv + rv))
+                qr = (qv, rv)
+                divrem_map[dr_key] = qr
+            res = qr[0] if k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I) else qr[1]
+        elif (
+            allow_nia
+            and wide
+            and k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I, z3.Z3_OP_BUREM, z3.Z3_OP_BUREM_I)
+            and len(ch) == 2
+            and n.sort().size() <= 64
+        ):
+            w = n.sort().size()
+            mod = 1 << w
+            a, b = _rec(ch[0]), _rec(ch[1])
+            if a is None or b is None:
+                return None
+            has_nia[0] = True
+            dr_key = (a.get_id(), b.get_id(), w)
+            qr = divrem_map.get(dr_key)
+            if qr is None:
+                qv = z3.Int(f"__mako_niadq_{len(divrem_map)}")
+                rv = z3.Int(f"__mako_niadr_{len(divrem_map)}")
+                bounds.append(
+                    z3.If(
+                        b == 0,
+                        z3.And(qv == mod - 1, rv == a),
+                        z3.And(qv >= 0, qv < mod, rv >= 0, rv < b, a == b * qv + rv),
+                    )
+                )
                 qr = (qv, rv)
                 divrem_map[dr_key] = qr
             res = qr[0] if k in (z3.Z3_OP_BUDIV, z3.Z3_OP_BUDIV_I) else qr[1]
@@ -1137,7 +1582,41 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
                     if cand is not None and _try_qflia_unsat(cand, timeout_ms=500):
                         return True
         return False
-    # 2b. Fast exact mod-2^w QF_LIA / QF_UFLIA abstraction (pointer/interval/const-div).
+    # 2b. Cone-of-influence hypothesis slicing for pure QF_BV goals under many hypotheses.
+    if (
+        logic in ("QF_BV", "QF_AUFBV")
+        and len(hyps) >= 8
+        and not _has_array(goal)
+        and not _has_nonlinear(goal)
+    ):
+        g_vars = _collect_var_names([goal])
+        if g_vars:
+            sub_h: List[z3.BoolRef] = []
+            hop_h: List[z3.BoolRef] = []
+            for h in hyps:
+                if _has_array(h) or _has_nonlinear(h):
+                    continue
+                hv = _collect_var_names([h])
+                if not hv:
+                    continue
+                if hv <= g_vars:
+                    sub_h.append(h)
+                    hop_h.append(h)
+                elif hv & g_vars:
+                    hop_h.append(h)
+            if sub_h and len(sub_h) < len(hyps):
+                s = z3.SolverFor("QF_BV")
+                s.set("timeout", 25)
+                s.add(*sub_h, z3.Not(goal))
+                if s.check() == z3.unsat:
+                    return True
+            if hop_h and len(hop_h) < len(hyps) and len(hop_h) != len(sub_h):
+                s = z3.SolverFor("QF_BV")
+                s.set("timeout", 25)
+                s.add(*hop_h, z3.Not(goal))
+                if s.check() == z3.unsat:
+                    return True
+    # 2c. Fast exact mod-2^w QF_LIA / QF_UFLIA abstraction (pointer/interval/const-div).
     if logic in ("QF_BV", "QF_AUFBV") and _try_qflia_unsat(prop, timeout_ms=40):
         return True
     # 3. Drop nonlinear mul/div/rem hypotheses for a linear goal (entailment monotonicity).
@@ -1190,9 +1669,21 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
         if exp_p is not None and exp_p.get_id() != prop.get_id():
             if _try_qflia_unsat(exp_p, timeout_ms=60):
                 return True
-    # 6. Sound exact mod-2^w QF_NIA abstraction for nonlinear symbolic multiplication bounds.
+    # 5c. Wide (>=128-bit) linear QF_LIA/QF_UFLIA abstraction (multi-limb field/u256 arithmetic).
+    if logic in ("QF_BV", "QF_AUFBV") and _max_bv_width(prop) >= 65:
+        cand_w: Optional[z3.ExprRef] = (
+            _expand_select_store(prop, limit=4096) if _has_store(goal) else prop
+        )
+        if cand_w is not None and _try_qflia_unsat(cand_w, timeout_ms=400, wide=True):
+            return True
+    # 6. Sound exact mod-2^w QF_NIA abstraction for nonlinear symbolic multiplication/division.
     if logic in ("QF_BV", "QF_AUFBV") and _has_nonlinear(prop):
-        if _try_qflia_unsat(prop, timeout_ms=3000, allow_nia=True):
+        cand_n: Optional[z3.ExprRef] = (
+            _expand_select_store(prop, limit=4096) if _has_store(goal) else prop
+        )
+        if cand_n is not None and _try_qflia_unsat(
+            cand_n, timeout_ms=1000, allow_nia=True, wide=True
+        ):
             return True
     return False
 
@@ -1476,6 +1967,99 @@ def _reduce_store_selects(
         return res
 
     return walk(expr)
+def _strip_dead_rodata_ites(
+    expr: z3.ExprRef,
+    ro_by_id: Dict[int, int],
+    bvc: Tuple[z3.BoolRef, ...],
+    ic: Tuple[z3.BoolRef, ...],
+) -> z3.ExprRef:
+    """Soundly rewrite `If(_in_region(addr, n, robase, rolen), ro_val, mem_val)` -> `mem_val`
+    whenever non-array hypotheses `bvc`/`ic` prove `[addr, addr+n)` disjoint from rodata."""
+    if not ro_by_id or not _has_array(expr):
+        return expr
+    memo: Dict[int, z3.ExprRef] = {}
+    keep: List[Tuple[z3.ExprRef, z3.ExprRef]] = []
+
+    def walk(e: z3.ExprRef) -> z3.ExprRef:
+        eid = e.get_id()
+        hit = memo.get(eid)
+        if hit is not None:
+            return hit
+        if (
+            z3.is_app(e)
+            and e.decl().kind() == z3.Z3_OP_ITE
+            and z3.is_and(e.arg(0))
+            and e.arg(0).num_args() == 3
+            and _has_array(e.arg(1))
+        ):
+            c0, c1 = e.arg(0).arg(0), e.arg(0).arg(1)
+            if (
+                z3.is_app(c0)
+                and c0.decl().kind() == z3.Z3_OP_UGEQ
+                and z3.is_app(c1)
+                and c1.decl().kind() == z3.Z3_OP_ULEQ
+                and z3.is_bv_value(c1.arg(0))
+                and z3.is_bv_value(c1.arg(1))
+            ):
+                ro_base = c0.arg(1)
+                ro_len = ro_by_id.get(ro_base.get_id())
+                nbytes = c1.arg(0).as_long()
+                if (
+                    ro_len is not None
+                    and 1 <= nbytes <= ro_len
+                    and c1.arg(1).as_long() == ro_len
+                    and e.arg(0).eq(
+                        aarch64_sem._in_region(c0.arg(0), nbytes, ro_base, bv64(ro_len))
+                    )
+                    and aarch64_sem._ranges_disjoint(
+                        c0.arg(0), nbytes, ro_base, ro_len, bvc, ic
+                    )
+                ):
+                    res = walk(e.arg(2))
+                    keep.append((e, res))
+                    memo[eid] = res
+                    return res
+        if z3.is_quantifier(e) or not z3.is_app(e) or e.num_args() == 0:
+            memo[eid] = e
+            return e
+        orig_kids = e.children()
+        kids = [walk(c) for c in orig_kids]
+        if all(k.get_id() == c.get_id() for k, c in zip(kids, orig_kids)):
+            memo[eid] = e
+            return e
+        res = e.decl()(*kids)
+        keep.append((e, res))
+        memo[eid] = res
+        return res
+
+    return walk(expr)
+
+
+def _strip_state_rodata_ites(st: SymState) -> bool:
+    """Eliminate provably-unreachable rodata ITE branches from `st.path_conds`."""
+    if not st.mem.rodata:
+        return False
+    ro_by_id = {rb.get_id(): len(rbytes) for rb, rbytes in st.mem.rodata}
+    flat_bv = tuple(
+        h for c in st.path_conds for h in _flatten_and(c) if not _has_array(h)
+    )
+    if not flat_bv:
+        return False
+    ic_only = aarch64_sem._conds_to_idx(flat_bv)
+    changed = False
+    new_conds: List[z3.BoolRef] = []
+    for c in st.path_conds:
+        if _has_array(c):
+            nc = _strip_dead_rodata_ites(c, ro_by_id, flat_bv, ic_only)
+            if nc.get_id() != c.get_id():
+                changed = True
+            new_conds.append(nc)
+        else:
+            new_conds.append(c)
+    if changed:
+        st.path_conds = new_conds
+        st.sync_mem_conds()
+    return changed
 
 
 
@@ -1526,9 +2110,11 @@ def verify_function(
                 )
             )
     entry.sync_mem_conds()
+    _strip_state_rodata_ites(entry)
     if spec.precond is not None:
         entry.path_conds.append(spec.precond(entry))
         entry.sync_mem_conds()
+        _strip_state_rodata_ites(entry)
 
     loop_map: Dict[int, Tuple[int, LoopInvariant]] = {}
     for idx, lp in enumerate(spec.loops):
@@ -1545,8 +2131,18 @@ def verify_function(
     for laddr, (idx, lp) in loop_map.items():
         lst = _make_havoc_loop_state(entry, lp, laddr, idx)
         lst.path_conds.append(lp.invariant(entry, lst))
-        v0 = lp.variant(entry, lst)
         lst.sync_mem_conds()
+        _strip_state_rodata_ites(lst)
+        v0 = lp.variant(entry, lst)
+        if lst.mem.rodata and _has_array(v0):
+            ro_by_id = {rb.get_id(): len(rbytes) for rb, rbytes in lst.mem.rodata}
+            flat_bv = tuple(
+                h for c in lst.path_conds for h in _flatten_and(c) if not _has_array(h)
+            )
+            if flat_bv:
+                v0 = _strip_dead_rodata_ites(
+                    v0, ro_by_id, flat_bv, aarch64_sem._conds_to_idx(flat_bv)
+                )
         worklist.append((lst, laddr, v0, -1))
 
     completed_returns: List[SymState] = []

@@ -132,7 +132,7 @@ across randomized + boundary inputs covering 100% of executable decoded opcodes 
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, structure LD2-4/ST2-4/LD1R-4R, Crypto, LSE,
 LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/32/64, directed FCVT/FRINT32/64,
 scalar-SIMD, fixed-point `#fbits`, and `FJCVTZS`).
-`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 68 fail-closed checks
+`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 72 fail-closed checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,

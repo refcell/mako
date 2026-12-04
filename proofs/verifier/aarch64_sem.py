@@ -78,6 +78,7 @@ _HiBound = int | z3.BitVecRef
 _CONST_BASE_ID = -1
 _Span = Tuple[int, int, int]  # (base_expr_id, signed_lo, signed_hi), non-wrapping
 _DisjPair = Tuple[int, _HiBound, int, _HiBound]
+_CandList = List[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]
 _DisjIndex = Tuple[
     Dict[int, int],
     Dict[int, Tuple[int, int]],
@@ -89,6 +90,9 @@ _DisjIndex = Tuple[
     Tuple[z3.BoolRef, ...],
     List[Optional[z3.Solver]],
     Dict[Tuple[int, int, int, int], Tuple[z3.ExprRef, Optional[z3.ExprRef], bool]],
+    Dict[int, int],
+    Dict[int, int],
+    Dict[int, Tuple[z3.BitVecRef, _CandList]],
 ]
 _DisjEntry = Tuple[
     z3.Solver,
@@ -100,6 +104,7 @@ _DISJOINT_SOLVER_CACHE: Dict[Tuple[int, ...], _DisjEntry] = {}
 _DISJOINT_BSEL_SOLVER_CACHE: Dict[Tuple[int, ...], z3.Solver] = {}
 _BASE_SEL_BV: Dict[Tuple[int, int], Tuple[z3.ExprRef, z3.ExprRef, z3.BitVecRef]] = {}
 _BASE_SEL_SEQ = 0
+_COND_IDX_CACHE: Dict[int, Tuple[z3.BoolRef, Tuple[z3.BoolRef, ...]]] = {}
 
 
 def _as_s64(val: int) -> int:
@@ -399,6 +404,7 @@ def _abstract_base_selects(expr: z3.ExprRef) -> Optional[z3.ExprRef]:
                         _BASE_SEL_BV.clear()
                         _DISJOINT_SOLVER_CACHE.clear()
                         _DISJOINT_BSEL_SOLVER_CACHE.clear()
+                        _COND_IDX_CACHE.clear()
                     _BASE_SEL_SEQ += 1
                     bv = z3.BitVec(f"__mako_bsel_{_BASE_SEL_SEQ}", n.sort().size())
                     _BASE_SEL_BV[skey] = (arr, idx_s, bv)
@@ -446,13 +452,25 @@ def _abstract_base_selects(expr: z3.ExprRef) -> Optional[z3.ExprRef]:
 
 def _conds_to_idx(conds: Tuple[z3.BoolRef, ...]) -> Tuple[z3.BoolRef, ...]:
     out: List[z3.BoolRef] = []
-    for c in _flatten_and(conds):
-        if not _has_array(c):
-            out.append(c)
-        else:
-            ac = _abstract_base_selects(c)
-            if ac is not None:
-                out.append(ac)  # type: ignore[arg-type]
+    for c in conds:
+        cid = c.get_id()
+        hit = _COND_IDX_CACHE.get(cid)
+        if hit is not None:
+            out.extend(hit[1])
+            continue
+        part: List[z3.BoolRef] = []
+        for f in _flatten_and((c,)):
+            if not _has_array(f):
+                part.append(f)
+            else:
+                ac = _abstract_base_selects(f)
+                if ac is not None:
+                    part.append(ac)  # type: ignore[arg-type]
+        pt = tuple(part)
+        if len(_COND_IDX_CACHE) >= 16384:
+            _COND_IDX_CACHE.clear()
+        _COND_IDX_CACHE[cid] = (c, pt)
+        out.extend(pt)
     return tuple(out)
 
 
@@ -532,6 +550,18 @@ def _build_disjoint_index(
                         nonwrap.add((s1[0], s1[1], s2[1]))
                 elif s1[1] == 0:
                     nonwrap_sym.add((s1[0], s2[1].get_id()))
+    # Propagate upper bounds from `base + sym_len <= C` (with non-wrapping `base <= base+sym_len`).
+    for bid, ub in list(high_bound.items()):
+        bexpr = base_exprs.get(bid)
+        if bexpr is None:
+            continue
+        sb = _split_base_bound(bexpr, const_eqs, base_exprs)
+        if sb is not None:
+            if not isinstance(sb[1], int) and (sb[0], sb[1].get_id()) in nonwrap_sym:
+                high_bound[sb[0]] = min(high_bound.get(sb[0], (1 << 64) - 1), ub)
+            elif isinstance(sb[1], int) and sb[1] >= 0 and ub >= sb[1]:
+                if (sb[0], 0, sb[1]) in nonwrap:
+                    high_bound[sb[0]] = min(high_bound.get(sb[0], (1 << 64) - 1), ub - sb[1])
     def _is_nonwrap(bid: int, lo: int, hi: _HiBound) -> bool:
         if bid == _CONST_BASE_ID:
             if isinstance(hi, int):
@@ -671,6 +701,9 @@ def _build_disjoint_index(
         s_idx,
         tuple(ext_conds),
         [None],
+        {},
+        low_bound,
+        high_bound,
         {},
     )
 
@@ -820,6 +853,32 @@ def _in_span_offset(
     return ok
 
 
+def _sym_stack_gap_disj(
+    r_sym: Tuple[int, Optional[int], Optional[z3.BitVecRef]],
+    l_sym: int,
+    lo_s: int,
+    hi_s: _HiBound,
+    r_stk: Tuple[int, Optional[int], Optional[z3.BitVecRef]],
+    l_stk: int,
+    lo_k: int,
+    hi_k: _HiBound,
+    low_bound: Dict[int, int],
+    high_bound: Dict[int, int],
+) -> bool:
+    """Prove [b_sym+o1, +l1) disjoint from [b_stk+o2, +l2) using stack guard gap even if len=0."""
+    if lo_s != 0 or isinstance(hi_s, int) or not isinstance(hi_k, int) or lo_k >= 0 or hi_k > 0:
+        return False
+    o_sym, o_stk = r_sym[1], r_stk[1]
+    if o_sym is None or o_stk is None or o_sym < 0:
+        return False
+    if o_stk < lo_k or o_stk + l_stk > hi_k or o_sym + l_sym > o_stk - lo_k:
+        return False
+    if low_bound.get(r_stk[0], 0) < -lo_k:
+        return False
+    ub = high_bound.get(r_sym[0])
+    return ub is not None and ub + o_sym + l_sym < (1 << 64)
+
+
 def _fast_interval_disjoint(
     a1: z3.BitVecRef, l1: int, a2: z3.BitVecRef, l2: int, idx: _DisjIndex
 ) -> bool:
@@ -834,6 +893,9 @@ def _fast_interval_disjoint(
         ext_conds,
         ext_box,
         span_memo,
+        low_bound,
+        high_bound,
+        cand_cache,
     ) = idx
     lin1 = _split_base_off(a1, const_eqs)
     lin2 = _split_base_off(a2, const_eqs)
@@ -846,9 +908,26 @@ def _fast_interval_disjoint(
                 return True
     if not pairs and not same_or_disj:
         return False
-    c1 = _find_base_candidates(a1, const_eqs, affine_eqs, base_exprs, ptr_ids)
-    c2 = _find_base_candidates(a2, const_eqs, affine_eqs, base_exprs, ptr_ids)
-    if not c1 or not c2:
+    a1_id, a2_id = a1.get_id(), a2.get_id()
+    hit1 = cand_cache.get(a1_id)
+    if hit1 is not None:
+        c1 = hit1[1]
+    else:
+        c1 = _find_base_candidates(a1, const_eqs, affine_eqs, base_exprs, ptr_ids)
+        if len(cand_cache) >= 4096:
+            cand_cache.clear()
+        cand_cache[a1_id] = (a1, c1)
+    if not c1:
+        return False
+    hit2 = cand_cache.get(a2_id)
+    if hit2 is not None:
+        c2 = hit2[1]
+    else:
+        c2 = _find_base_candidates(a2, const_eqs, affine_eqs, base_exprs, ptr_ids)
+        if len(cand_cache) >= 4096:
+            cand_cache.clear()
+        cand_cache[a2_id] = (a2, c2)
+    if not c2:
         return False
     for r1 in c1:
         for r2 in c2:
@@ -881,6 +960,12 @@ def _fast_interval_disjoint(
                         r1[1], r1[2], l1, lo1, hi1, s_idx, ext_conds, ext_box, span_memo
                     ) and _in_span_offset(
                         r2[1], r2[2], l2, lo2, hi2, s_idx, ext_conds, ext_box, span_memo
+                    ):
+                        return True
+                    if _sym_stack_gap_disj(
+                        r1, l1, lo1, hi1, r2, l2, lo2, hi2, low_bound, high_bound
+                    ) or _sym_stack_gap_disj(
+                        r2, l2, lo2, hi2, r1, l1, lo1, hi1, low_bound, high_bound
                     ):
                         return True
             if r1[1] is not None and r2[1] is not None:
@@ -1672,7 +1757,10 @@ def step_insn(
         else:
             cur = st.read_reg(insn.rd, insn.sf)
             mask = ~((0xFFFF << insn.shift_amt) & ((1 << width) - 1)) & ((1 << width) - 1)
-            res = (cur & z3.BitVecVal(mask, width)) | z3.BitVecVal(val, width)
+            if z3.is_bv_value(cur):
+                res = z3.BitVecVal((cur.as_long() & mask) | val, width)
+            else:
+                res = (cur & z3.BitVecVal(mask, width)) | z3.BitVecVal(val, width)
         st.write_reg(insn.rd, res, insn.sf)
         st.pc = next_pc
         return [("next", st)]

@@ -16,6 +16,8 @@ REPO_ROOT = VERIFIER_DIR.parent.parent
 if str(VERIFIER_DIR) not in sys.path:
     sys.path.insert(0, str(VERIFIER_DIR))
 
+import aarch64_sem  # noqa: E402
+import spec_api  # noqa: E402
 from aarch64_decode import decode_aarch64  # noqa: E402
 from aarch64_sem import MemRegion, SymState, bv64  # noqa: E402
 from obj_loader import load_object  # noqa: E402
@@ -1507,6 +1509,138 @@ def run_soundness_suite(td: Path | None = None) -> int:
             ),
         ),
     )
+    n += 1
+
+    # 69. _sym_stack_gap_disj fast-path: accepts valid stack-gap disjointness, rejects overlap
+    #     when offset exceeds stack guard gap or high_bound/low_bound permits wraparound.
+    p69, l69, sp69 = z3.BitVecs("snd69_p snd69_l snd69_sp", 64)
+    c69_ok = (
+        z3.UGE(sp69, bv64(0x10000)),
+        z3.ULE(sp69, bv64(0x7FFF00000000)),
+        z3.UGE(p69, bv64(0x10000)),
+        z3.ULE(p69, p69 + l69),
+        z3.ULE(p69 + l69, bv64(0x7FFF00000000)),
+        z3.Or(z3.ULE(p69 + l69, sp69 - bv64(256)), z3.UGE(p69, sp69)),
+    )
+    idx69_ok = aarch64_sem._build_disjoint_index(c69_ok, c69_ok)
+    if not aarch64_sem._fast_interval_disjoint(p69, 8, sp69 - bv64(8), 8, idx69_ok):
+        raise AssertionError("snd69: valid stack-gap disjointness must succeed in fast path")
+    # Access p69+248 (len 8) exceeds gap of 248 bytes relative to sp69-8 (hits sp69-8 if l69=0).
+    if aarch64_sem._fast_interval_disjoint(p69 + bv64(248), 8, sp69 - bv64(8), 8, idx69_ok):
+        raise AssertionError("snd69: out-of-gap access must NOT be proved disjoint")
+    # Without upper bound on p69+l69, p69+8 can wrap 64-bit space when p69 >= sp69.
+    c69_nowrap = (
+        z3.UGE(sp69, bv64(0x10000)),
+        z3.ULE(sp69, bv64(0x7FFF00000000)),
+        z3.UGE(p69, bv64(0x10000)),
+        z3.ULE(p69, p69 + l69),
+        z3.Or(z3.ULE(p69 + l69, sp69 - bv64(256)), z3.UGE(p69, sp69)),
+    )
+    idx69_nw = aarch64_sem._build_disjoint_index(c69_nowrap, c69_nowrap)
+    if aarch64_sem._fast_interval_disjoint(p69, 8, sp69 - bv64(8), 8, idx69_nw):
+        raise AssertionError("snd69: missing upper bound on p69 must NOT be proved disjoint")
+    n += 1
+
+    # 70. Wide QF_LIA/QF_NIA lowering: RotateRight, contig mask, disjoint bit-range, signed cmp,
+    #     and symbolic UDiv/URem (including div-by-zero) must prove valid goals and reject bugs.
+    x70, y70 = z3.BitVecs("snd70_x snd70_y", 64)
+    rr_ok = z3.Implies(
+        z3.BoolVal(True),
+        z3.Extract(7, 0, z3.RotateRight(x70, 8)) == z3.Extract(15, 8, x70),
+    )
+    rr_bad = z3.Implies(
+        z3.BoolVal(True),
+        z3.Extract(7, 0, z3.RotateRight(x70, 8)) == z3.Extract(14, 7, x70),
+    )
+    if not spec_api._try_qflia_unsat(rr_ok, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: exact RotateRight slice must prove under wide=True")
+    if spec_api._try_qflia_unsat(rr_bad, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: off-by-1 RotateRight slice must fail closed")
+    # Overlapping bit-ranges (0xFF & x) | (0xF0 & y) must NOT be treated as addition.
+    bor_bad = z3.Implies(
+        z3.BoolVal(True),
+        ((x70 & bv64(0xFF)) | (y70 & bv64(0xF0))) == ((x70 & bv64(0xFF)) + (y70 & bv64(0xF0))),
+    )
+    if spec_api._try_qflia_unsat(bor_bad, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: overlapping BOR must NOT be equated to addition")
+    # Monotonicity bounds: (x | y) == 0 => x == 0 && y == 0; (x ^ y) == 0 => x == y (fail-closed).
+    bor0_ok = z3.Implies((x70 | y70) == bv64(0), z3.And(x70 == bv64(0), y70 == bv64(0)))
+    bor0_bad = z3.Implies((x70 | y70) == bv64(0), x70 == bv64(1))
+    xor0_ok = z3.Implies((x70 ^ y70) == bv64(0), x70 == y70)
+    xor0_bad = z3.Implies((x70 ^ y70) != bv64(0), x70 == y70)
+    if not spec_api._try_qflia_unsat(bor0_ok, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: (x | y) == 0 => x == 0 && y == 0 must prove")
+    if spec_api._try_qflia_unsat(bor0_bad, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: (x | y) == 0 => x == 1 must fail closed")
+    if not spec_api._try_qflia_unsat(xor0_ok, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: (x ^ y) == 0 => x == y must prove")
+    if spec_api._try_qflia_unsat(xor0_bad, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: (x ^ y) != 0 => x == y must fail closed")
+    # Signed 256-bit comparison: -1 <s 0 is true, 0 <s -1 is false.
+    s70 = z3.BitVec("snd70_s", 256)
+    slt_bad = z3.Implies(s70 == z3.BitVecVal((1 << 256) - 1, 256), z3.BitVecVal(0, 256) < s70)
+    if spec_api._try_qflia_unsat(slt_bad, timeout_ms=300, wide=True):
+        raise AssertionError("snd70: 0 <s -1 (256-bit) must fail closed")
+    # Symbolic UDiv/URem by zero must match SMT-LIB2 semantics (UDiv(x,0)=all1, URem(x,0)=x).
+    div0_ok = z3.Implies(
+        y70 == bv64(0),
+        z3.And(z3.UDiv(x70, y70) == bv64((1 << 64) - 1), z3.URem(x70, y70) == x70),
+    )
+    div0_bad = z3.Implies(y70 == bv64(0), z3.UDiv(x70, y70) == bv64(0))
+    if not spec_api._try_qflia_unsat(div0_ok, timeout_ms=300, allow_nia=True, wide=True):
+        raise AssertionError("snd70: UDiv/URem by zero exact semantics must prove")
+    if spec_api._try_qflia_unsat(div0_bad, timeout_ms=300, allow_nia=True, wide=True):
+        raise AssertionError("snd70: UDiv(x,0)==0 must fail closed")
+    n += 1
+
+    # 71. _strip_dead_rodata_ites must strip provably-disjoint rodata ITEs and preserve reachable
+    #     rodata ITEs when disjointness is not established.
+    ro71 = z3.BitVec("snd71_ro", 64)
+    ptr71 = z3.BitVec("snd71_ptr", 64)
+    mem71 = z3.Array("snd71_mem", aarch64_sem.BV64, aarch64_sem.BV8)
+    ro_arr71 = z3.Store(
+        z3.Store(z3.K(aarch64_sem.BV64, z3.BitVecVal(0, 8)), ro71, z3.BitVecVal(0x42, 8)),
+        ro71 + bv64(1),
+        z3.BitVecVal(0x99, 8),
+    )
+    ite71 = z3.If(
+        aarch64_sem._in_region(ptr71, 1, ro71, bv64(2)),
+        z3.Select(ro_arr71, ptr71),
+        z3.Select(mem71, ptr71),
+    )
+    c71_disj = (
+        z3.UGE(ro71, bv64(0x10000)),
+        z3.ULE(ro71, bv64(0x7FFF00000000)),
+        z3.UGE(ptr71, bv64(0x10000)),
+        z3.ULE(ptr71, bv64(0x7FFF00000000)),
+        z3.Or(z3.ULE(ptr71 + bv64(1), ro71), z3.UGE(ptr71, ro71 + bv64(2))),
+    )
+    stripped71 = spec_api._strip_dead_rodata_ites(ite71, {ro71.get_id(): 2}, c71_disj, c71_disj)
+    if not stripped71.eq(z3.Select(mem71, ptr71)):
+        raise AssertionError("snd71: provably-disjoint rodata ITE should strip to mem select")
+    c71_overlap = (
+        z3.UGE(ro71, bv64(0x10000)),
+        z3.ULE(ro71, bv64(0x7FFF00000000)),
+        z3.UGE(ptr71, bv64(0x10000)),
+        z3.ULE(ptr71, bv64(0x7FFF00000000)),
+    )
+    kept71 = spec_api._strip_dead_rodata_ites(ite71, {ro71.get_id(): 2}, c71_overlap, c71_overlap)
+    if not kept71.eq(ite71):
+        raise AssertionError("snd71: possibly-overlapping rodata ITE must NOT be stripped")
+    n += 1
+
+    # 72. COI hypothesis slicing in _try_monotone_fastpath must solve valid alignment goals under
+    #     many unrelated & empty-var hypotheses and fail closed on invalid alignment goals.
+    sp72 = z3.BitVec("snd72_sp", 64)
+    noise72 = [z3.BitVec(f"snd72_n{i}", 64) == bv64(i) for i in range(12)]
+    empty72 = [bv64(0) == bv64(0) for _ in range(4)]
+    h72 = [z3.Extract(3, 0, sp72) == z3.BitVecVal(0, 4)] + noise72 + empty72
+    ok72 = z3.Implies(z3.And(*h72), z3.Extract(3, 0, sp72 - bv64(64)) == z3.BitVecVal(0, 4))
+    bad72 = z3.Implies(z3.And(*h72), z3.Extract(3, 0, sp72 - bv64(8)) == z3.BitVecVal(0, 4))
+    if not spec_api._try_monotone_fastpath(ok72, "QF_BV"):
+        raise AssertionError("snd72: valid COI alignment goal must prove")
+    if spec_api._try_monotone_fastpath(bad72, "QF_BV"):
+        raise AssertionError("snd72: invalid sp-8 alignment goal must fail closed")
     n += 1
 
     return n
