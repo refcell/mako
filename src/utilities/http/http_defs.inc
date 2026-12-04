@@ -166,4 +166,47 @@
 #define HTTP_POOL_TABLE       64
 #define HTTP_POOL_SIZE        832
 
+/* RFC 1952 GZIP, RFC 1950 ZLIB envelope, & RFC 9110 Content-Encoding (http/gzip.S). */
+#define GZIP_ID1              0x1F
+#define GZIP_ID2              0x8B
+#define GZIP_CM_DEFLATE       8
+#define GZIP_OS_UNKNOWN       255
+#define GZIP_BASE_HDR_LEN     10
+#define GZIP_TRAILER_LEN      8
+#define GZIP_MIN_FRAME_LEN    18        /* 10B base header + 8B trailer */
+#define GZIP_MAX_LEN          16777216  /* 16 MiB (matches HTTP_MAX_BODY_BYTES) */
+#define GZIP_FLG_FTEXT        0x01
+#define GZIP_FLG_FHCRC        0x02
+#define GZIP_FLG_FEXTRA       0x04
+#define GZIP_FLG_FNAME        0x08
+#define GZIP_FLG_FCOMMENT     0x10
+#define GZIP_FLG_RESERVED     0xE0
+
+#define ZLIB_MIN_FRAME_LEN    6         /* 2B header + 4B BE Adler-32 trailer */
+
+/* HTTP Content-Encoding classifications. */
+#define HTTP_ENC_IDENTITY     0
+#define HTTP_ENC_GZIP         1
+#define HTTP_ENC_DEFLATE      2
+#define HTTP_ENC_UNKNOWN      3
+#define HTTP_ENC_MAX_HDR      1024
+
+/* MakoGzipHdr: 48 bytes (parsed RFC 1952 header + DEFLATE payload range). */
+#define GZIP_H_FLAGS          0
+#define GZIP_H_MTIME          8
+#define GZIP_H_XFL            16
+#define GZIP_H_OS             24
+#define GZIP_H_HDR_LEN        32
+#define GZIP_H_PAYLOAD_LEN    40
+#define GZIP_H_SIZE           48
+
+/* MakoZlibInfo: 48 bytes (parsed RFC 1950 ZLIB envelope metadata). */
+#define ZLIB_I_WIN_BITS       0         /* u64: 8..=15 */
+#define ZLIB_I_FLEVEL         8         /* u64: 0..=3 */
+#define ZLIB_I_PAYLOAD_OFF    16        /* u64: 2 */
+#define ZLIB_I_PAYLOAD_LEN    24        /* u64: slen - 6 */
+#define ZLIB_I_ADLER32        32        /* u64: big-endian trailer Adler-32 */
+#define ZLIB_I_RESERVED       40
+#define ZLIB_I_SIZE           48
+
 #endif /* MAKO_HTTP_DEFS_INC */
