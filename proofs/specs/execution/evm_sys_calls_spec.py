@@ -40,6 +40,9 @@ EVM_BREQ_TXS_PTR = 88
 EVM_BREQ_TX_COUNT = 96
 EVM_BREQ_RECEIPTS_PTR = 104
 EVM_BREQ_L1_FEE_OUT = 112
+EVM_ENV_NUMBER = 184
+EVM_BRES_BEACON_APPLIED = 32
+EVM_BRES_EIP2935_APPLIED = 40
 
 
 def _disjoint(a: z3.BitVecRef, la: int, b: z3.BitVecRef, lb: int) -> z3.BoolRef:
@@ -548,9 +551,21 @@ register_spec(ProofSpec(
         (st.sym_addrs["env_ptr"], EVM_ENV_SIZE),
     ]),
     call_handler=_sys_call_handler,
-    postcond=lambda e, r: z3.Or(
-        r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_NOT_FOUND),
-        r.regs[0] == bv64(MAKO_ERR_INVALID), r.regs[0] == bv64(MAKO_ERR_FULL),
+    postcond=lambda e, r: z3.And(
+        z3.Or(
+            r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_NOT_FOUND),
+            r.regs[0] == bv64(MAKO_ERR_INVALID), r.regs[0] == bv64(MAKO_ERR_FULL),
+        ),
+        z3.Implies(
+            z3.And(
+                r.regs[0] == bv64(MAKO_OK),
+                e.mem.load(e.sym_addrs["env_ptr"] + bv64(EVM_ENV_NUMBER), 8) == bv64(0),
+            ),
+            z3.And(
+                r.mem.load(e.regs[2] + bv64(EVM_BRES_BEACON_APPLIED), 8) == bv64(0),
+                r.mem.load(e.regs[2] + bv64(EVM_BRES_EIP2935_APPLIED), 8) == bv64(0),
+            ),
+        ),
     ),
 ))
 
@@ -584,8 +599,21 @@ register_spec(ProofSpec(
         ])),
     ),
     call_handler=_sys_call_handler,
-    postcond=lambda e, r: z3.Or(
-        r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS)
+    postcond=lambda e, r: z3.And(
+        z3.Or(r.regs[0] == bv64(MAKO_OK), r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS)),
+        z3.Implies(
+            r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
+            z3.And(
+                r.mem.load(e.regs[3], 8, extra_conds=[r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS)])
+                == e.mem.load(e.regs[3], 8),
+                r.mem.load(
+                    e.regs[3] + bv64(16), 8, extra_conds=[r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS)]
+                ) == e.mem.load(e.regs[3] + bv64(16), 8),
+                r.mem.load(
+                    e.regs[3] + bv64(64), 8, extra_conds=[r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS)]
+                ) == e.mem.load(e.regs[3] + bv64(64), 8),
+            ),
+        ),
     ),
 ))
 

@@ -16,6 +16,7 @@ MAKO_ERR_UNSUPPORTED = -16
 EVM_SPEC_ECOTONE = 3
 EVM_SPEC_FJORD = 4
 EVM_SPEC_ISTHMUS = 7
+EVM_SPEC_AZUL = 9
 
 
 def _disjoint(p1: z3.BitVecRef, sz1: int, p2: z3.BitVecRef, sz2: int) -> z3.BoolRef:
@@ -400,17 +401,51 @@ register_spec(ProofSpec(
     name="mako_evm_modexp_iter_count",
     setup=lambda st: st.regions.append(MemRegion("in", st.regs[1], st.regs[2], writable=False)),
     call_handler=_pc_call_handler,
-    postcond=lambda e, r: z3.UGE(r.regs[0], bv64(1)),
+    postcond=lambda e, r: z3.And(
+        z3.UGE(r.regs[0], bv64(1)),
+        z3.Implies(
+            z3.And(z3.UGT(e.regs[4], bv64(32)), z3.LShR(e.regs[4] - bv64(32), bv64(58)) != bv64(0)),
+            r.regs[0] == bv64(0xFFFFFFFFFFFFFFFF),
+        ),
+    ),
 ))
+
+def _post_modexp_calc_gas(e: SymState, r: SymState) -> z3.BoolRef:
+    spec, mlen, iters, gout = e.regs[0], e.regs[1], e.regs[2], e.regs[3]
+    mlen_hi = z3.LShR(mlen, bv64(20)) != bv64(0)
+    words = (z3.RotateRight(mlen + bv64(7), 3) & bv64((1 << 61) - 1)) & bv64((1 << 61) - 1)
+    w2 = bv64(0) + words * words
+    is_azul = z3.UGE(spec, bv64(EVM_SPEC_AZUL))
+    azul_oog = z3.Or(mlen_hi, z3.LShR(iters, bv64(27)) != bv64(0))
+    pre_oog = z3.Or(
+        mlen_hi,
+        z3.If(z3.LShR(mlen, bv64(15)) == bv64(0), z3.LShR(iters, bv64(39)) != bv64(0),
+              z3.LShR(iters, bv64(29)) != bv64(0)),
+    )
+    oog = z3.If(is_azul, azul_oog, pre_oog)
+    w2_x2 = (z3.RotateRight(w2, 63) & bv64(0xFFFFFFFFFFFFFFFE)) & bv64(0xFFFFFFFFFFFFFFFE)
+    raw_az_s = bv64(0) + bv64(16) * iters
+    gas_az_s = z3.If(z3.ULT(raw_az_s, bv64(500)), bv64(500), raw_az_s)
+    raw_az_l = bv64(0) + w2_x2 * iters
+    gas_az_l = z3.If(z3.Not(z3.UGE(raw_az_l, bv64(500))), bv64(500), raw_az_l)
+    raw_pre = z3.If(bv64(3) == bv64(0), bv64(0), z3.UDiv(bv64(0) + w2 * iters, bv64(3)))
+    gas_pre = z3.If(z3.ULT(raw_pre, bv64(200)), bv64(200), raw_pre)
+    return z3.And(
+        words == z3.LShR(mlen + bv64(7), bv64(3)),
+        w2_x2 == (w2 << bv64(1)),
+        z3.Implies(oog, z3.And(r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS), r.mem.eq_mem(e.mem))),
+        z3.Implies(z3.Not(oog), r.regs[0] == bv64(MAKO_OK)),
+        z3.Implies(z3.And(z3.Not(oog), is_azul, z3.ULE(mlen, bv64(32))),
+                   r.mem.load(gout, 8) == gas_az_s),
+        z3.Implies(z3.And(z3.Not(oog), is_azul, z3.UGE(mlen, bv64(32)), z3.Not(bv64(32) == mlen)),
+                   r.mem.load(gout, 8) == gas_az_l),
+        z3.Implies(z3.And(z3.Not(oog), z3.Not(is_azul)), r.mem.load(gout, 8) == gas_pre),
+    )
 
 register_spec(ProofSpec(
     name="mako_evm_modexp_calc_gas",
     setup=lambda st: st.regions.append(MemRegion("gas_out", st.regs[3], bv64(8), writable=True)),
-    precond=lambda st: z3.ULT(st.regs[1], bv64(1 << 31)),
-    postcond=lambda e, r: z3.Or(
-        r.regs[0] == bv64(MAKO_OK),
-        r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
-    ),
+    postcond=_post_modexp_calc_gas,
 ))
 
 register_spec(ProofSpec(

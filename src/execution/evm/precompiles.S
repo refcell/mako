@@ -306,7 +306,8 @@ FN_BEGIN mako_evm_modexp_iter_count
     sub     x6, x6, x5
     add     x0, sp, #32
     add     x0, x0, x6
-    add     x3, x3, #96
+    adds    x3, x3, #96
+    csel    x3, x2, x3, cs
     mov     x4, x5
     bl      SYM(mako_evm_copy_padded)
     add     x0, sp, #64
@@ -321,6 +322,8 @@ FN_BEGIN mako_evm_modexp_iter_count
     cmp     x20, #32
     b.ls    .Lmic_clamp
     sub     x3, x20, #32
+    lsr     x6, x3, #58
+    cbnz    x6, .Lmic_sat
     mov     x4, #8
     mov     x5, #16
     cmp     x19, #EVM_SPEC_AZUL
@@ -331,6 +334,9 @@ FN_BEGIN mako_evm_modexp_iter_count
     mov     x3, #1
     cmp     x2, #0
     csel    x0, x3, x2, eq
+    b       .Lmic_done
+.Lmic_sat:
+    mvn     x0, xzr
     b       .Lmic_done
 .Lmic_one:
     mov     x0, #1
@@ -345,13 +351,13 @@ FN_END mako_evm_modexp_iter_count
 FN_BEGIN mako_evm_modexp_calc_gas
     lsr     x5, x1, #20                      // max_len >= 1 MiB -> gas > 2^33 -> OOG
     cbnz    x5, .Lmcg_oog
-    lsr     x5, x2, #27                      // iter_cnt >= 2^27 -> OOG
-    cbnz    x5, .Lmcg_oog
     add     x4, x1, #7
     lsr     x4, x4, #3                       // words <= 2^17 -> words^2 <= 2^34
     mul     x4, x4, x4
     cmp     x0, #EVM_SPEC_AZUL
     b.lo    .Lmcg_pre_azul
+    lsr     x5, x2, #27                      // Azul: iter_cnt >= 2^27 -> OOG (max<=16127)
+    cbnz    x5, .Lmcg_oog
     lsl     x4, x4, #1                       // 2 * words^2 <= 2^35; * iter_cnt < 2^62
     mov     x5, #16
     cmp     x1, #32
@@ -362,6 +368,15 @@ FN_BEGIN mako_evm_modexp_calc_gas
     csel    x4, x5, x4, lo
     b       .Lmcg_ok
 .Lmcg_pre_azul:
+    lsr     x5, x1, #15                      // mlen < 32768 -> w2 <= 2^24
+    cbnz    x5, .Lmcg_pre_wide
+    lsr     x5, x2, #39                      // w2 <= 2^24, iter < 2^39 -> w2*iter < 2^63
+    cbnz    x5, .Lmcg_oog
+    b       .Lmcg_pre_mul
+.Lmcg_pre_wide:
+    lsr     x5, x2, #29                      // w2 <= 2^34, iter < 2^29 -> w2*iter < 2^63
+    cbnz    x5, .Lmcg_oog
+.Lmcg_pre_mul:
     mul     x4, x4, x2
     mov     x5, #3
     udiv    x4, x4, x5

@@ -577,8 +577,10 @@ FN_BEGIN mako_evm_exec_pre_block
     b.lo    .Lepb_2935
     ldr     x3, [x20, #EVM_BREQ_HAS_BEACON]
     cbz     x3, .Lepb_2935
-    ldr     x0, [x19, #EVM_H_STATE_PTR]
     ldr     x4, [x19, #EVM_H_ENV_PTR]
+    ldr     x1, [x4, #EVM_ENV_NUMBER]
+    cbz     x1, .Lepb_2935
+    ldr     x0, [x19, #EVM_H_STATE_PTR]
     ldr     x1, [x4, #EVM_ENV_TIMESTAMP]
     add     x2, x20, #EVM_BREQ_BEACON_ROOT
     bl      SYM(mako_evm_sys_eip4788)
@@ -624,16 +626,12 @@ FN_BEGIN mako_evm_block_acct_tx
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
-    stp     x23, xzr, [sp, #48]
+    stp     x23, x24, [sp, #48]
     mov     x19, x0                          // host
     mov     x20, x1                          // tx
     mov     x21, x2                          // rec
     mov     x22, x3                          // bres
     mov     x23, x4                          // l1_out
-    /* OR tx receipt bloom into block bloom. */
-    add     x0, x22, #EVM_BRES_BLOOM
-    add     x1, x21, #EVM_TXO_BLOOM
-    bl      SYM(mako_evm_bloom_or_inplace)
     /* Jovian DA footprint accounting for non-deposit txs when l1_out != NULL. */
     mov     x10, #0                          // tx_da_fp
     cbz     x23, .Lbat_commit
@@ -648,14 +646,18 @@ FN_BEGIN mako_evm_block_acct_tx
     bl      SYM(mako_evm_jovian_da_footprint)
     mov     x10, x0
 .Lbat_commit:
-    /* Load & check DA footprint against block gas limit before mutating bres. */
+    /* Validate DA footprint against block gas limit BEFORE mutating bres (incl. bloom). */
     ldr     x2, [x22, #EVM_BRES_DA_FOOTPRINT]
-    adds    x2, x2, x10
+    adds    x24, x2, x10
     b.cs    .Lbat_oog
     ldr     x3, [x19, #EVM_H_ENV_PTR]
     ldr     x4, [x3, #EVM_ENV_GASLIMIT]
-    cmp     x2, x4
+    cmp     x24, x4
     b.hi    .Lbat_oog
+    /* Safe to commit: OR tx receipt bloom into block bloom, then update counters. */
+    add     x0, x22, #EVM_BRES_BLOOM
+    add     x1, x21, #EVM_TXO_BLOOM
+    bl      SYM(mako_evm_bloom_or_inplace)
     ldr     x5, [x22, #EVM_BRES_TXS_EXECUTED]
     add     x5, x5, #1
     ldr     x6, [x22, #EVM_BRES_GAS_USED]
@@ -665,7 +667,8 @@ FN_BEGIN mako_evm_block_acct_tx
     ldr     x9, [x21, #EVM_TXO_LOG_COUNT]
     add     x8, x8, x9
     mov     x1, x22
-    ldp     x23, xzr, [sp, #48]
+    mov     x2, x24
+    ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64
@@ -674,7 +677,7 @@ FN_BEGIN mako_evm_block_acct_tx
     mov     x0, #MAKO_OK
     ret
 .Lbat_oog:
-    ldp     x23, xzr, [sp, #48]
+    ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64

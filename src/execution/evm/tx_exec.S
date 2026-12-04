@@ -211,8 +211,10 @@ FN_BEGIN mako_evm_l1_data_fee
 
     cmp     x20, #EVM_SPEC_ECOTONE
     b.lo    .Ll1f_bedrock
+    b.hi    .Ll1f_eco_plus
     ldr     x5, [x19, #EVM_L1F_EMPTY_ECOTONE]
     cbnz    x5, .Ll1f_bedrock
+.Ll1f_eco_plus:
 
     mov     x0, x19
     add     x1, sp, #48

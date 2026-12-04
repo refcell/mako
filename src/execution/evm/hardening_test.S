@@ -3267,3 +3267,273 @@ FN_BEGIN mako_test_evm_phase5d_round3_audit
     ldp     x29, x30, [sp], #256
     ret
 FN_END mako_test_evm_phase5d_round3_audit
+
+/* ============================================================================
+ * Test 11: Phase 5E Round 4 deep consensus audit regression tests:
+ *   11a. EIP-4788 genesis block 0 skip vs block 1 execution in mako_evm_exec_pre_block.
+ *   11b. EVM_L1F_EMPTY_ECOTONE Bedrock fallback gated strictly on spec == EVM_SPEC_ECOTONE.
+ *   11c. Jovian DA footprint OOG in mako_evm_block_acct_tx leaves bres->bloom untouched.
+ *   11d. ModExp iter_count blen+96 & (elen-32)*mult 64-bit wraparound saturation.
+ *   11e. Pre-Azul ModExp valid large iter_cnt >= 2^27 (136M -> 45,333,333 gas) vs Azul OOG.
+ * ============================================================================ */
+FN_BEGIN mako_test_evm_phase5e_round4_audit
+    stp     x29, x30, [sp, #-256]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+
+    /* --- 11a. EIP-4788 skipped on genesis block 0, applied on block 1 --- */
+    mov     x0, #100
+    bl      ht_reset_world
+    ADR_PAGE(x19, ht_env)
+    ADD_PAGEOFF(x19, ht_env)
+    str     xzr, [x19, #EVM_ENV_NUMBER]              // genesis block 0
+    movz    x0, #0xF100, lsl #0                      // 1700000000 = 0x6553F100
+    movk    x0, #0x6553, lsl #16
+    str     x0, [x19, #EVM_ENV_TIMESTAMP]
+    ADR_PAGE(x20, ht_breq)
+    ADD_PAGEOFF(x20, ht_breq)
+    mov     x0, x20
+    mov     x1, #EVM_BREQ_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #EVM_SPEC_ISTHMUS
+    str     x0, [x20, #EVM_BREQ_SPEC_ID]
+    mov     x0, #1
+    str     x0, [x20, #EVM_BREQ_HAS_BEACON]
+    str     x0, [x20, #EVM_BREQ_HAS_PARENT_HASH]
+    mov     x0, #0x55
+    strb    w0, [x20, #EVM_BREQ_BEACON_ROOT]
+    mov     x0, #0x66
+    strb    w0, [x20, #EVM_BREQ_PARENT_HASH]
+    ADR_PAGE(x21, ht_bres)
+    ADD_PAGEOFF(x21, ht_bres)
+    mov     x0, x21
+    mov     x1, #EVM_BRES_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x20
+    mov     x2, x21
+    bl      SYM(mako_evm_exec_pre_block)
+    cbnz    x0, .L5ea_fail
+    ldr     x0, [x21, #EVM_BRES_BEACON_APPLIED]
+    cbnz    x0, .L5ea_fail                           // block 0 MUST skip EIP-4788!
+    ldr     x0, [x21, #EVM_BRES_EIP2935_APPLIED]
+    cbnz    x0, .L5ea_fail                           // block 0 MUST skip EIP-2935!
+
+    /* Block 1 -> BOTH EIP-4788 and EIP-2935 apply! */
+    mov     x0, #1
+    str     x0, [x19, #EVM_ENV_NUMBER]
+    mov     x0, x21
+    mov     x1, #EVM_BRES_SIZE
+    bl      SYM(mako_bytes_zero)
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x20
+    mov     x2, x21
+    bl      SYM(mako_evm_exec_pre_block)
+    cbnz    x0, .L5ea_fail
+    ldr     x0, [x21, #EVM_BRES_BEACON_APPLIED]
+    cmp     x0, #1
+    b.ne    .L5ea_fail
+    ldr     x0, [x21, #EVM_BRES_EIP2935_APPLIED]
+    cmp     x0, #1
+    b.ne    .L5ea_fail
+
+    /* --- 11b. EVM_L1F_EMPTY_ECOTONE Bedrock fallback ONLY on EVM_SPEC_ECOTONE --- */
+    ADR_PAGE(x19, ht_l1f)
+    ADD_PAGEOFF(x19, ht_l1f)
+    mov     x0, x19
+    mov     x1, #EVM_L1F_SIZE
+    bl      SYM(mako_bytes_zero)
+    movz    x0, #0xCA00, lsl #0                      // l1_base_fee = 1_000_000_000 (0x3B9ACA00)
+    movk    x0, #0x3B9A, lsl #16
+    str     x0, [x19, #EVM_L1F_BASE_FEE]
+    mov     x0, #2100
+    str     x0, [x19, #EVM_L1F_OVERHEAD]
+    movz    x0, #0x4240, lsl #0                      // scalar = 1_000_000 (0xF4240)
+    movk    x0, #0x000F, lsl #16
+    str     x0, [x19, #EVM_L1F_BASE_SCALAR]
+    mov     x0, #1
+    str     x0, [x19, #EVM_L1F_EMPTY_ECOTONE]        // empty ecotone flag set!
+    /* Ecotone: falls back to Bedrock = (500 + 2100) * 1e9 = 2_600_000_000_000. */
+    mov     x0, x19
+    mov     x1, #EVM_SPEC_ECOTONE
+    mov     x2, #500
+    mov     x3, #0                                   // is_deposit = 0
+    add     x4, sp, #48                              // &fee_out
+    bl      SYM(mako_evm_l1_data_fee)
+    ldr     x21, [sp, #48]                           // save Ecotone Bedrock-fallback result
+    cbz     x21, .L5ea_fail
+    /* Fjord with EMPTY_ECOTONE=1 MUST ignore EMPTY_ECOTONE and match EMPTY_ECOTONE=0! */
+    mov     x0, x19
+    mov     x1, #EVM_SPEC_FJORD
+    mov     x2, #500
+    mov     x3, #0
+    add     x4, sp, #48
+    bl      SYM(mako_evm_l1_data_fee)
+    ldr     x22, [sp, #48]                           // Fjord (EMPTY_ECOTONE=1)
+    cmp     x22, x21                                 // MUST differ from Bedrock fallback!
+    b.eq    .L5ea_fail
+    str     xzr, [x19, #EVM_L1F_EMPTY_ECOTONE]
+    mov     x0, x19
+    mov     x1, #EVM_SPEC_FJORD
+    mov     x2, #500
+    mov     x3, #0
+    add     x4, sp, #48
+    bl      SYM(mako_evm_l1_data_fee)
+    ldr     x0, [sp, #48]
+    cmp     x0, x22                                  // exact match with EMPTY_ECOTONE=0!
+    b.ne    .L5ea_fail
+    /* Isthmus & Jovian also ignore EMPTY_ECOTONE=1. */
+    mov     x0, #1
+    str     x0, [x19, #EVM_L1F_EMPTY_ECOTONE]
+    mov     x0, x19
+    mov     x1, #EVM_SPEC_ISTHMUS
+    mov     x2, #500
+    mov     x3, #0
+    add     x4, sp, #48
+    bl      SYM(mako_evm_l1_data_fee)
+    ldr     x0, [sp, #48]
+    cmp     x0, x22
+    b.ne    .L5ea_fail
+    mov     x0, x19
+    mov     x1, #EVM_SPEC_JOVIAN
+    mov     x2, #500
+    mov     x3, #0
+    add     x4, sp, #48
+    bl      SYM(mako_evm_l1_data_fee)
+    ldr     x0, [sp, #48]
+    cmp     x0, x22
+    b.ne    .L5ea_fail
+
+    /* --- 11c. Jovian DA footprint OOG leaves bres->bloom 100% untouched --- */
+    mov     x0, #100
+    bl      ht_reset_world
+    ADR_PAGE(x19, ht_env)
+    ADD_PAGEOFF(x19, ht_env)
+    mov     x0, #1000                                // block_gas_limit = 1000
+    str     x0, [x19, #EVM_ENV_GASLIMIT]
+    ADR_PAGE(x20, ht_req)
+    ADD_PAGEOFF(x20, ht_req)
+    mov     x0, x20
+    mov     x1, #EVM_TXR_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #EVM_SPEC_JOVIAN
+    str     x0, [x20, #EVM_TXR_SPEC_ID]
+    mov     x0, #2                                   // non-deposit EIP-1559 tx
+    str     x0, [x20, #EVM_TXR_TX_TYPE]
+    mov     x0, #100                                 // flz = 100 -> da_fp = 100*16 = 1600 > 1000
+    str     x0, [x20, #EVM_TXR_L1_DATA_OR_FLZ]
+    ADR_PAGE(x19, ht_l1f)
+    ADD_PAGEOFF(x19, ht_l1f)
+    mov     x0, #16                                  // da_scalar = 16
+    str     x0, [x19, #EVM_L1F_DA_SCALAR]
+    ADR_PAGE(x21, ht_bres)
+    ADD_PAGEOFF(x21, ht_bres)
+    mov     x0, x21
+    mov     x1, #EVM_BRES_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #900
+    str     x0, [x21, #EVM_BRES_DA_FOOTPRINT]
+    ADR_PAGE(x22, ht_res)
+    ADD_PAGEOFF(x22, ht_res)
+    mov     x0, x22
+    mov     x1, #EVM_TXO_SIZE
+    bl      SYM(mako_bytes_zero)
+    mov     x0, #0xAA
+    strb    w0, [x22, #EVM_TXO_BLOOM]                // receipt has non-zero bloom byte!
+    mov     x0, #21000
+    str     x0, [x22, #EVM_TXO_GAS_USED]
+    mov     x0, #1
+    str     x0, [x22, #EVM_TXO_LOG_COUNT]
+    ADR_PAGE(x0, ht_host)
+    ADD_PAGEOFF(x0, ht_host)
+    mov     x1, x20
+    mov     x2, x22
+    mov     x3, x21
+    mov     x4, x19                                  // l1_out = &ht_l1f -> da_fp = 1600 -> OOG!
+    bl      SYM(mako_evm_block_acct_tx)
+    cmn     x0, #(-MAKO_ERR_OUT_OF_GAS)
+    b.ne    .L5ea_fail
+    ldrb    w0, [x21, #EVM_BRES_BLOOM]               // bres->bloom MUST remain 0!
+    cbnz    w0, .L5ea_fail
+    ldr     x0, [x21, #EVM_BRES_TXS_EXECUTED]
+    cbnz    x0, .L5ea_fail
+    ldr     x0, [x21, #EVM_BRES_DA_FOOTPRINT]
+    cmp     x0, #900
+    b.ne    .L5ea_fail
+
+    /* --- 11d. ModExp iter_count 64-bit wraparound hardening --- */
+    /* Put 0xFF bytes in stack input buffer [sp+64..sp+192) so wraparound would read !=0. */
+    add     x0, sp, #64
+    mov     x1, #128
+    mov     x2, #0xFF
+.L5ea_fill:
+    sub     x1, x1, #1
+    strb    w2, [x0, x1]
+    cbnz    x1, .L5ea_fill
+    /* blen = -80 (wraps blen+96 -> 16 if unchecked), elen = 1, in_len = 128 -> iter = 1! */
+    mov     x0, #EVM_SPEC_JOVIAN                     // spec_id
+    add     x1, sp, #64                              // in
+    mov     x2, #128                                 // in_len
+    movn    x3, #79                                  // blen = 0xFFFFFFFFFFFFFFB0 (-80)
+    mov     x4, #1                                   // elen = 1
+    bl      SYM(mako_evm_modexp_iter_count)
+    cmp     x0, #1                                   // exp_head == 0 -> iter_count == 1!
+    b.ne    .L5ea_fail
+    /* Huge elen = (1 << 58) + 64 -> saturates to UINT64_MAX instead of wrapping! */
+    mov     x0, #EVM_SPEC_JOVIAN                     // spec_id
+    add     x1, sp, #64                              // in
+    mov     x2, #128                                 // in_len
+    mov     x3, #0                                   // blen = 0
+    mov     x4, #1
+    lsl     x4, x4, #58
+    add     x4, x4, #64                              // elen = (1 << 58) + 64
+    bl      SYM(mako_evm_modexp_iter_count)
+    cmn     x0, #1                                   // UINT64_MAX == -1
+    b.ne    .L5ea_fail
+
+    /* --- 11e. Pre-Azul ModExp valid iter_cnt >= 2^27 vs Azul OOG --- */
+    /* iter_cnt = 136_000_000 (0x081B3200), max_len = 1 -> Jovian gas = 45_333_333 (0x02B3BB55) */
+    mov     x0, #EVM_SPEC_JOVIAN
+    mov     x1, #1
+    movz    x2, #0x3200, lsl #0
+    movk    x2, #0x081B, lsl #16
+    add     x3, sp, #48
+    bl      SYM(mako_evm_modexp_calc_gas)
+    cbnz    x0, .L5ea_fail
+    ldr     x0, [sp, #48]
+    movz    x1, #0xBB55, lsl #0
+    movk    x1, #0x02B3, lsl #16
+    cmp     x0, x1
+    b.ne    .L5ea_fail
+    /* Same args under Azul -> OOG (Azul caps elen <= 1024 -> iter_cnt <= 16127). */
+    mov     x0, #EVM_SPEC_AZUL
+    mov     x1, #1
+    movz    x2, #0x3200, lsl #0
+    movk    x2, #0x081B, lsl #16
+    add     x3, sp, #48
+    bl      SYM(mako_evm_modexp_calc_gas)
+    cmn     x0, #(-MAKO_ERR_OUT_OF_GAS)
+    b.ne    .L5ea_fail
+    /* Pre-Azul wide branch: max_len = 32768, iter_cnt = 1 << 29 -> OOG. */
+    mov     x0, #EVM_SPEC_JOVIAN
+    mov     x1, #32768
+    mov     x2, #1
+    lsl     x2, x2, #29
+    add     x3, sp, #48
+    bl      SYM(mako_evm_modexp_calc_gas)
+    cmn     x0, #(-MAKO_ERR_OUT_OF_GAS)
+    b.ne    .L5ea_fail
+
+    mov     x0, #MAKO_OK
+    b       .L5ea_done
+.L5ea_fail:
+    mov     x0, #MAKO_ERR_INVALID
+.L5ea_done:
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #256
+    ret
+FN_END mako_test_evm_phase5e_round4_audit
