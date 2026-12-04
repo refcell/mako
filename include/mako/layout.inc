@@ -1599,4 +1599,62 @@
 #define RPCB_ENV_BLOCK_VAL              120       /* u8[32]: U256 blockValue */
 #define RPCB_ENV_SIZE                   152
 
+/* Base EVMv2 fork transitions, block-hook & execution rules (evm2_rules.S). */
+#define MAKO_EVM2_ETH_MERGE             0
+#define MAKO_EVM2_ETH_SHANGHAI          1
+#define MAKO_EVM2_ETH_CANCUN            2
+#define MAKO_EVM2_ETH_PRAGUE            3
+#define MAKO_EVM2_ETH_OSAKA             4
+
+#define MAKO_EVM2_SYS_NONE              0
+#define MAKO_EVM2_SYS_EIP2935           1         /* Prague+, !genesis -> HISTORY_STORAGE */
+#define MAKO_EVM2_SYS_EIP4788           2         /* Cancun+, !genesis -> BEACON_ROOTS */
+#define MAKO_EVM2_PREERR_OK             0
+#define MAKO_EVM2_PREERR_NO_BEACON      1         /* MissingParentBeaconBlockRoot */
+#define MAKO_EVM2_PREERR_GEN_BEACON_NZ  2         /* CancunGenesisBeaconRootNotZero */
+
+#define MAKO_EVM2_BT_NOOP               0         /* Denim inactive or impl_slot != 0 */
+#define MAKO_EVM2_BT_INSTALL            1         /* Deploy impl + link proxy impl_slot */
+#define MAKO_EVM2_BT_MISSING_PROXY      2         /* BaseTimeTransitionError::MissingProxy */
+#define MAKO_EVM2_BT_CODELESS_PROXY     3         /* BaseTimeTransitionError::CodelessProxy */
+#define MAKO_EVM2_BT_BAD_ADMIN          4         /* BaseTimeTransitionError::UnexpectedAdmin */
+
+#define MAKO_EVM2_PC_P256_FJORD         1         /* Fjord..Jovian RIP-7212 P256VERIFY */
+#define MAKO_EVM2_PC_P256_OSAKA         2         /* Azul+ Osaka-priced P256VERIFY */
+#define MAKO_EVM2_PC_BN254_GRANITE      4         /* Granite..Isthmus 112687B cap */
+#define MAKO_EVM2_PC_BN254_JOVIAN       8         /* Jovian+ 81984B cap */
+#define MAKO_EVM2_PC_BLS_ISTHMUS        16        /* Isthmus BLS12-381 caps */
+#define MAKO_EVM2_PC_BLS_JOVIAN         32        /* Jovian+ tighter BLS12-381 caps */
+
+#define MAKO_EVM2_STOP_SUCCESS          0
+#define MAKO_EVM2_STOP_REVERT           1
+#define MAKO_EVM2_STOP_HALT             2
+#define MAKO_EVM2_STOP_OUT_OF_FUNDS     3
+
+#define MAKO_EVM2_ADMIT_OK              0
+#define MAKO_EVM2_ADMIT_BLK_GAS         1         /* BlockGasLimitExceeded */
+#define MAKO_EVM2_ADMIT_DA_FOOTPRINT    2         /* DaFootprintAboveGasLimit */
+#define MAKO_EVM2_ADMIT_BASE_TX_UNSUP   3         /* TxBaseExecutionUnsupported */
+#define MAKO_EVM2_ADMIT_TX_UNSUP        4         /* UnsupportedTransactionType */
+
+#define MAKO_EVM2_FEE_IS_DEPOSIT        1
+#define MAKO_EVM2_FEE_CHARGE_ON         2
+#define MAKO_EVM2_FEE_BAL_CHECK_ON      4
+
+/* MakoEvm2BlockAcc (40 bytes): BaseBlockExecutor running block accumulator */
+#define EVM2_ACC_UPGRADE                0         /* u64: BaseUpgrade (0..16) */
+#define EVM2_ACC_GAS_LIMIT              8         /* u64: block gas_limit */
+#define EVM2_ACC_GAS_USED               16        /* u64: cumulative gas_used */
+#define EVM2_ACC_DA_USED                24        /* u64: cumulative Jovian da_footprint_used */
+#define EVM2_ACC_TX_COUNT               32        /* u64: receipts count */
+#define EVM2_ACC_SIZE                   40
+
+/* MakoEvm2FeeCtx (160 bytes): BaseTxHandlerHooks upfront & settlement U256 ledger */
+#define EVM2_FEE_L1                     0         /* U256 (32B): stashed l1_fee */
+#define EVM2_FEE_OP_CHARGED             32        /* U256 (32B): operator_fee on gas_limit */
+#define EVM2_FEE_OP_USED                64        /* U256 (32B): operator_fee on gas_used */
+#define EVM2_FEE_OP_REFUND              96        /* U256 (32B): sat_sub(charged, used) */
+#define EVM2_FEE_BASE_VAULT             128       /* U256 (32B): basefee * gas_used (sat) */
+#define EVM2_FEE_SIZE                   160
+
 #endif /* MAKO_LAYOUT_INC */
