@@ -429,4 +429,52 @@
 #define IDENT_PROTOS_OFF        160     /* 8 x 16B { ptr, len } */
 #define IDENT_SIZE              288
 
+/* ----------------------------------------------------------------------------
+ * RLPx v5 transport frame codec (Ethereum DevP2P RLPx v5 / EIP-8)
+ *
+ * Wire frame: header-ct(16) || header-mac(16) || frame-ct(padded) || mac(16).
+ * Header plaintext: 3B BE frame-size || [0xC2, 0x80, 0x80] || 10B zero pad.
+ * -------------------------------------------------------------------------- */
+#define RLPX_HDR_LEN            16
+#define RLPX_MAC_LEN            16
+#define RLPX_HDR_WIRE_LEN       32      /* 16B header-ct + 16B header-mac */
+#define RLPX_OVERHEAD           48      /* 32B header+mac + 16B frame-mac */
+#define RLPX_BLOCK_LEN          16
+#define RLPX_MIN_WIRE_LEN       64      /* 48B overhead + min 16B body block */
+#define RLPX_MAX_FRAME_SIZE     0x00FFFFFF /* 24-bit max: 16,777,215 bytes */
+#define RLPX_HDR_DATA0          0xC2
+#define RLPX_HDR_DATA1          0x80
+#define RLPX_HDR_DATA2          0x80
+
+#define RLPX_FLAG_INITIATOR     1
+#define RLPX_FLAG_SNAPPY        2
+
+#define RLPX_MSG_HELLO          0x00
+#define RLPX_MSG_DISCONNECT     0x01
+#define RLPX_MSG_PING           0x02
+#define RLPX_MSG_PONG           0x03
+#define RLPX_MSG_BASE_USER      0x10    /* first capability subprotocol msg id */
+
+/* MakoRlpxState: 944 bytes (zero-alloc, 16B-aligned fields). */
+#define RLPX_AES_RK_OFF         0       /* 240B AES-256 CTR round keys */
+#define RLPX_MAC_RK_OFF         240     /* 240B AES-256 ECB MAC round keys */
+#define RLPX_EGRESS_CTR_OFF     480     /* 16B egress CTR counter */
+#define RLPX_INGRESS_CTR_OFF    496     /* 16B ingress CTR counter */
+#define RLPX_EGRESS_MAC_OFF     512     /* 208B Keccak256Ctx */
+#define RLPX_INGRESS_MAC_OFF    720     /* 208B Keccak256Ctx */
+#define RLPX_FLAGS_OFF          928     /* u64 flags */
+#define RLPX_RESERVED_OFF       936     /* u64 reserved (0) */
+#define RLPX_STATE_SIZE         944
+
+/* MakoRlpxSecrets: 64 bytes (aes-secret || mac-secret). */
+#define RLPX_SEC_AES_OFF        0       /* 32B aes-secret */
+#define RLPX_SEC_MAC_OFF        32      /* 32B mac-secret */
+#define RLPX_SECRETS_SIZE       64
+
+/* MakoRlpxPkt: 24 bytes decoded DevP2P capability packet. */
+#define RLPX_PKT_ID_OFF         0       /* u64 message ID */
+#define RLPX_PKT_DATA_PTR       8       /* const u8 *payload */
+#define RLPX_PKT_DATA_LEN       16      /* u64 payload_len */
+#define RLPX_PKT_SIZE           24
+
 #endif /* MAKO_NET_DEFS_INC */
