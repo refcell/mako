@@ -75,14 +75,19 @@ def _rodata_z3_array(data: bytes) -> z3.ArrayRef:
     return arr
 
 _HiBound = int | z3.BitVecRef
+_CONST_BASE_ID = -1
 _Span = Tuple[int, int, int]  # (base_expr_id, signed_lo, signed_hi), non-wrapping
 _DisjPair = Tuple[int, _HiBound, int, _HiBound]
 _DisjIndex = Tuple[
     Dict[int, int],
     Dict[int, Tuple[int, int]],
     Dict[Tuple[int, int], List[_DisjPair]],
+    Dict[Tuple[int, int], List[_DisjPair]],
     Dict[int, z3.BitVecRef],
+    set,
     z3.Solver,
+    Tuple[z3.BoolRef, ...],
+    List[Optional[z3.Solver]],
     Dict[Tuple[int, int, int, int], Tuple[z3.ExprRef, Optional[z3.ExprRef], bool]],
 ]
 _DisjEntry = Tuple[
@@ -106,6 +111,148 @@ def _const_val(expr: z3.ExprRef, const_eqs: Dict[int, int]) -> Optional[int]:
     if z3.is_bv_value(expr):
         return expr.as_long()
     return const_eqs.get(expr.get_id())
+
+
+def _eval_const64(expr: z3.ExprRef, const_eqs: Dict[int, int]) -> Optional[int]:
+    """Evaluate a pure 64-bit constant/const_eq additive expression mod 2^64."""
+    cv = _const_val(expr, const_eqs)
+    if cv is not None:
+        return cv
+    if z3.is_app(expr) and expr.num_args() == 2:
+        k = expr.decl().kind()
+        if k in (z3.Z3_OP_BADD, z3.Z3_OP_BSUB):
+            ca = _eval_const64(expr.arg(0), const_eqs)
+            cb = _eval_const64(expr.arg(1), const_eqs)
+            if ca is not None and cb is not None:
+                return ((ca + cb) if k == z3.Z3_OP_BADD else (ca - cb)) & 0xFFFFFFFFFFFFFFFF
+    return None
+
+
+def _const_bv_bounds(expr: z3.ExprRef, limit: int = 256) -> Optional[Tuple[int, int]]:
+    """Sound static unsigned [min, max] bounds for a BV expression (None if non-BV/too large)."""
+    if not z3.is_bv_sort(expr.sort()):
+        return None
+    memo: Dict[int, Tuple[int, int]] = {}
+
+    def _rec(n: z3.ExprRef) -> Tuple[int, int]:
+        nid = n.get_id()
+        hit = memo.get(nid)
+        if hit is not None:
+            return hit
+        w = n.sort().size()
+        full = (0, (1 << w) - 1)
+        if len(memo) >= limit:
+            return full
+        if z3.is_bv_value(n):
+            v = n.as_long()
+            res = (v, v)
+        elif z3.is_app(n):
+            k = n.decl().kind()
+            ch = n.children()
+            if k == z3.Z3_OP_ITE and len(ch) == 3:
+                b1, b2 = _rec(ch[1]), _rec(ch[2])
+                res = (min(b1[0], b2[0]), max(b1[1], b2[1]))
+            elif k == z3.Z3_OP_CONCAT and ch:
+                mn, mx = 0, 0
+                for c in ch:
+                    cb = _rec(c)
+                    cw = c.sort().size()
+                    mn = (mn << cw) | cb[0]
+                    mx = (mx << cw) | cb[1]
+                res = (mn, mx)
+            elif k == z3.Z3_OP_ZERO_EXT and len(ch) == 1:
+                res = _rec(ch[0])
+            elif k == z3.Z3_OP_EXTRACT and len(ch) == 1:
+                hi, lo = n.params()
+                cb = _rec(ch[0])
+                if lo == 0 and cb[1] < (1 << (hi + 1)):
+                    res = cb
+                else:
+                    res = full
+            elif k == z3.Z3_OP_BLSHR and len(ch) == 2 and z3.is_bv_value(ch[1]):
+                sh = ch[1].as_long()
+                cb = _rec(ch[0])
+                res = (0, 0) if sh >= w else (cb[0] >> sh, cb[1] >> sh)
+            elif k == z3.Z3_OP_BSHL and len(ch) == 2 and z3.is_bv_value(ch[1]):
+                sh = ch[1].as_long()
+                cb = _rec(ch[0])
+                if sh >= w:
+                    res = (0, 0)
+                elif (cb[1] << sh) < (1 << w):
+                    res = (cb[0] << sh, cb[1] << sh)
+                else:
+                    res = full
+            elif k == z3.Z3_OP_BAND and len(ch) == 2:
+                if z3.is_bv_value(ch[1]):
+                    res = (0, min(_rec(ch[0])[1], ch[1].as_long()))
+                elif z3.is_bv_value(ch[0]):
+                    res = (0, min(_rec(ch[1])[1], ch[0].as_long()))
+                else:
+                    res = full
+            elif k == z3.Z3_OP_BADD and ch:
+                mn_s, mx_s = 0, 0
+                for c in ch:
+                    cb = _rec(c)
+                    mn_s += cb[0]
+                    mx_s += cb[1]
+                res = (mn_s, mx_s) if mx_s < (1 << w) else full
+            elif k == z3.Z3_OP_BSUB and len(ch) == 2:
+                b0, b1 = _rec(ch[0]), _rec(ch[1])
+                res = (b0[0] - b1[1], b0[1] - b1[0]) if b0[0] >= b1[1] else full
+            else:
+                res = full
+        else:
+            res = full
+        memo[nid] = res
+        return res
+
+    return _rec(expr)
+
+
+def _has_bsel(expr: z3.ExprRef) -> bool:
+    seen: set[int] = set()
+    stack: List[z3.ExprRef] = [expr]
+    while stack:
+        cur = stack.pop()
+        cid = cur.get_id()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if z3.is_const(cur) and cur.decl().name().startswith("__mako_bsel_"):
+            return True
+        if z3.is_app(cur):
+            stack.extend(cur.children())
+    return False
+
+
+def _has_extract(expr: z3.ExprRef) -> bool:
+    seen: set[int] = set()
+    stack: List[z3.ExprRef] = [expr]
+    while stack:
+        cur = stack.pop()
+        cid = cur.get_id()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if z3.is_app(cur):
+            if cur.decl().kind() == z3.Z3_OP_EXTRACT:
+                return True
+            stack.extend(cur.children())
+    return False
+
+
+def _split_const_plus_sym(
+    expr: z3.ExprRef, const_eqs: Dict[int, int]
+) -> Optional[Tuple[int, z3.BitVecRef]]:
+    if not (z3.is_app(expr) and expr.decl().kind() == z3.Z3_OP_BADD and expr.num_args() == 2):
+        return None
+    a, b = expr.arg(0), expr.arg(1)
+    ca, cb = _eval_const64(a, const_eqs), _eval_const64(b, const_eqs)
+    if ca is not None and cb is None:
+        return ca, b  # type: ignore[return-value]
+    if cb is not None and ca is None:
+        return cb, a  # type: ignore[return-value]
+    return None
 
 
 def _split_base_off(expr: z3.ExprRef, const_eqs: Dict[int, int]) -> Optional[Tuple[int, int]]:
@@ -277,6 +424,14 @@ def _abstract_base_selects(expr: z3.ExprRef) -> Optional[z3.ExprRef]:
                 res = z3.Not(nch[0] == nch[1])
             elif dk == z3.Z3_OP_DISTINCT:
                 return None
+            elif dk == z3.Z3_OP_CONCAT:
+                flat_cc: List[z3.ExprRef] = []
+                for c in nch:
+                    if z3.is_app(c) and c.decl().kind() == z3.Z3_OP_CONCAT:
+                        flat_cc.extend(c.children())
+                    else:
+                        flat_cc.append(c)
+                res = z3.Concat(*flat_cc)
             else:
                 res = n.decl()(*nch) if changed else n
             cache[nid] = res
@@ -342,6 +497,7 @@ def _build_disjoint_index(
                                 break
     nonwrap: set[_Span] = set()
     nonwrap_sym: set[Tuple[int, int]] = set()  # (base_id, sym_len_id) for [base, base+sym_len)
+    const_nonwrap_sym: set[Tuple[int, int]] = set()  # (const_lo, sym_len_id) for [C, C+sym_len)
     low_bound: Dict[int, int] = {}
     high_bound: Dict[int, int] = {}
     # Pass 1: collect non-wrapping constant and symbolic spans + scalar bounds.
@@ -355,6 +511,9 @@ def _build_disjoint_index(
             bid = rhs.get_id()
             low_bound[bid] = max(low_bound.get(bid, 0), cl)
             base_exprs.setdefault(bid, rhs)
+            cs = _split_const_plus_sym(rhs, const_eqs)
+            if cs is not None and cs[0] == cl:
+                const_nonwrap_sym.add((cl, cs[1].get_id()))
         elif cr is not None and cl is None:
             bid = lhs.get_id()
             high_bound[bid] = min(high_bound.get(bid, (1 << 64) - 1), cr)
@@ -374,6 +533,10 @@ def _build_disjoint_index(
                 elif s1[1] == 0:
                     nonwrap_sym.add((s1[0], s2[1].get_id()))
     def _is_nonwrap(bid: int, lo: int, hi: _HiBound) -> bool:
+        if bid == _CONST_BASE_ID:
+            if isinstance(hi, int):
+                return 0 <= lo <= hi < (1 << 64)
+            return (lo, hi.get_id()) in const_nonwrap_sym
         if not isinstance(hi, int):
             return lo == 0 and (bid, hi.get_id()) in nonwrap_sym
         if lo > hi:
@@ -388,70 +551,218 @@ def _build_disjoint_index(
             return True
         return False
     pairs: Dict[Tuple[int, int], List[_DisjPair]] = {}
-    def _add_pair(b1: int, lo1: int, hi1: _HiBound, b2: int, lo2: int, hi2: _HiBound) -> None:
+    same_or_disj: Dict[Tuple[int, int], List[_DisjPair]] = {}
+
+    def _add_pair(
+        dst: Dict[Tuple[int, int], List[_DisjPair]],
+        b1: int,
+        lo1: int,
+        hi1: _HiBound,
+        b2: int,
+        lo2: int,
+        hi2: _HiBound,
+    ) -> None:
         if _is_nonwrap(b1, lo1, hi1) and _is_nonwrap(b2, lo2, hi2):
-            pairs.setdefault((b1, b2), []).append((lo1, hi1, lo2, hi2))
-            pairs.setdefault((b2, b1), []).append((lo2, hi2, lo1, hi1))
-    for c in flat:
-        if not z3.is_or(c) or c.num_args() != 2:
-            continue
-        u1, u2 = _as_ule_pair(c.arg(0)), _as_ule_pair(c.arg(1))
+            dst.setdefault((b1, b2), []).append((lo1, hi1, lo2, hi2))
+            dst.setdefault((b2, b1), []).append((lo2, hi2, lo1, hi1))
+
+    def _pair_hi(
+        e: z3.ExprRef, const_lo: Optional[int] = None
+    ) -> Optional[Tuple[int, _HiBound]]:
+        cv = _eval_const64(e, const_eqs)
+        if cv is not None:
+            return _CONST_BASE_ID, cv
+        if const_lo is not None:
+            cs = _split_const_plus_sym(e, const_eqs)
+            if cs is not None and cs[0] == const_lo:
+                return _CONST_BASE_ID, cs[1]
+        return _split_base_bound(e, const_eqs, base_exprs)
+
+    def _pair_lo(e: z3.ExprRef) -> Optional[Tuple[int, int]]:
+        cv = _eval_const64(e, const_eqs)
+        if cv is not None:
+            return _CONST_BASE_ID, cv
+        return _split_base_off(e, const_eqs)
+
+    def _parse_ule_disj(
+        e1: z3.ExprRef, e2: z3.ExprRef
+    ) -> Optional[Tuple[int, int, _HiBound, int, int, _HiBound]]:
+        u1, u2 = _as_ule_pair(e1), _as_ule_pair(e2)
         if u1 is None or u2 is None:
-            continue
-        a_hi = _split_base_bound(u1[0], const_eqs, base_exprs)
-        b_lo = _split_base_off(u1[1], const_eqs)
-        b_hi = _split_base_bound(u2[0], const_eqs, base_exprs)
-        a_lo = _split_base_off(u2[1], const_eqs)
-        if None in (a_hi, b_lo, b_hi, a_lo):
-            continue
-        assert a_hi and b_lo and b_hi and a_lo
+            return None
+        b_lo, a_lo = _pair_lo(u1[1]), _pair_lo(u2[1])
+        if b_lo is None or a_lo is None:
+            return None
+        a_hi = _pair_hi(u1[0], a_lo[1] if a_lo[0] == _CONST_BASE_ID else None)
+        b_hi = _pair_hi(u2[0], b_lo[1] if b_lo[0] == _CONST_BASE_ID else None)
+        if a_hi is None or b_hi is None:
+            return None
         if a_hi[0] == a_lo[0] and b_hi[0] == b_lo[0] and a_hi[0] != b_hi[0]:
-            _add_pair(a_hi[0], a_lo[1], a_hi[1], b_hi[0], b_lo[1], b_hi[1])
+            return a_hi[0], a_lo[1], a_hi[1], b_hi[0], b_lo[1], b_hi[1]
+        return None
+
+    for c in flat:
+        if not z3.is_or(c):
+            continue
+        na = c.num_args()
+        if na == 2:
+            parsed = _parse_ule_disj(c.arg(0), c.arg(1))
+            if parsed is not None:
+                _add_pair(pairs, *parsed)
+        elif na == 3:
+            args = [c.arg(0), c.arg(1), c.arg(2)]
+            for eq_i in range(3):
+                eq_a = args[eq_i]
+                if not z3.is_eq(eq_a):
+                    continue
+                lhs_e, rhs_e = eq_a.arg(0), eq_a.arg(1)
+                if (
+                    not z3.is_bv_sort(lhs_e.sort())
+                    or lhs_e.sort().size() != 64
+                    or z3.is_bv_value(lhs_e)
+                    or z3.is_bv_value(rhs_e)
+                ):
+                    continue
+                o1, o2 = args[(eq_i + 1) % 3], args[(eq_i + 2) % 3]
+                parsed = _parse_ule_disj(o1, o2)
+                if parsed is not None and {parsed[0], parsed[3]} == {
+                    lhs_e.get_id(),
+                    rhs_e.get_id(),
+                }:
+                    _add_pair(same_or_disj, *parsed)
+                    break
     for b_lo_id, ub in high_bound.items():
         if ub < 0x08000000 and low_bound.get(b_lo_id, 0) >= 0x10000:
             ro_len = 0x08000000 - ub
             for sp_id, lb in low_bound.items():
                 if sp_id != b_lo_id and lb >= 0x10000000:
-                    _add_pair(b_lo_id, 0, ro_len, sp_id, -0x08000000, 0)
-    # Pure index-bound solver excluding Or-clauses and pointer base variables!
-    ptr_ids = {b for (b, _) in pairs.keys()}
+                    _add_pair(pairs, b_lo_id, 0, ro_len, sp_id, -0x08000000, 0)
+    # Pure index-bound solver excluding Or-clauses, bsel terms, and pointer base variables!
+    ptr_ids = {b for (b, _) in pairs.keys()} | {b for (b, _) in same_or_disj.keys()}
     s_idx = z3.SolverFor("QF_BV")
     s_idx.set("timeout", 250)
-    for c in _flatten_and(bv_conds):
-        if not z3.is_or(c) and not _mentions_any_id(c, ptr_ids):
+    ext_conds: List[z3.BoolRef] = []
+    seen_idx: set[int] = set()
+    for c in flat:
+        cid = c.get_id()
+        if cid in seen_idx:
+            continue
+        seen_idx.add(cid)
+        if _mentions_any_id(c, ptr_ids):
+            if _has_extract(c):
+                cs = z3.simplify(c)
+                if not _mentions_any_id(cs, ptr_ids):
+                    c = cs
+                else:
+                    continue
+            else:
+                continue
+        if not z3.is_or(c) and not _has_bsel(c):
             s_idx.add(c)
-    return const_eqs, affine_eqs, pairs, base_exprs, s_idx, {}
+        else:
+            ext_conds.append(c)
+    return (
+        const_eqs,
+        affine_eqs,
+        pairs,
+        same_or_disj,
+        base_exprs,
+        ptr_ids,
+        s_idx,
+        tuple(ext_conds),
+        [None],
+        {},
+    )
 
 
-def _find_base_and_off(
+def _find_base_candidates(
     expr: z3.BitVecRef,
     const_eqs: Dict[int, int],
     affine_eqs: Dict[int, Tuple[int, int]],
     base_exprs: Dict[int, z3.BitVecRef],
-) -> Optional[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]:
-    """Return (base_id, const_offset_or_None, sym_offset_or_None) if expr is base + offset."""
+    ptr_ids: set,
+) -> List[Tuple[int, Optional[int], Optional[z3.BitVecRef]]]:
+    """Return candidate (base_id, const_off, sym_off) decompositions whose base is in ptr_ids."""
+    cands: List[Tuple[int, Optional[int], Optional[z3.BitVecRef]]] = []
+    seen_b: set[int] = set()
+    if _CONST_BASE_ID in ptr_ids:
+        cv = _eval_const64(expr, const_eqs)
+        if cv is not None:
+            cands.append((_CONST_BASE_ID, cv, None))
+            seen_b.add(_CONST_BASE_ID)
     lin = _split_base_off(expr, const_eqs)
     if lin is not None:
         rid, roff = _resolve_affine(lin[0], lin[1], affine_eqs)
-        if rid in base_exprs:
-            return rid, roff, None
-        if lin[0] in base_exprs:
-            return lin[0], lin[1], None
-    for term in _collect_add_terms(expr):
+        if rid in ptr_ids and rid not in seen_b:
+            cands.append((rid, roff, None))
+            seen_b.add(rid)
+        if lin[0] in ptr_ids and lin[0] not in seen_b:
+            cands.append((lin[0], lin[1], None))
+            seen_b.add(lin[0])
+    terms = _collect_add_terms(expr)
+    for term in terms:
         tid = term.get_id()
-        if tid in base_exprs:
+        if tid in ptr_ids and tid in base_exprs and tid not in seen_b:
             off = z3.simplify(expr - base_exprs[tid])
+            seen_b.add(tid)
             if z3.is_bv_value(off):
-                return tid, _as_s64(off.as_long()), None
-            return tid, None, off
-        if tid in affine_eqs:
+                cands.append((tid, _as_s64(off.as_long()), None))
+            else:
+                cands.append((tid, None, off))
+        elif tid in affine_eqs:
             rid, delta = _resolve_affine(tid, 0, affine_eqs)
-            if rid in base_exprs:
+            if rid in ptr_ids and rid not in seen_b:
                 off = z3.simplify(expr - term + bv64(delta))
+                seen_b.add(rid)
                 if z3.is_bv_value(off):
-                    return rid, _as_s64(off.as_long()), None
-                return rid, None, off
-    return None
+                    cands.append((rid, _as_s64(off.as_long()), None))
+                else:
+                    cands.append((rid, None, off))
+    if _CONST_BASE_ID in ptr_ids and _CONST_BASE_ID not in seen_b:
+        c_sum = 0
+        rem: List[z3.BitVecRef] = []
+        had_const = False
+        for term in terms:
+            cv = _eval_const64(term, const_eqs)
+            if cv is not None:
+                c_sum = (c_sum + cv) & 0xFFFFFFFFFFFFFFFF
+                had_const = True
+            else:
+                rem.append(term)  # type: ignore[arg-type]
+        if had_const and rem:
+            sym_a: z3.BitVecRef = bv64(c_sum)
+            for rt in rem:
+                sym_a = sym_a + rt
+            cands.append((_CONST_BASE_ID, None, z3.simplify(sym_a)))
+    return cands
+
+
+def _check_idx_unsat(
+    s_idx: z3.Solver,
+    ext_conds: Tuple[z3.BoolRef, ...],
+    ext_box: List[Optional[z3.Solver]],
+    cond: z3.BoolRef,
+) -> bool:
+    s_idx.push()
+    s_idx.add(cond)
+    ok = s_idx.check() == z3.unsat
+    s_idx.pop()
+    if ok or not ext_conds:
+        return ok
+    s_ext = ext_box[0]
+    if s_ext is None:
+        s_ext = z3.SolverFor("QF_BV")
+        s_ext.set("timeout", 150)
+        for a in s_idx.assertions():
+            s_ext.add(a)
+        for a in ext_conds:
+            s_ext.add(a)
+        ext_box[0] = s_ext
+    s_ext.push()
+    s_ext.add(cond)
+    ok = s_ext.check() == z3.unsat
+    s_ext.pop()
+    return ok
 
 
 def _in_span_offset(
@@ -461,40 +772,48 @@ def _in_span_offset(
     lo: int,
     hi: _HiBound,
     s_idx: z3.Solver,
+    ext_conds: Tuple[z3.BoolRef, ...],
+    ext_box: List[Optional[z3.Solver]],
     span_memo: Dict[Tuple[int, int, int, int], Tuple[z3.ExprRef, Optional[z3.ExprRef], bool]],
 ) -> bool:
     if isinstance(hi, int):
         if off_c is not None:
             return lo <= off_c and off_c + length <= hi
-        if off_sym is None or hi - lo < length:
+        if off_sym is None or hi - lo < length or hi - lo >= (1 << 64):
             return False
         key = (off_sym.get_id(), length, lo, hi)
         cached = span_memo.get(key)
         if cached is not None:
             return cached[2]
         shifted = z3.simplify(off_sym - bv64(lo)) if lo != 0 else off_sym
-        s_idx.push()
-        s_idx.add(z3.UGT(shifted, bv64((hi - lo) - length)))
-        ok = s_idx.check() == z3.unsat
-        s_idx.pop()
+        bnds = _const_bv_bounds(shifted)
+        if bnds is not None and bnds[1] <= (hi - lo) - length:
+            ok = True
+        else:
+            ok = _check_idx_unsat(
+                s_idx, ext_conds, ext_box, z3.UGT(shifted, bv64((hi - lo) - length))
+            )
         if len(span_memo) >= 4096:
             span_memo.clear()
         span_memo[key] = (off_sym, None, ok)
         return ok
-    # Symbolic upper bound `hi: BitVecRef` with lo == 0.
-    if lo != 0:
+    # Symbolic upper bound `hi: BitVecRef` with lo >= 0 (lo == 0 for ptr base, lo >= 0 for const).
+    if lo < 0:
         return False
     off_bv = bv64(off_c) if off_c is not None else off_sym
-    if off_bv is None or (off_c is not None and off_c < 0):
+    if off_bv is None or (lo == 0 and off_c is not None and off_c < 0):
         return False
-    key = (off_bv.get_id(), length, -1, hi.get_id())
+    key = (off_bv.get_id(), length, -1 - lo, hi.get_id())
     cached = span_memo.get(key)
     if cached is not None:
         return cached[2]
-    s_idx.push()
-    s_idx.add(z3.Or(z3.ULT(hi, bv64(length)), z3.UGT(off_bv, hi - bv64(length))))
-    ok = s_idx.check() == z3.unsat
-    s_idx.pop()
+    shifted = z3.simplify(off_bv - bv64(lo)) if lo != 0 else off_bv
+    ok = _check_idx_unsat(
+        s_idx,
+        ext_conds,
+        ext_box,
+        z3.Or(z3.ULT(hi, bv64(length)), z3.UGT(shifted, hi - bv64(length))),
+    )
     if len(span_memo) >= 4096:
         span_memo.clear()
     span_memo[key] = (off_bv, hi, ok)
@@ -504,7 +823,18 @@ def _in_span_offset(
 def _fast_interval_disjoint(
     a1: z3.BitVecRef, l1: int, a2: z3.BitVecRef, l2: int, idx: _DisjIndex
 ) -> bool:
-    const_eqs, affine_eqs, pairs, base_exprs, s_idx, span_memo = idx
+    (
+        const_eqs,
+        affine_eqs,
+        pairs,
+        same_or_disj,
+        base_exprs,
+        ptr_ids,
+        s_idx,
+        ext_conds,
+        ext_box,
+        span_memo,
+    ) = idx
     lin1 = _split_base_off(a1, const_eqs)
     lin2 = _split_base_off(a2, const_eqs)
     if lin1 is not None and lin2 is not None:
@@ -514,21 +844,57 @@ def _fast_interval_disjoint(
             d = (r1_off - r2_off) & ((1 << 64) - 1)
             if l2 <= d <= ((1 << 64) - l1):
                 return True
-    if not pairs:
+    if not pairs and not same_or_disj:
         return False
-    r1 = _find_base_and_off(a1, const_eqs, affine_eqs, base_exprs)
-    r2 = _find_base_and_off(a2, const_eqs, affine_eqs, base_exprs)
-    if r1 is None or r2 is None:
+    c1 = _find_base_candidates(a1, const_eqs, affine_eqs, base_exprs, ptr_ids)
+    c2 = _find_base_candidates(a2, const_eqs, affine_eqs, base_exprs, ptr_ids)
+    if not c1 or not c2:
         return False
-    cands = pairs.get((r1[0], r2[0]))
-    if not cands:
-        return False
-    for lo1, hi1, lo2, hi2 in cands:
-        if (
-            _in_span_offset(r1[1], r1[2], l1, lo1, hi1, s_idx, span_memo)
-            and _in_span_offset(r2[1], r2[2], l2, lo2, hi2, s_idx, span_memo)
-        ):
-            return True
+    for r1 in c1:
+        for r2 in c2:
+            if r1[0] == _CONST_BASE_ID and r2[0] == _CONST_BASE_ID:
+                e1 = bv64(r1[1]) if r1[1] is not None else r1[2]
+                e2 = bv64(r2[1]) if r2[1] is not None else r2[2]
+                if e1 is not None and e2 is not None:
+                    d_expr = z3.simplify(e1 - e2)
+                    ckey = (d_expr.get_id(), l1, l2, -3)
+                    hit = span_memo.get(ckey)
+                    if hit is not None:
+                        if hit[2]:
+                            return True
+                    else:
+                        ok_c = _check_idx_unsat(
+                            s_idx,
+                            (),
+                            [None],
+                            z3.Or(z3.ULT(d_expr, bv64(l2)), z3.UGT(d_expr, bv64((1 << 64) - l1))),
+                        )
+                        if len(span_memo) >= 4096:
+                            span_memo.clear()
+                        span_memo[ckey] = (d_expr, None, ok_c)
+                        if ok_c:
+                            return True
+            cands = pairs.get((r1[0], r2[0]))
+            if cands:
+                for lo1, hi1, lo2, hi2 in cands:
+                    if _in_span_offset(
+                        r1[1], r1[2], l1, lo1, hi1, s_idx, ext_conds, ext_box, span_memo
+                    ) and _in_span_offset(
+                        r2[1], r2[2], l2, lo2, hi2, s_idx, ext_conds, ext_box, span_memo
+                    ):
+                        return True
+            if r1[1] is not None and r2[1] is not None:
+                scands = same_or_disj.get((r1[0], r2[0]))
+                if scands:
+                    d = (r1[1] - r2[1]) & ((1 << 64) - 1)
+                    if l2 <= d <= ((1 << 64) - l1):
+                        for lo1, hi1, lo2, hi2 in scands:
+                            if _in_span_offset(
+                                r1[1], None, l1, lo1, hi1, s_idx, ext_conds, ext_box, span_memo
+                            ) and _in_span_offset(
+                                r2[1], None, l2, lo2, hi2, s_idx, ext_conds, ext_box, span_memo
+                            ):
+                                return True
     return False
 
 
@@ -545,6 +911,9 @@ def _ranges_disjoint(
     if z3.is_bv_value(diff):
         d = diff.as_long()
         return l2 <= d <= ((1 << 64) - l1)
+    db = _const_bv_bounds(diff)
+    if db is not None and l2 <= db[0] and db[1] <= ((1 << 64) - l1):
+        return True
     ic = idx_conds if idx_conds is not None else bv_conds
     if not bv_conds and not ic:
         return False
@@ -580,7 +949,7 @@ def _ranges_disjoint(
     used_bsel = qa1_bv.get_id() != a1.get_id() or qa2_bv.get_id() != a2.get_id()
     q_diff = z3.simplify(qa1_bv - qa2_bv) if used_bsel else diff
     overlap = z3.Or(z3.ULT(q_diff, bv64(l2)), z3.ULT(-q_diff, bv64(l1)))
-    s_idx = disj_idx[4]
+    s_idx = disj_idx[6]
     s_idx.push()
     s_idx.add(overlap)
     disj = s_idx.check() == z3.unsat

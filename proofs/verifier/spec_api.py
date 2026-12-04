@@ -8,6 +8,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import z3
 
 from aarch64_decode import decode_aarch64
+import aarch64_sem
 from aarch64_sem import (
     BV64,
     BV8,
@@ -611,6 +612,104 @@ def _has_nonlinear(expr: z3.ExprRef) -> bool:
     return False
 
 
+def _has_store(expr: z3.ExprRef) -> bool:
+    seen: set = set()
+    stack: List[z3.ExprRef] = [expr]
+    while stack:
+        n = stack.pop()
+        nid = n.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if z3.is_app(n):
+            if n.decl().kind() == z3.Z3_OP_STORE:
+                return True
+            stack.extend(n.children())
+    return False
+
+
+_MUL_DIV_OPS = {
+    z3.Z3_OP_BMUL,
+    z3.Z3_OP_BUDIV,
+    z3.Z3_OP_BSDIV,
+    z3.Z3_OP_BUREM,
+    z3.Z3_OP_BSREM,
+    z3.Z3_OP_BUDIV_I,
+    z3.Z3_OP_BSDIV_I,
+    z3.Z3_OP_BUREM_I,
+    z3.Z3_OP_BSREM_I,
+}
+
+
+def _has_mul_div(expr: z3.ExprRef) -> bool:
+    seen: set = set()
+    stack: List[z3.ExprRef] = [expr]
+    while stack:
+        n = stack.pop()
+        nid = n.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if z3.is_app(n):
+            if n.decl().kind() in _MUL_DIV_OPS:
+                return True
+            stack.extend(n.children())
+    return False
+
+
+def _max_bv_width(expr: z3.ExprRef) -> int:
+    seen: set = set()
+    stack: List[z3.ExprRef] = [expr]
+    best = 0
+    while stack:
+        n = stack.pop()
+        nid = n.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if z3.is_bv_sort(n.sort()):
+            w = n.sort().size()
+            if w > best:
+                best = w
+        if z3.is_app(n):
+            stack.extend(n.children())
+    return best
+
+
+def _expand_select_store(expr: z3.ExprRef, limit: int = 4096) -> Optional[z3.ExprRef]:
+    """Expand Select(Store(a, i, v), j) -> If(j == i, v, Select(a, j)) up to `limit` nodes."""
+    ss_memo: Dict[int, Tuple[z3.ExprRef, z3.ExprRef]] = {}
+    aborted = [False]
+
+    def _exp_ss(node: z3.ExprRef) -> z3.ExprRef:
+        nid = node.get_id()
+        ent = ss_memo.get(nid)
+        if ent is not None:
+            return ent[1]
+        if len(ss_memo) > limit:
+            aborted[0] = True
+            return node
+        ch = [_exp_ss(c) for c in node.children()]
+        if aborted[0]:
+            return node
+        if z3.is_select(node) and z3.is_store(ch[0]):
+            st_arr = ch[0]
+            res_n = z3.If(
+                ch[1] == st_arr.arg(1),
+                st_arr.arg(2),
+                _exp_ss(z3.Select(st_arr.arg(0), ch[1])),
+            )
+        elif ch:
+            res_n = node.decl()(*ch)
+        else:
+            res_n = node
+        ss_memo[nid] = (node, res_n)
+        return res_n
+
+    out = _exp_ss(expr)
+    return None if aborted[0] else out
+
+
 def _collect_var_names(exprs: List[z3.ExprRef]) -> set:
     names: set = set()
     seen: set = set()
@@ -1034,36 +1133,8 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
                         if not _has_quantifier(hb):
                             inst_h.append(hb)
                 if inst_h:
-                    ss_memo: Dict[int, Tuple[z3.ExprRef, z3.ExprRef]] = {}
-                    aborted = [False]
-
-                    def _exp_ss(node: z3.ExprRef) -> z3.ExprRef:
-                        nid = node.get_id()
-                        ent = ss_memo.get(nid)
-                        if ent is not None:
-                            return ent[1]
-                        if len(ss_memo) > 4096:
-                            aborted[0] = True
-                            return node
-                        ch = [_exp_ss(c) for c in node.children()]
-                        if aborted[0]:
-                            return node
-                        if z3.is_select(node) and z3.is_store(ch[0]):
-                            st_arr = ch[0]
-                            res_n = z3.If(
-                                ch[1] == st_arr.arg(1),
-                                st_arr.arg(2),
-                                _exp_ss(z3.Select(st_arr.arg(0), ch[1])),
-                            )
-                        elif ch:
-                            res_n = node.decl()(*ch)
-                        else:
-                            res_n = node
-                        ss_memo[nid] = (node, res_n)
-                        return res_n
-
-                    cand = _exp_ss(z3.Implies(z3.And(*(qf_h + inst_h)), body))
-                    if not aborted[0] and _try_qflia_unsat(cand, timeout_ms=500):
+                    cand = _expand_select_store(z3.Implies(z3.And(*(qf_h + inst_h)), body))
+                    if cand is not None and _try_qflia_unsat(cand, timeout_ms=500):
                         return True
         return False
     # 2b. Fast exact mod-2^w QF_LIA / QF_UFLIA abstraction (pointer/interval/const-div).
@@ -1103,9 +1174,21 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
         abs_p = _abstract_selects_norm(prop)
         if _logic_for([abs_p]) == "QF_BV":
             s = z3.SolverFor("QF_BV")
-            s.set("timeout", 150)
+            wide_ro = (
+                not z3.is_and(goal)
+                and not _has_store(prop)
+                and not _has_mul_div(prop)
+                and _max_bv_width(goal) >= 256
+            )
+            s.set("timeout", 3000 if wide_ro else 150)
             s.add(z3.Not(abs_p))
             if s.check() == z3.unsat:
+                return True
+    # 5b. QF_AUFBV Select(Store) expansion in single-conjunct goal -> QF_UFLIA.
+    if logic == "QF_AUFBV" and not z3.is_and(goal) and _has_store(goal):
+        exp_p = _expand_select_store(prop, limit=512)
+        if exp_p is not None and exp_p.get_id() != prop.get_id():
+            if _try_qflia_unsat(exp_p, timeout_ms=60):
                 return True
     # 6. Sound exact mod-2^w QF_NIA abstraction for nonlinear symbolic multiplication bounds.
     if logic in ("QF_BV", "QF_AUFBV") and _has_nonlinear(prop):
@@ -1344,6 +1427,58 @@ def _make_havoc_loop_state(
     return st
 
 
+def _reduce_store_selects(
+    expr: z3.ExprRef,
+    bvc: Tuple[z3.BoolRef, ...],
+    ic: Tuple[z3.BoolRef, ...],
+) -> z3.ExprRef:
+    """Soundly eliminate Store(arr, w, v) under Select(..., r) when r != w is provable."""
+    memo: Dict[int, z3.ExprRef] = {}
+    keep: List[Tuple[z3.ExprRef, z3.ExprRef]] = []
+
+    def walk(e: z3.ExprRef) -> z3.ExprRef:
+        eid = e.get_id()
+        hit = memo.get(eid)
+        if hit is not None:
+            return hit
+        if z3.is_select(e):
+            arr = walk(e.arg(0))
+            idx = walk(e.arg(1))
+            while z3.is_store(arr):
+                waddr = arr.arg(1)
+                if idx.get_id() == waddr.get_id():
+                    res = arr.arg(2)
+                    keep.append((e, res))
+                    memo[eid] = res
+                    return res
+                if aarch64_sem._ranges_disjoint(idx, 1, waddr, 1, bvc, ic):
+                    arr = arr.arg(0)
+                else:
+                    break
+            if arr.get_id() == e.arg(0).get_id() and idx.get_id() == e.arg(1).get_id():
+                res = e
+            else:
+                res = z3.Select(arr, idx)
+            keep.append((e, res))
+            memo[eid] = res
+            return res
+        if z3.is_quantifier(e) or not z3.is_app(e) or e.num_args() == 0:
+            memo[eid] = e
+            return e
+        orig_kids = e.children()
+        kids = [walk(c) for c in orig_kids]
+        if all(k.get_id() == c.get_id() for k, c in zip(kids, orig_kids)):
+            memo[eid] = e
+            return e
+        res = e.decl()(*kids)
+        keep.append((e, res))
+        memo[eid] = res
+        return res
+
+    return walk(expr)
+
+
+
 def verify_function(
     func: FuncImage,
     spec: ProofSpec,
@@ -1445,6 +1580,18 @@ def verify_function(
                     )
                 continue
             checked_len = cur_len
+            if (
+                st.steps == 0
+                and origin_loop is not None
+                and st.mem.writes
+                and st.path_conds
+                and _has_store(st.path_conds[-1])
+            ):
+                inv_last = st.path_conds[-1]
+                inv_red = _reduce_store_selects(inv_last, st.mem.bv_conds, st.mem.idx_conds)
+                if inv_red.get_id() != inv_last.get_id():
+                    st.path_conds[-1] = inv_red
+                    st.sync_mem_conds()
         if st.steps > spec.max_steps:
             raise AssertionError(
                 f"[{func.name}] symbolic execution exceeded max_steps={spec.max_steps} "

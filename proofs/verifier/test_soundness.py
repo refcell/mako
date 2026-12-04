@@ -1137,6 +1137,149 @@ def run_soundness_suite(td: Path | None = None) -> int:
     )
     n += 1
 
+    # 61. _const_bv_bounds + _ranges_disjoint diff-bounds: exact hit AND off-by-one/wrap rejection.
+    from aarch64_sem import _abstract_base_selects, _const_bv_bounds, _ranges_disjoint
+
+    sp_b = z3.BitVec("snd61_sp", 64)
+    c_b = z3.Bool("snd61_c")
+    x8_b = z3.BitVec("snd61_x8", 8)
+    clz_ok = z3.ZeroExt(56, z3.If(c_b, z3.BitVecVal(0, 8), z3.BitVecVal(7, 8)))
+    clz_hit = z3.ZeroExt(56, z3.If(c_b, z3.BitVecVal(0, 8), z3.BitVecVal(8, 8)))
+    assert _ranges_disjoint(sp_b - bv64(8) + clz_ok, 1, sp_b - bv64(64), 8, ()), (
+        "diff-bounds should prove sp-8+[0..7] disjoint from sp-64..sp-56"
+    )
+    assert not _ranges_disjoint(sp_b - bv64(8) + clz_hit, 1, sp_b, 1, ()), (
+        "diff-bounds must reject sp-8+[0..8] vs sp (collides at +8)"
+    )
+    wrap_bnds = _const_bv_bounds(bv64(0xFFFFFFFFFFFFFFF8) + z3.ZeroExt(56, x8_b))
+    assert wrap_bnds == (0, (1 << 64) - 1), (
+        f"_const_bv_bounds must not wrap on 64-bit BADD overflow: got {wrap_bnds}"
+    )
+    n += 1
+
+    # 62. Constant-base (fixed & symbolic) intervals + 3-way same_or_disj soundness.
+    p62 = z3.BitVec("snd62_p", 64)
+    q62 = z3.BitVec("snd62_q", 64)
+    sp62 = z3.BitVec("snd62_sp", 64)
+    len62 = z3.BitVec("snd62_len", 64)
+    same_conds = (
+        z3.ULE(p62, p62 + bv64(32)),
+        z3.ULE(q62, q62 + bv64(32)),
+        z3.Or(p62 == q62, z3.ULE(p62 + bv64(32), q62), z3.ULE(q62 + bv64(32), p62)),
+    )
+    assert _ranges_disjoint(p62, 8, q62 + bv64(8), 8, same_conds), (
+        "same_or_disj should prove [p,p+8) disjoint from [q+8,q+16)"
+    )
+    assert not _ranges_disjoint(p62, 8, q62 + bv64(4), 8, same_conds), (
+        "same_or_disj must reject [p,p+8) vs [q+4,q+12) (overlaps when p==q)"
+    )
+    # Without non-wrap ULE(C, C+len), [C, C+len) can wrap around 2^64 and hit sp62-16!
+    wrap_base = bv64(0xFFFFFFFFFFFFFFE0)
+    wrap_conds = (
+        z3.UGE(sp62, bv64(0x10000000)),
+        z3.ULE(bv64(0x10000018), len62),
+        z3.Or(z3.ULE(wrap_base + len62, sp62 - bv64(256)), z3.UGE(wrap_base, sp62)),
+    )
+    assert not _ranges_disjoint(
+        wrap_base + bv64(0x10000010), 8, sp62 - bv64(16), 8, wrap_conds
+    ), "constant-base symbolic interval without ULE(C, C+len) must not claim disjointness"
+    n += 1
+
+    # 63. Canonical Concat flattening in _abstract_base_selects + lazy s_idx_ext soundness.
+    arr63 = z3.Array("snd63_mem", z3.BitVecSort(64), z3.BitVecSort(8))
+    b63 = z3.BitVec("snd63_b", 64)
+    sp63 = z3.BitVec("snd63_sp", 64)
+    idx63 = z3.BitVec("snd63_idx", 64)
+    nested_ptr = z3.Select(arr63, b63 + bv64(7))
+    for off_i in range(6, -1, -1):
+        nested_ptr = z3.Concat(nested_ptr, z3.Select(arr63, b63 + bv64(off_i)))
+    flat_ptr = z3.Concat(*[z3.Select(arr63, b63 + bv64(i)) for i in range(7, -1, -1)])
+    ap_nested = _abstract_base_selects(nested_ptr)
+    ap_flat = _abstract_base_selects(flat_ptr)
+    assert ap_nested is not None and ap_flat is not None
+    assert ap_nested.get_id() == ap_flat.get_id(), (
+        "nested vs flat Concat of base Selects must canonicalize to identical AST ID"
+    )
+    cap63 = z3.Concat(*[z3.Select(arr63, b63 + bv64(8 + i)) for i in range(7, -1, -1)])
+    base_ic = (
+        z3.UGE(sp63, bv64(0x10000000)),
+        z3.ULE(cap63, bv64(1024)),
+        z3.ULE(nested_ptr, nested_ptr + cap63 * bv64(8)),
+        z3.Or(z3.ULE(nested_ptr + cap63 * bv64(8), sp63 - bv64(256)), z3.UGE(nested_ptr, sp63)),
+        z3.Not(z3.Extract(63, 63, idx63) == z3.BitVecVal(1, 1)),
+    )
+    ok_ic = base_ic + (z3.Or(idx63 == bv64(-14), z3.ULT(idx63, cap63)),)
+    bad_ic = base_ic + (z3.Or(idx63 == bv64(-14), z3.ULE(idx63, cap63)),)
+    from aarch64_sem import _conds_to_idx
+
+    assert _ranges_disjoint(
+        flat_ptr + idx63 * bv64(8), 8, sp63 - bv64(8), 8, (), _conds_to_idx(ok_ic)
+    ), "canonical Concat + s_idx_ext should prove idx < cap disjoint from stack"
+    assert not _ranges_disjoint(
+        flat_ptr + idx63 * bv64(8), 8, sp63 - bv64(8), 8, (), _conds_to_idx(bad_ic)
+    ), "s_idx_ext must reject idx <= cap (out-of-bounds at idx == cap)"
+    n += 1
+
+    # 64. Step 5b QF_AUFBV Select(Store) -> QF_UFLIA expansion must reject overlapping Store!
+    from spec_api import _prove_single
+
+    mem64 = z3.Array("snd64_mem", z3.BitVecSort(64), z3.BitVecSort(8))
+    a64 = z3.BitVec("snd64_a", 64)
+    b64 = z3.BitVec("snd64_b", 64)
+    v64 = z3.BitVec("snd64_v", 8)
+    _prove_single(
+        "snd64_disj_store_ok",
+        z3.Implies(a64 != b64, z3.Select(z3.Store(mem64, a64, v64), b64) == z3.Select(mem64, b64)),
+        None,
+        "snd64",
+        0,
+    )
+    _expect_fail(
+        "step2c_colliding_store_must_fail",
+        lambda: _prove_single(
+            "snd64_overlap_bad",
+            z3.Implies(
+                v64 != z3.Select(mem64, b64),
+                z3.Select(z3.Store(mem64, a64, v64), b64) == z3.Select(mem64, b64),
+            ),
+            None,
+            "snd64",
+            1,
+        ),
+    )
+    n += 1
+
+    # 65. _reduce_store_selects: disjoint Store eliminated, aliasing Store & ForAll untouched.
+    from spec_api import _reduce_store_selects
+
+    sp65 = z3.BitVec("snd65_sp", 64)
+    l65 = z3.BitVec("snd65_lsp", 64)
+    mem65 = z3.Array("snd65_mem", z3.BitVecSort(64), z3.BitVecSort(8))
+    bvc65 = (
+        z3.UGE(sp65, bv64(0x10000000)),
+        z3.ULE(sp65, bv64(0x7FFF_FFFF_FFFF_FFF0)),
+        z3.Or(
+            z3.ULE(bv64(0x10000000) + bv64(64), sp65 - bv64(256)),
+            z3.UGE(bv64(0x10000000), sp65),
+        ),
+    )
+    ic65 = bvc65 + (l65 == sp65 - bv64(96),)
+    st65 = z3.Store(mem65, bv64(0x10000008), z3.BitVecVal(0xAA, 8))
+    red_ok = _reduce_store_selects(z3.Select(st65, l65), bvc65, ic65)
+    assert not z3.is_store(red_ok.arg(0)), (
+        f"_reduce_store_selects must eliminate disjoint Store, got {red_ok}"
+    )
+    red_alias = _reduce_store_selects(z3.Select(st65, z3.BitVec("snd65_unk", 64)), bvc65, ic65)
+    assert z3.is_store(red_alias.arg(0)), (
+        "_reduce_store_selects must NOT eliminate potentially aliasing Store"
+    )
+    q65 = z3.BitVec("snd65_q", 64)
+    fa65 = z3.ForAll([q65], z3.Select(st65, q65) == z3.Select(mem65, q65))
+    assert _reduce_store_selects(fa65, bvc65, ic65).get_id() == fa65.get_id(), (
+        "_reduce_store_selects must not descend into quantified formulas"
+    )
+    n += 1
+
     return n
 
 
