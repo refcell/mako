@@ -369,4 +369,66 @@
 #define DB_LIVE_HEAD_KLEN      4
 #define DB_LIVE_HEAD_VLEN      72
 
+/* Resumable InitialStateAnchor snapshot importer (src/execution/db/init_anchor.S):
+ * Matches base/base crates/execution/trie/src/{api.rs,initialize.rs}.
+ *
+ * MakoInitAnchor (256 bytes = 1 << 8, 16-byte aligned):
+ *   +0:   u64 status             (0=NotStarted, 1=InProgress, 2=Completed)
+ *   +8:   u64 block_number       (anchor block number)
+ *   +16:  u64 flags              (DB_INIT_F_*)
+ *   +24:  u64 stage_mask         (completed stages bitmask: DB_INIT_STAGE_*)
+ *   +32:  u8  block_hash[32]     (anchor block hash)
+ *   +64:  u8  expected_root[32]  (expected state_root at anchor block)
+ *   +96:  u64 acct_cursor        (next account index to ingest)
+ *   +104: u64 acct_total         (total source accounts)
+ *   +112: u64 slot_cursor        (next storage slot index to ingest)
+ *   +120: u64 slot_total         (total source slots)
+ *   +128: u64 code_cursor        (next bytecode index to ingest)
+ *   +136: u64 code_total         (total source codes)
+ *   +144: u64 branch_cursor      (next branch/trie-history entry index to ingest)
+ *   +152: u64 branch_total       (total source branch entries)
+ *   +160: u8  last_acct_hash[32] (keccak256 of last committed account addr)
+ *   +192: u8  last_slot_hash[32] (keccak256 of last committed slot addr||key)
+ *   +224: u64 chunks_committed   (monotonic committed chunk count)
+ *   +232: u64 entries_written    (total state/history entries persisted)
+ *   +240: u64 reserved0          +248: u64 reserved1
+ */
+#define DB_INIT_ST_NOT_STARTED 0
+#define DB_INIT_ST_IN_PROGRESS 1
+#define DB_INIT_ST_COMPLETED   2
+
+#define DB_INIT_F_VERIFY_ROOT  1        /* Fail closed with CRYPTO if calc_root != expected_root */
+
+#define DB_INIT_STAGE_ACCTS    1
+#define DB_INIT_STAGE_SLOTS    2
+#define DB_INIT_STAGE_CODES    4
+#define DB_INIT_STAGE_BRANCHES 8
+#define DB_INIT_STAGE_ALL      15
+
+#define DB_INIT_STATUS         0
+#define DB_INIT_BLKNUM         8
+#define DB_INIT_FLAGS          16
+#define DB_INIT_STAGE_MASK     24
+#define DB_INIT_BLKHASH        32
+#define DB_INIT_EXPROOT        64
+#define DB_INIT_ACCT_CUR       96
+#define DB_INIT_ACCT_TOT       104
+#define DB_INIT_SLOT_CUR       112
+#define DB_INIT_SLOT_TOT       120
+#define DB_INIT_CODE_CUR       128
+#define DB_INIT_CODE_TOT       136
+#define DB_INIT_BRANCH_CUR     144
+#define DB_INIT_BRANCH_TOT     152
+#define DB_INIT_LAST_ACCT      160
+#define DB_INIT_LAST_SLOT      192
+#define DB_INIT_CHUNKS         224
+#define DB_INIT_WRITTEN        232
+#define DB_INIT_SIZE           256
+
+/* Persistent "INIT" anchor record in MakoKvStore (Keccak-256 WAL checksummed):
+ *   "INIT" (klen=4) -> MakoInitAnchor[256]
+ */
+#define DB_INIT_KV_KLEN        4
+#define DB_INIT_KV_VLEN        256
+
 #endif /* MAKO_DB_INC */
