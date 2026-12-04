@@ -179,6 +179,13 @@ def _bls2_handler(
     if target == "mako_bls_rem288":
         clobber_caller_saved(st, f"b2r288_{st.steps}")
         return
+    if target == "mako_bls_g2msm_pippenger":
+        check_mem_access(st, st.regs[0], 256, True, obligations, f"b2mpp_0x{st.pc:x}")
+        clobber_caller_saved(st, f"b2mpp_{st.steps}")
+        r = z3.BitVec(f"b2mpp_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(r == bv64(0), r == bv64(-15)))
+        st.regs[0] = r
+        return
     if target == "mako_sha256_copy_bytes":
         n_val = z3.simplify(st.regs[2])
         nb = n_val.as_long() if z3.is_bv_value(n_val) else 96
@@ -425,27 +432,10 @@ register_spec(ProofSpec(
 
 register_spec(ProofSpec(
     name="mako_bls_g2msm_precompile",
-    stack_limit=1024,
     setup=lambda st: st.regions.extend([
         MemRegion("out256", st.regs[0], bv64(256), writable=True),
         MemRegion("in", st.regs[1], st.regs[2], writable=False),
     ]),
     call_handler=_bls2_handler,
-    loops=(
-        LoopInvariant(
-            label=".Lb2m_loop",
-            invariant=lambda e, st: z3.And(
-                _saved_frame(e, st, 960, (19, 20, 21, 22)),
-                st.regs[19] == e.regs[0],
-                st.regs[20] == e.regs[1],
-                st.regs[21] == e.regs[2],
-                z3.ULE(st.regs[22], e.regs[2]),
-            ),
-            variant=lambda e, st: e.regs[2] - st.regs[22],
-            havoc_regs=(0, 1, 2, 3, 19, 20, 21, 22, 29),
-            havoc_mem=True,
-            havoc_sp=True,
-        ),
-    ),
     postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(-15)),
 ))

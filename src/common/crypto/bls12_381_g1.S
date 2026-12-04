@@ -455,18 +455,7 @@ FN_END mako_bls_g1_scalar_mul
 
 /* u64 mako_bls_g1_in_subgroup(const BlsG1Jac *p) -> 1 iff r * p == O. */
 FN_BEGIN mako_bls_g1_in_subgroup
-    stp     x29, x30, [sp, #-160]!
-    mov     x29, sp
-    /* tmp[144] at [sp, #16] */
-    mov     x2, x0
-    add     x0, sp, #16
-    ADR_PAGE(x1, SYM(mako_bls_r_ord))
-    ADD_PAGEOFF(x1, SYM(mako_bls_r_ord))
-    bl      SYM(mako_bls_g1_scalar_mul)
-    add     x0, sp, #(16 + 96)
-    bl      SYM(mako_bls_fp_is_zero)
-    ldp     x29, x30, [sp], #160
-    ret
+    b       SYM(mako_bls_g1_in_subgroup_fast)
 FN_END mako_bls_g1_in_subgroup
 
 /* void mako_bls_g1_rhs(u64 dst[6], const u64 x[6]). Computes x^3 + 4 (Montgomery). */
@@ -744,70 +733,5 @@ FN_END mako_bls_rem160
 /* i64 mako_bls_g1msm_precompile(u8 out128[128], const u8 *in, u64 in_len).
  * EIP-2537 precompile 0x0c: requires in_len >= 160 and in_len % 160 == 0, checks subgroup. */
 FN_BEGIN mako_bls_g1msm_precompile
-    cbz     x2, .Lbgm_bad
-    stp     x29, x30, [sp, #-384]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    /* acc=#48(144), pt=#192(144), s=#336(32) */
-    mov     x19, x0                    /* out128 */
-    mov     x20, x1                    /* in */
-    mov     x21, x2                    /* in_len */
-
-    mov     x0, x21
-    bl      SYM(mako_bls_rem160)
-    cbnz    x0, .Lbgm_err
-
-    add     x0, sp, #48
-    ADR_PAGE(x1, SYM(mako_bls_g1_inf))
-    ADD_PAGEOFF(x1, SYM(mako_bls_g1_inf))
-    mov     x2, #1
-    bl      SYM(mako_bls_g1_cmov)
-
-    mov     x22, #0                    /* byte offset */
-.Lbgm_loop:
-    cmp     x22, x21
-    b.hs    .Lbgm_done
-    sub     x3, x21, x22
-    cmp     x3, #160
-    b.lo    .Lbgm_err
-
-    add     x0, sp, #192
-    add     x1, x20, x22
-    mov     x2, #1                     /* EIP-2537 G1MSM requires subgroup check */
-    bl      SYM(mako_bls_g1_from_pad128)
-    cbz     x0, .Lbgm_err
-    add     x0, sp, #336
-    add     x1, x20, x22
-    add     x1, x1, #128
-    bl      SYM(mako_u256_from_be)
-
-    add     x0, sp, #192
-    add     x1, sp, #336
-    add     x2, sp, #192
-    bl      SYM(mako_bls_g1_scalar_mul)
-    add     x0, sp, #48
-    add     x1, sp, #48
-    add     x2, sp, #192
-    bl      SYM(mako_bls_g1_add)
-
-    add     x22, x22, #160
-    b       .Lbgm_loop
-
-.Lbgm_done:
-    mov     x0, x19
-    add     x1, sp, #48
-    bl      SYM(mako_bls_g1_to_pad128)
-    mov     x0, #MAKO_OK
-    b       .Lbgm_ret
-.Lbgm_err:
-    mov     x0, #MAKO_ERR_CRYPTO
-.Lbgm_ret:
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #384
-    ret
-.Lbgm_bad:
-    mov     x0, #MAKO_ERR_CRYPTO
-    ret
+    b       SYM(mako_bls_g1msm_pippenger)
 FN_END mako_bls_g1msm_precompile

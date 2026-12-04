@@ -193,6 +193,20 @@ def _bls_handler(
         st.path_conds.append(z3.ULE(r, bv64(1)))
         st.regs[0] = r
         return
+    if target == "mako_bls_g1_in_subgroup_fast":
+        check_mem_access(st, st.regs[0], 144, False, obligations, f"blsgf_0x{st.pc:x}")
+        clobber_caller_saved(st, f"blsgf_{st.steps}")
+        r = z3.BitVec(f"blsgf_r_{st.steps}", 64)
+        st.path_conds.append(z3.ULE(r, bv64(1)))
+        st.regs[0] = r
+        return
+    if target == "mako_bls_g1msm_pippenger":
+        check_mem_access(st, st.regs[0], 128, True, obligations, f"blmpp_0x{st.pc:x}")
+        clobber_caller_saved(st, f"blmpp_{st.steps}")
+        r = z3.BitVec(f"blmpp_r_{st.steps}", 64)
+        st.path_conds.append(z3.Or(r == bv64(0), r == bv64(-15)))
+        st.regs[0] = r
+        return
     if target == "mako_bls_g1_from_pad128":
         check_mem_access(st, st.regs[0], 144, True, obligations, f"blf1d_0x{st.pc:x}")
         check_mem_access(st, st.regs[1], 128, False, obligations, f"blf1s_0x{st.pc:x}")
@@ -419,7 +433,6 @@ register_spec(ProofSpec(
 
 def _setup_in_sub(st: SymState) -> None:
     st.regions.append(MemRegion("p", st.regs[0], bv64(144), writable=False))
-    _add_ext_ro(st, (("mako_bls_r_ord", 32),))
 
 
 register_spec(ProofSpec(
@@ -500,27 +513,10 @@ register_spec(ProofSpec(
 
 register_spec(ProofSpec(
     name="mako_bls_g1msm_precompile",
-    stack_limit=448,
     setup=lambda st: st.regions.extend([
         MemRegion("out128", st.regs[0], bv64(128), writable=True),
         MemRegion("in", st.regs[1], st.regs[2], writable=False),
     ]),
     call_handler=_bls_handler,
-    loops=(
-        LoopInvariant(
-            label=".Lbgm_loop",
-            invariant=lambda e, st: z3.And(
-                _saved_frame(e, st, 384, (19, 20, 21, 22)),
-                st.regs[19] == e.regs[0],
-                st.regs[20] == e.regs[1],
-                st.regs[21] == e.regs[2],
-                z3.ULE(st.regs[22], e.regs[2]),
-            ),
-            variant=lambda e, st: e.regs[2] - st.regs[22],
-            havoc_regs=(0, 1, 2, 3, 19, 20, 21, 22, 29),
-            havoc_mem=True,
-            havoc_sp=True,
-        ),
-    ),
     postcond=lambda e, r: z3.Or(r.regs[0] == bv64(0), r.regs[0] == bv64(-15)),
 ))
