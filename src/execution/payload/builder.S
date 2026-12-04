@@ -459,6 +459,19 @@ FN_BEGIN mako_payload_exec_deposit
     ldr     x11, [sp, #(112 + TX_GAS_LIMIT)]
     cmp     x11, x9
     b.hi    .Lped_oog
+    ldr     x9, [x22, #PATTR_EVM_ARENA]
+    cbz     x9, .Lped_legacy
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x22
+    add     x4, sp, #112
+    add     x5, sp, #80
+    mov     x6, x25
+    bl      SYM(mako_payload_exec_deposit_evm)
+    cmp     x0, #1
+    b.ne    .Lped_ret
+.Lped_legacy:
     mov     x0, x19
     add     x1, sp, #112
     ldr     x2, [x22, #PATTR_UPG_ID]
@@ -1059,6 +1072,18 @@ FN_BEGIN mako_payload_exec_pool_tx
     add     x5, sp, #80
     bl      SYM(mako_payload_prepare_pool_tx)
     cbnz    x0, .Lpept_ret
+    ldr     x9, [x22, #PATTR_EVM_ARENA]
+    cbz     x9, .Lpept_legacy
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x22
+    add     x4, sp, #144
+    mov     x5, x26
+    mov     x6, x24
+    bl      SYM(mako_payload_exec_pool_evm)
+    b       .Lpept_ret
+.Lpept_legacy:
     ldp     x0, x1, [x26, #SLICE_PTR]
     ldr     x2, [x23, #PTX_GAS_LIMIT]
     ldr     x3, [sp, #88]           /* gas_used */

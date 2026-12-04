@@ -118,6 +118,7 @@ BCFG_FLAGS = 24
 BCFG_L1_FEE_PARAMS = 32
 BCFG_SENDERS = 40
 BCFG_MAX_BLOCK_BYTES = 48
+BCFG_EVM_ARENA = 56
 
 BOUT_SIZE = 528
 BOUT_ERR_CODE = 0
@@ -875,6 +876,9 @@ _BED_TX_FLAGS = z3.BitVec("bed_tx_flags", 64)
 _BED_TX_GLIM = z3.BitVec("bed_tx_glim", 64)
 _BED_GAS_USED = z3.BitVec("bed_gas_used", 64)
 _BED_OLD_NONCE = z3.BitVec("bed_old_nonce", 64)
+_UF_BLK_DEP_EVM = z3.Function(
+    "nd_blk_dep_evm", _BV64, _BV64, _BV64, _BV64, _BV64, _BV64, _BV64,
+)
 
 
 def _setup_exec_deposit(st: SymState) -> None:
@@ -907,6 +911,13 @@ def _call_exec_deposit(st: SymState, target: str, obs) -> None:
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
+    if target == "mako_block_exec_deposit_evm":
+        rc = _UF_BLK_DEP_EVM(
+            st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[5], st.regs[6],
+        )
+        clobber_caller_saved(st, target)
+        st.regs[0] = rc
+        return
     if target == "mako_payload_run_deposit_state":
         rc = _UF_RUN_DEP(st.regs[0], st.regs[1], st.regs[2])
         st.mem = st.mem.store(st.regs[3], _BED_GAS_USED, 8)
@@ -923,7 +934,9 @@ def _call_exec_deposit(st: SymState, target: str, obs) -> None:
 
 
 def _post_exec_deposit(e: SymState, r: SymState) -> z3.BoolRef:
-    db, hdr, out, cfg, raw_sl = e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4]
+    db, hdr, out, cfg, raw_sl, scr = (
+        e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4], e.regs[5],
+    )
     tx_ptr = e.sp - bv64(480) + bv64(96)
     rptr = load_le(e.mem, raw_sl, 8)
     rlen = load_le(e.mem, raw_sl + bv64(8), 8)
@@ -933,24 +946,29 @@ def _post_exec_deposit(e: SymState, r: SymState) -> z3.BoolRef:
     cbytes = load_le(e.mem, out + bv64(BOUT_CUM_BYTES), 8)
     dcnt = load_le(e.mem, out + bv64(BOUT_DEP_COUNT), 8)
     upg = load_le(e.mem, cfg + bv64(BCFG_UPG_ID), 8)
+    arena = load_le(e.mem, cfg + bv64(BCFG_EVM_ARENA), 8)
     gas_ok = z3.And(z3.UGE(glim, cgas), z3.ULE(_BED_TX_GLIM, glim - cgas))
+    evm_rc = _UF_BLK_DEP_EVM(db, hdr, out, cfg, rlen, scr)
+    use_legacy = z3.Or(arena == bv64(0), evm_rc == bv64(1))
     run_rc = _UF_RUN_DEP(db, tx_ptr, upg)
     emit_rc = _UF_EMIT_DEP(out, run_rc, _BED_OLD_NONCE, upg)
-    ran = z3.And(
+    ran_leg = z3.And(
         dec_rc == bv64(0),
         _BED_TX_TYPE == bv64(TX_TYPE_DEPOSIT),
         gas_ok,
+        use_legacy,
         z3.Not(_is_neg(run_rc)),
     )
+    leg_rc = z3.If(_is_neg(run_rc), run_rc, emit_rc)
+    exec_rc = z3.If(use_legacy, leg_rc, evm_rc)
     exp = z3.If(
         dec_rc != bv64(0), dec_rc,
         z3.If(_BED_TX_TYPE != bv64(TX_TYPE_DEPOSIT), bv64(MAKO_ERR_INVALID),
-              z3.If(z3.Not(gas_ok), bv64(MAKO_ERR_OUT_OF_GAS),
-                    z3.If(_is_neg(run_rc), run_rc, emit_rc))),
+              z3.If(z3.Not(gas_ok), bv64(MAKO_ERR_OUT_OF_GAS), exec_rc)),
     )
     return z3.And(
         r.regs[0] == exp,
-        z3.Implies(ran, z3.And(
+        z3.Implies(ran_leg, z3.And(
             load_le(r.mem, out + bv64(BOUT_CUM_GAS), 8) == cgas + _BED_GAS_USED,
             load_le(r.mem, out + bv64(BOUT_CUM_BYTES), 8) == cbytes + rlen,
             load_le(r.mem, out + bv64(BOUT_DEP_COUNT), 8) == dcnt + bv64(1),
@@ -1162,14 +1180,86 @@ register_spec(ProofSpec(
 
 
 # ===========================================================================
+# 17b. mako_block_exec_normal_legacy
+# ===========================================================================
+
+_BNL_ACC_NONCE = z3.BitVec("bnl_acc_nonce", 64)
+_BNL_GAS_USED = z3.BitVec("bnl_gas_used", 64)
+_UF_BLK_NORM_EVM = z3.Function(
+    "nd_blk_norm_evm", _BV64, _BV64, _BV64, _BV64, _BV64, _BV64, _BV64,
+)
+_UF_BLK_NORM_LEG = z3.Function(
+    "nd_blk_norm_leg", _BV64, _BV64, _BV64, _BV64, _BV64, _BV64, _BV64,
+)
+
+
+def _setup_exec_normal_legacy(st: SymState) -> None:
+    st.regions.extend([
+        MemRegion("db", st.regs[0], bv64(DB_SIZE), writable=True),
+        MemRegion("hdr", st.regs[1], bv64(HDR_SIZE), writable=False),
+        MemRegion("out", st.regs[2], bv64(BOUT_SIZE), writable=True),
+        MemRegion("cfg", st.regs[3], bv64(BCFG_SIZE), writable=False),
+        MemRegion("raw_sl", st.regs[4], bv64(SLICE_SIZE), writable=False),
+        MemRegion("tx", st.regs[5], bv64(TX_SIZE), writable=False),
+        MemRegion("meta", st.regs[6], bv64(16), writable=False),
+        MemRegion("scr", st.regs[7], bv64(PSCR_SIZE), writable=False),
+    ])
+
+
+def _call_exec_normal_legacy(st: SymState, target: str, obs) -> None:
+    if target in ("mako_block_build_ptx", "mako_block_calc_fees"):
+        clobber_caller_saved(st, target)
+        return
+    if target == "mako_block_check_nonce_gas":
+        rc = _UF_CHECK_NG(st.regs[0], st.regs[1], st.regs[2])
+        st.mem = st.mem.store(st.regs[3], _BNL_ACC_NONCE, 8)
+        st.mem = st.mem.store(st.regs[3] + bv64(8), _BNL_GAS_USED, 8)
+        clobber_caller_saved(st, target)
+        st.regs[0] = rc
+        return
+    if target == "mako_payload_apply_pool_fees":
+        rc = _UF_APPLY_FEES(st.regs[0], st.regs[1], st.regs[4], st.regs[6])
+        clobber_caller_saved(st, target)
+        st.regs[0] = rc
+        return
+    if target == "mako_block_account_normal_tx":
+        rc = _UF_ACCT_NORM(st.regs[0], st.regs[2], st.regs[3], st.regs[4])
+        clobber_caller_saved(st, target)
+        st.regs[0] = rc
+        return
+    raise RuntimeError(f"unexpected call {target}")
+
+
+def _post_exec_normal_legacy(e: SymState, r: SymState) -> z3.BoolRef:
+    db, hdr, out, cfg = e.regs[0], e.regs[1], e.regs[2], e.regs[3]
+    tx, meta = e.regs[5], e.regs[6]
+    upg = load_le(e.mem, cfg + bv64(BCFG_UPG_ID), 8)
+    tx_type = load_le(e.mem, tx + bv64(TX_TYPE), 8)
+    eff_tip = load_le(e.mem, meta, 8)
+    r4 = _UF_CHECK_NG(db, tx, upg)
+    r5 = _UF_APPLY_FEES(db, hdr, _BNL_GAS_USED, _BNL_ACC_NONCE)
+    r6 = _UF_ACCT_NORM(out, tx_type, _BNL_GAS_USED, eff_tip)
+    after5 = z3.If(
+        _is_neg(r5), r5,
+        z3.If(r5 != bv64(0), bv64(MAKO_ERR_UNDERFLOW), r6),
+    )
+    return r.regs[0] == z3.If(r4 != bv64(0), r4, after5)
+
+
+register_spec(ProofSpec(
+    name="mako_block_exec_normal_legacy",
+    stack_limit=256,
+    setup=_setup_exec_normal_legacy,
+    call_handler=_call_exec_normal_legacy,
+    postcond=_post_exec_normal_legacy,
+))
+
+
+# ===========================================================================
 # 18. mako_block_exec_normal_tx
 # ===========================================================================
 
-_BN_TX_TYPE = z3.BitVec("bn_tx_type", 64)
-_BN_TX_GLIM = z3.BitVec("bn_tx_glim", 64)
 _BN_EFF_TIP = z3.BitVec("bn_eff_tip", 64)
-_BN_ACC_NONCE = z3.BitVec("bn_acc_nonce", 64)
-_BN_GAS_USED = z3.BitVec("bn_gas_used", 64)
 
 
 def _setup_exec_normal(st: SymState) -> None:
@@ -1190,8 +1280,6 @@ def _call_exec_normal(st: SymState, target: str, obs) -> None:
     if target == "mako_tx_decode":
         tx_ptr, rptr, rlen = st.regs[0], st.regs[1], st.regs[2]
         rc = _UF_TX_DEC(tx_ptr, rptr, rlen)
-        st.mem = st.mem.store(tx_ptr + bv64(TX_TYPE), _BN_TX_TYPE, 8)
-        st.mem = st.mem.store(tx_ptr + bv64(TX_GAS_LIMIT), _BN_TX_GLIM, 8)
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
@@ -1206,23 +1294,17 @@ def _call_exec_normal(st: SymState, target: str, obs) -> None:
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
-    if target in ("mako_block_build_ptx", "mako_block_calc_fees"):
-        clobber_caller_saved(st, target)
-        return
-    if target == "mako_block_check_nonce_gas":
-        rc = _UF_CHECK_NG(st.regs[0], st.regs[1], st.regs[2])
-        st.mem = st.mem.store(st.regs[3], _BN_ACC_NONCE, 8)
-        st.mem = st.mem.store(st.regs[3] + bv64(8), _BN_GAS_USED, 8)
+    if target == "mako_block_exec_normal_evm":
+        rc = _UF_BLK_NORM_EVM(
+            st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[4], st.regs[6],
+        )
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
-    if target == "mako_payload_apply_pool_fees":
-        rc = _UF_APPLY_FEES(st.regs[0], st.regs[1], st.regs[4], st.regs[6])
-        clobber_caller_saved(st, target)
-        st.regs[0] = rc
-        return
-    if target == "mako_block_account_normal_tx":
-        rc = _UF_ACCT_NORM(st.regs[0], st.regs[2], st.regs[3], st.regs[4])
+    if target == "mako_block_exec_normal_legacy":
+        rc = _UF_BLK_NORM_LEG(
+            st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[4], st.regs[7],
+        )
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
@@ -1230,28 +1312,22 @@ def _call_exec_normal(st: SymState, target: str, obs) -> None:
 
 
 def _post_exec_normal(e: SymState, r: SymState) -> z3.BoolRef:
-    db, hdr, out, cfg, raw_sl, tx_idx = (
-        e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4], e.regs[5],
+    db, hdr, out, cfg, raw_sl, tx_idx, scr = (
+        e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4], e.regs[5], e.regs[6],
     )
     tx_ptr = e.sp - bv64(608) + bv64(224)
     rptr = load_le(e.mem, raw_sl, 8)
     rlen = load_le(e.mem, raw_sl + bv64(8), 8)
-    upg = load_le(e.mem, cfg + bv64(BCFG_UPG_ID), 8)
+    arena = load_le(e.mem, cfg + bv64(BCFG_EVM_ARENA), 8)
     r1 = _UF_TX_DEC(tx_ptr, rptr, rlen)
     r2 = _UF_CHECK_PRE(hdr, out, tx_ptr, rlen)
     r3 = _UF_RESOLVE(tx_ptr + bv64(TX_FROM), tx_ptr, tx_idx, cfg)
-    r4 = _UF_CHECK_NG(db, tx_ptr, upg)
-    r5 = _UF_APPLY_FEES(db, hdr, _BN_GAS_USED, _BN_ACC_NONCE)
-    r6 = _UF_ACCT_NORM(out, _BN_TX_TYPE, _BN_GAS_USED, _BN_EFF_TIP)
-    after5 = z3.If(
-        _is_neg(r5), r5,
-        z3.If(r5 != bv64(0), bv64(MAKO_ERR_UNDERFLOW), r6),
-    )
+    r_evm = _UF_BLK_NORM_EVM(db, hdr, out, cfg, raw_sl, scr)
+    r_leg = _UF_BLK_NORM_LEG(db, hdr, out, cfg, raw_sl, scr)
+    r_run = z3.If(arena != bv64(0), r_evm, r_leg)
     exp = z3.If(
         r1 != bv64(0), r1,
-        z3.If(r2 != bv64(0), r2,
-              z3.If(r3 != bv64(0), r3,
-                    z3.If(r4 != bv64(0), r4, after5))),
+        z3.If(r2 != bv64(0), r2, z3.If(r3 != bv64(0), r3, r_run)),
     )
     return r.regs[0] == exp
 

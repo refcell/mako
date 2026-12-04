@@ -106,6 +106,7 @@ PATTR_FLAGS = 88
 PATTR_BEACON_ROOT = 160
 PATTR_WITHDRAWALS_ROOT = 192
 PATTR_L1_FEE_PARAMS = 224
+PATTR_EVM_ARENA = 248
 
 # Uninterpreted compositional summaries for verified cross-module helpers.
 _BV64 = z3.BitVecSort(64)
@@ -1218,6 +1219,9 @@ _DEC_TX_TYPE = z3.BitVec("pl_dec_tx_type", 64)
 _DEC_TX_GL = z3.BitVec("pl_dec_tx_gl", 64)
 _DEP_GAS_OUT = z3.BitVec("pl_dep_gas_out", 64)
 _DEP_NONCE_OUT = z3.BitVec("pl_dep_nonce_out", 64)
+_UF_PAY_DEP_EVM = z3.Function(
+    "pl_pay_dep_evm", _BV64, _BV64, _BV64, _BV64, _BV64, _BV64,
+)
 
 
 def _setup_exec_deposit(st: SymState) -> None:
@@ -1245,6 +1249,13 @@ def _call_exec_deposit(st: SymState, target: str, obs) -> None:
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
+    if target == "mako_payload_exec_deposit_evm":
+        rc = _UF_PAY_DEP_EVM(
+            st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[6],
+        )
+        clobber_caller_saved(st, target)
+        st.regs[0] = rc
+        return
     if target == "mako_payload_run_deposit_state":
         rc = _UF_RUN_DEP(st.regs[0], st.regs[1], st.regs[2])
         st.mem = st.mem.store(st.regs[3], _DEP_GAS_OUT, 8)
@@ -1262,7 +1273,7 @@ def _call_exec_deposit(st: SymState, target: str, obs) -> None:
 
 def _post_exec_deposit(e: SymState, r: SymState) -> z3.BoolRef:
     db, hdr, out, attrs = e.regs[0], e.regs[1], e.regs[2], e.regs[3]
-    raw_tx, raw_len = e.regs[4], e.regs[5]
+    raw_tx, raw_len, scr = e.regs[4], e.regs[5], e.regs[6]
     tx_stack = e.stack_top - bv64(496) + bv64(112)
     rc_dec = _UF_TX_DEC(tx_stack, raw_tx, raw_len)
     hdr_gl = load_le(e.mem.base, hdr + bv64(HDR_GAS_LIMIT), 8)
@@ -1270,6 +1281,9 @@ def _post_exec_deposit(e: SymState, r: SymState) -> z3.BoolRef:
     cum_bytes = load_le(e.mem.base, out + bv64(88), 8)
     dep_inc = load_le(e.mem.base, out + bv64(64), 8)
     upg = load_le(e.mem.base, attrs + bv64(PATTR_UPG_ID), 8)
+    arena = load_le(e.mem.base, attrs + bv64(PATTR_EVM_ARENA), 8)
+    rc_evm = _UF_PAY_DEP_EVM(db, hdr, out, attrs, scr)
+    use_leg = z3.Or(arena == bv64(0), rc_evm == bv64(1))
     rc_run = _UF_RUN_DEP(db, tx_stack, upg)
     rc_emit = _UF_EMIT_DEP(out, rc_run, _DEP_NONCE_OUT)
     oog = z3.Or(z3.ULT(hdr_gl, cum_gas), z3.UGT(_DEC_TX_GL, hdr_gl - cum_gas))
@@ -1279,17 +1293,15 @@ def _post_exec_deposit(e: SymState, r: SymState) -> z3.BoolRef:
         load_le(r.mem, out + bv64(88), 8) == cum_bytes + raw_len,
         load_le(r.mem, out + bv64(64), 8) == dep_inc + bv64(1),
     )
+    leg_res = z3.If(_is_neg(rc_run), r.regs[0] == rc_run, ok_res)
+    exec_res = z3.If(use_leg, leg_res, r.regs[0] == rc_evm)
     return z3.If(
         rc_dec != bv64(0),
         r.regs[0] == rc_dec,
         z3.If(
             _DEC_TX_TYPE != bv64(TX_TYPE_DEPOSIT),
             r.regs[0] == bv64(MAKO_ERR_INVALID),
-            z3.If(
-                oog,
-                r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS),
-                z3.If(_is_neg(rc_run), r.regs[0] == rc_run, ok_res),
-            ),
+            z3.If(oog, r.regs[0] == bv64(MAKO_ERR_OUT_OF_GAS), exec_res),
         ),
     )
 
@@ -1907,6 +1919,9 @@ _EPT_RAW_SL = z3.BitVec("pl_ept_raw_sl", 64)
 _EPT_NONCE = z3.BitVec("pl_ept_nonce", 64)
 _EPT_GAS = z3.BitVec("pl_ept_gas", 64)
 _EPT_TX_TYPE = z3.BitVec("pl_ept_tx_type", 64)
+_UF_PAY_POOL_EVM = z3.Function(
+    "pl_pay_pool_evm", _BV64, _BV64, _BV64, _BV64, _BV64, _BV64, _BV64,
+)
 
 
 def _setup_exec_pool_tx(st: SymState) -> None:
@@ -1937,6 +1952,13 @@ def _call_exec_pool_tx(st: SymState, target: str, obs) -> None:
         clobber_caller_saved(st, target)
         st.regs[0] = rc
         return
+    if target == "mako_payload_exec_pool_evm":
+        rc = _UF_PAY_POOL_EVM(
+            st.regs[0], st.regs[1], st.regs[2], st.regs[3], st.regs[5], st.regs[6],
+        )
+        clobber_caller_saved(st, target)
+        st.regs[0] = rc
+        return
     if target == "mako_payload_calc_fees":
         clobber_caller_saved(st, target)
         return
@@ -1954,14 +1976,20 @@ def _call_exec_pool_tx(st: SymState, target: str, obs) -> None:
 
 
 def _post_exec_pool_tx(e: SymState, r: SymState) -> z3.BoolRef:
-    db, hdr, out, attrs, ptx = e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4]
+    db, hdr, out, attrs, ptx, scr = (
+        e.regs[0], e.regs[1], e.regs[2], e.regs[3], e.regs[4], e.regs[5],
+    )
+    arena = load_le(e.mem, attrs + bv64(PATTR_EVM_ARENA), 8)
     r1 = _UF_PRECHECK(hdr, out, attrs, ptx)
     r2 = _UF_PREPARE(db, attrs, ptx, _EPT_RAW_SL)
+    r_evm = _UF_PAY_POOL_EVM(db, hdr, out, attrs, _EPT_RAW_SL, scr)
     r3 = _UF_APPLY_FEES(db, ptx, _EPT_GAS, _EPT_NONCE)
     r4 = _UF_ACCT_POOL(out, _EPT_TX_TYPE, _EPT_GAS, _EPT_EFF_TIP)
+    r_leg = z3.If(r3 != bv64(0), r3, r4)
+    r_run = z3.If(arena != bv64(0), r_evm, r_leg)
     return r.regs[0] == z3.If(
         r1 != bv64(0), r1,
-        z3.If(r2 != bv64(0), r2, z3.If(r3 != bv64(0), r3, r4)),
+        z3.If(r2 != bv64(0), r2, r_run),
     )
 
 

@@ -43,7 +43,7 @@
  *   +32: const MakoL1FeeParams *l1_fee_params (0 = zero L1/operator fees)
  *   +40: const u8 *senders (optional 32B-stride pre-recovered sender table, 0 = ECDSA)
  *   +48: u64 max_block_bytes (0 = unlimited)
- *   +56: u64 reserved
+ *   +56: const MakoBlockEvmArena *evm_arena (0 = EOA fast path, non-null = full EVM)
  */
 #define BCFG_UPG_ID              0
 #define BCFG_CHAIN_ID            8
@@ -53,6 +53,7 @@
 #define BCFG_SENDERS             40
 #define BCFG_MAX_BLOCK_BYTES     48
 #define BCFG_RESERVED            56
+#define BCFG_EVM_ARENA           56
 #define BCFG_SIZE                64
 
 /* MakoBlockOut: 528 bytes, 16-byte aligned — Block execution results & computed roots.

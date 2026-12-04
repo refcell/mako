@@ -47,7 +47,7 @@
  *   +192: B256 withdrawals_root (32B)
  *   +224: const MakoL1FeeParams *l1_fee_params
  *   +232: u64 chain_id               +240: u64 base_fee_mode (MAKO_BF_MODE_*)
- *   +248: u64 reserved
+ *   +248: const MakoBlockEvmArena *evm_arena (0 = EOA fast path, non-null = full EVM)
  */
 #define PATTR_TIMESTAMP          0
 #define PATTR_GAS_LIMIT          8
@@ -69,6 +69,7 @@
 #define PATTR_CHAIN_ID           232
 #define PATTR_BF_MODE            240
 #define PATTR_RESERVED           248
+#define PATTR_EVM_ARENA          248
 #define PATTR_SIZE               256
 
 /* MakoPayloadOut: 160 bytes, 16-byte aligned — Built block payload outputs & metrics.

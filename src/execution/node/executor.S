@@ -580,6 +580,19 @@ FN_BEGIN mako_block_exec_deposit
     ldr     x11, [sp, #(96 + TX_GAS_LIMIT)]
     cmp     x11, x9
     b.hi    .Lbed_oog
+    ldr     x9, [x22, #BCFG_EVM_ARENA]
+    cbz     x9, .Lbed_legacy
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x22
+    add     x4, sp, #96
+    mov     x5, x23
+    mov     x6, x24
+    bl      SYM(mako_block_exec_deposit_evm)
+    cmp     x0, #1
+    b.ne    .Lbed_ret
+.Lbed_legacy:
     mov     x0, x19
     add     x1, sp, #96
     ldr     x2, [x22, #BCFG_UPG_ID]
@@ -800,6 +813,74 @@ FN_END mako_block_account_normal_tx
  *     const MakoBlockCfg *cfg, const Slice *raw_sl, u64 tx_idx, const MakoPayloadScratch *scr)
  *     -> MAKO_OK or err.
  * Decodes, recovers sender, validates nonce/gas/fees, settles state, and records receipt. */
+/* i64 mako_block_exec_normal_legacy(MakoStateDb *db, const MakoHeader *hdr, MakoBlockOut *out,
+ *     const MakoBlockCfg *cfg, const Slice *raw_sl, const MakoTx *tx, const u64 meta[2],
+ *     const MakoPayloadScratch *scr) -> MAKO_OK or err. meta = {eff_tip, tx_idx}. */
+FN_BEGIN mako_block_exec_normal_legacy
+    stp     x29, x30, [sp, #-208]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    /* [sp,#80..#95]: {acc_nonce, gas_used}, [sp,#96..#127]: fees[4], [sp,#144..#207]: ptx(64B) */
+    mov     x19, x0                 /* db */
+    mov     x20, x1                 /* hdr */
+    mov     x21, x2                 /* out */
+    mov     x22, x3                 /* cfg */
+    mov     x23, x4                 /* raw_sl */
+    mov     x24, x5                 /* tx */
+    mov     x25, x6                 /* meta = {eff_tip, tx_idx} */
+    mov     x26, x7                 /* scr */
+    add     x0, sp, #144
+    mov     x1, x24
+    add     x2, x24, #TX_FROM
+    ldr     x3, [x25, #8]           /* tx_idx */
+    bl      SYM(mako_block_build_ptx)
+    mov     x0, x19
+    mov     x1, x24
+    ldr     x2, [x22, #BCFG_UPG_ID]
+    add     x3, sp, #80
+    bl      SYM(mako_block_check_nonce_gas)
+    cbnz    x0, .Lbenl_ret
+    ldp     x0, x1, [x23, #SLICE_PTR]
+    ldr     x2, [x24, #TX_GAS_LIMIT]
+    ldr     x3, [sp, #88]           /* gas_used */
+    mov     x4, x22
+    mov     x5, x26
+    add     x6, sp, #96
+    bl      SYM(mako_block_calc_fees)
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x24
+    add     x3, sp, #144
+    ldr     x4, [sp, #88]           /* gas_used */
+    add     x5, sp, #96
+    ldr     x6, [sp, #80]           /* acc_nonce */
+    bl      SYM(mako_payload_apply_pool_fees)
+    tbnz    x0, #63, .Lbenl_ret
+    cbnz    x0, .Lbenl_underflow
+    mov     x0, x21
+    mov     x1, x20
+    ldr     x2, [x24, #TX_TYPE]
+    ldr     x3, [sp, #88]
+    ldr     x4, [x25, #0]           /* eff_tip */
+    add     x5, sp, #96
+    ldr     x6, [x23, #SLICE_LEN]
+    mov     x7, x26
+    bl      SYM(mako_block_account_normal_tx)
+    b       .Lbenl_ret
+.Lbenl_underflow:
+    mov     x0, #MAKO_ERR_UNDERFLOW
+.Lbenl_ret:
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #208
+    ret
+FN_END mako_block_exec_normal_legacy
+
 FN_BEGIN mako_block_exec_normal_tx
     sub     sp, sp, #608
     stp     x29, x30, [sp, #0]
@@ -836,46 +917,28 @@ FN_BEGIN mako_block_exec_normal_tx
     mov     x4, x25
     bl      SYM(mako_block_resolve_sender)
     cbnz    x0, .Lbent_ret
-    add     x0, sp, #144
-    add     x1, sp, #224
-    add     x2, sp, #(224 + TX_FROM)
-    mov     x3, x24
-    bl      SYM(mako_block_build_ptx)
-    mov     x0, x19
-    add     x1, sp, #224
-    ldr     x2, [x22, #BCFG_UPG_ID]
-    add     x3, sp, #80
-    bl      SYM(mako_block_check_nonce_gas)
-    cbnz    x0, .Lbent_ret
-    ldp     x0, x1, [x23, #SLICE_PTR]
-    ldr     x2, [sp, #(224 + TX_GAS_LIMIT)]
-    ldr     x3, [sp, #88]           /* gas_used */
-    mov     x4, x22
-    mov     x5, x25
-    add     x6, sp, #96
-    bl      SYM(mako_block_calc_fees)
+    ldr     x9, [x22, #BCFG_EVM_ARENA]
+    cbz     x9, .Lbent_legacy
     mov     x0, x19
     mov     x1, x20
-    add     x2, sp, #224
-    add     x3, sp, #144
-    ldr     x4, [sp, #88]           /* gas_used */
-    add     x5, sp, #96
-    ldr     x6, [sp, #80]           /* acc_nonce */
-    bl      SYM(mako_payload_apply_pool_fees)
-    tbnz    x0, #63, .Lbent_ret
-    cbnz    x0, .Lbent_underflow    /* PAYLOAD_TX_SKIP_BAL (>0) -> fatal block failure */
-    mov     x0, x21
-    mov     x1, x20
-    ldr     x2, [sp, #(224 + TX_TYPE)]
-    ldr     x3, [sp, #88]
-    ldr     x4, [sp, #128]          /* eff_tip */
-    add     x5, sp, #96
-    ldr     x6, [x23, #SLICE_LEN]
-    mov     x7, x25
-    bl      SYM(mako_block_account_normal_tx)
+    mov     x2, x21
+    mov     x3, x22
+    mov     x4, x23
+    add     x5, sp, #224
+    mov     x6, x25
+    bl      SYM(mako_block_exec_normal_evm)
     b       .Lbent_ret
-.Lbent_underflow:
-    mov     x0, #MAKO_ERR_UNDERFLOW
+.Lbent_legacy:
+    str     x24, [sp, #136]
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x22
+    mov     x4, x23
+    add     x5, sp, #224
+    add     x6, sp, #128
+    mov     x7, x25
+    bl      SYM(mako_block_exec_normal_legacy)
 .Lbent_ret:
     ldp     x25, x26, [sp, #64]
     ldp     x23, x24, [sp, #48]
