@@ -521,9 +521,10 @@ def _has_quantifier(expr: z3.ExprRef) -> bool:
 
 
 def _logic_for(exprs: List[z3.BoolRef]) -> str:
-    """Select the tightest Z3 logic covering quantifiers, arrays, and IEEE-754 floats."""
+    """Select the tightest SMT-LIB 2.6 logic covering quantifiers, arrays, UFs, and floats."""
     has_q = False
     has_arr = False
+    has_uf = False
     has_fp = False
     seen: set[int] = set()
     stack: List[z3.ExprRef] = list(exprs)
@@ -546,11 +547,16 @@ def _logic_for(exprs: List[z3.BoolRef]) -> str:
             has_fp = True
             if has_q:
                 break
+        if z3.is_app(cur) and cur.num_args() > 0:
+            if cur.decl().kind() == z3.Z3_OP_UNINTERPRETED:
+                has_uf = True
         stack.extend(cur.children())
     if has_q:
         return "AUFBVFP" if has_fp else "AUFBV"
     if has_arr:
         return "QF_AUFBVFP" if has_fp else "QF_AUFBV"
+    if has_uf:
+        return "QF_UFBVFP" if has_fp else "QF_UFBV"
     return "QF_BVFP" if has_fp else "QF_BV"
 
 
@@ -561,14 +567,14 @@ def _is_sat(conds: List[z3.BoolRef]) -> bool:
     if logic in ("QF_AUFBV", "AUFBV"):
         bv_only = [c for c in conds if not _has_array(c) and not _has_quantifier(c)]
         if bv_only and len(bv_only) < len(conds):
-            s0 = z3.SolverFor("QF_BV")
+            s0 = z3.SolverFor(_logic_for(bv_only))
             if any(_has_nonlinear(c) for c in bv_only):
                 s0.set("timeout", 250)
             s0.add(*bv_only)
             if s0.check() == z3.unsat:
                 return False
     s = z3.SolverFor(logic)
-    if logic == "AUFBV":
+    if logic in ("AUFBV", "AUFBVFP"):
         s.set("expand_select_store", True)
     if logic == "QF_AUFBV" or any(_has_nonlinear(c) for c in conds):
         s.set("timeout", 500)
@@ -1584,7 +1590,7 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
         return False
     # 2b. Cone-of-influence hypothesis slicing for pure QF_BV goals under many hypotheses.
     if (
-        logic in ("QF_BV", "QF_AUFBV")
+        logic in ("QF_BV", "QF_UFBV", "QF_AUFBV")
         and len(hyps) >= 8
         and not _has_array(goal)
         and not _has_nonlinear(goal)
@@ -1605,19 +1611,19 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
                 elif hv & g_vars:
                     hop_h.append(h)
             if sub_h and len(sub_h) < len(hyps):
-                s = z3.SolverFor("QF_BV")
+                s = z3.SolverFor(_logic_for(sub_h + [goal]))
                 s.set("timeout", 25)
                 s.add(*sub_h, z3.Not(goal))
                 if s.check() == z3.unsat:
                     return True
             if hop_h and len(hop_h) < len(hyps) and len(hop_h) != len(sub_h):
-                s = z3.SolverFor("QF_BV")
+                s = z3.SolverFor(_logic_for(hop_h + [goal]))
                 s.set("timeout", 25)
                 s.add(*hop_h, z3.Not(goal))
                 if s.check() == z3.unsat:
                     return True
     # 2c. Fast exact mod-2^w QF_LIA / QF_UFLIA abstraction (pointer/interval/const-div).
-    if logic in ("QF_BV", "QF_AUFBV") and _try_qflia_unsat(prop, timeout_ms=40):
+    if logic in ("QF_BV", "QF_UFBV", "QF_AUFBV") and _try_qflia_unsat(prop, timeout_ms=40):
         return True
     # 3. Drop nonlinear mul/div/rem hypotheses for a linear goal (entailment monotonicity).
     if not _has_nonlinear(goal):
@@ -1634,7 +1640,7 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
         if not _has_array(goal):
             bv_hyps = [h for h in hyps if not _has_array(h)]
             if len(bv_hyps) < len(hyps):
-                s = z3.SolverFor("QF_BV")
+                s = z3.SolverFor(_logic_for(bv_hyps + [goal]))
                 s.set("timeout", 250)
                 s.add(*bv_hyps, z3.Not(goal))
                 if s.check() == z3.unsat:
@@ -1643,7 +1649,7 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
             bv_disjs = [d for d in goal.children() if not _has_array(d)]
             if bv_disjs:
                 bv_hyps = [h for h in hyps if not _has_array(h)]
-                s = z3.SolverFor("QF_BV")
+                s = z3.SolverFor(_logic_for(bv_hyps + bv_disjs))
                 s.set("timeout", 100)
                 s.add(*bv_hyps, z3.Not(z3.Or(*bv_disjs)))
                 if s.check() == z3.unsat:
@@ -1651,8 +1657,9 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
     # 5. Normalized-index Select abstraction into pure QF_BV (over-approximation).
     if logic == "QF_AUFBV":
         abs_p = _abstract_selects_norm(prop)
-        if _logic_for([abs_p]) == "QF_BV":
-            s = z3.SolverFor("QF_BV")
+        abs_logic = _logic_for([abs_p])
+        if abs_logic in ("QF_BV", "QF_UFBV"):
+            s = z3.SolverFor(abs_logic)
             wide_ro = (
                 not z3.is_and(goal)
                 and not _has_store(prop)
@@ -1670,14 +1677,14 @@ def _try_monotone_fastpath(prop: z3.BoolRef, logic: str) -> bool:
             if _try_qflia_unsat(exp_p, timeout_ms=60):
                 return True
     # 5c. Wide (>=128-bit) linear QF_LIA/QF_UFLIA abstraction (multi-limb field/u256 arithmetic).
-    if logic in ("QF_BV", "QF_AUFBV") and _max_bv_width(prop) >= 65:
+    if logic in ("QF_BV", "QF_UFBV", "QF_AUFBV") and _max_bv_width(prop) >= 65:
         cand_w: Optional[z3.ExprRef] = (
             _expand_select_store(prop, limit=4096) if _has_store(goal) else prop
         )
         if cand_w is not None and _try_qflia_unsat(cand_w, timeout_ms=400, wide=True):
             return True
     # 6. Sound exact mod-2^w QF_NIA abstraction for nonlinear symbolic multiplication/division.
-    if logic in ("QF_BV", "QF_AUFBV") and _has_nonlinear(prop):
+    if logic in ("QF_BV", "QF_UFBV", "QF_AUFBV") and _has_nonlinear(prop):
         cand_n: Optional[z3.ExprRef] = (
             _expand_select_store(prop, limit=4096) if _has_store(goal) else prop
         )
@@ -1704,11 +1711,14 @@ def _split_quantified_goal(prop: z3.BoolRef) -> List[z3.BoolRef]:
 def _prove_atom(
     name: str, prop: z3.BoolRef, emit_dir: Optional[Path], fn_name: str, idx: int
 ) -> None:
+    if emit_dir is not None:
+        from smt2_cert import lower_portable_smt2
+        prop = lower_portable_smt2(prop)
     logic = _logic_for([prop])
     if emit_dir is None and _try_monotone_fastpath(prop, logic):
         return
     s = z3.SolverFor(logic)
-    if logic == "AUFBV":
+    if logic in ("AUFBV", "AUFBVFP"):
         s.set("expand_select_store", True)
     s.add(z3.Not(prop))
     if emit_dir is not None:
@@ -1791,26 +1801,27 @@ def _prove_obligation(
 
 def check_smt2_file(path: Path) -> Tuple[str, str]:
     """Independently re-verify one SMT-LIB2 certificate with Z3 proof-object construction."""
-    txt = path.read_text()
-    logic = "QF_AUFBV"
-    for cand in ("AUFBVFP", "QF_AUFBVFP", "QF_BVFP", "AUFBV", "QF_BV", "QF_AUFBV"):
-        if f"(set-logic {cand})" in txt:
-            logic = cand
-            break
+    from smt2_cert import audit_smt2_script, verify_z3_proof_object
+
+    raw = path.read_bytes()
+    logic, err, _ = audit_smt2_script(path.name, raw)
+    if err is not None:
+        raise AssertionError(err)
+    assert logic is not None
+    txt = raw.decode("utf-8")
     ctx = z3.Context("proof", True)
     s = z3.SolverFor(logic, ctx=ctx)
-    if logic == "AUFBV":
+    if logic in ("AUFBV", "AUFBVFP"):
         s.set("expand_select_store", True)
     s.from_string(txt)
-    if len(s.assertions()) == 0:
+    asserts = s.assertions()
+    if len(asserts) == 0:
         raise AssertionError(f"[{path.name}] SMT2 certificate has zero assertions")
     res = s.check()
     if res != z3.unsat:
         raise AssertionError(f"[{path.name}] SMT2 certificate FAILED ({res})")
-    prf = s.proof()
-    if prf is None or not prf.children() or not z3.is_false(prf.children()[-1]):
-        raise AssertionError(f"[{path.name}] Z3 proof certificate did not derive false")
-    return path.name, prf.decl().name()
+    rule = verify_z3_proof_object(path.name, s.proof(), asserts)
+    return path.name, rule
 
 
 def _verify_elf_svc_wrapper(func: FuncImage, spec: ProofSpec) -> int:
@@ -1874,6 +1885,13 @@ def _verify_os_shim(func: FuncImage, spec: ProofSpec) -> int:
         elif insn.op == "SVC":
             saw_svc = True
         elif insn.op in ("MOVZ", "MOVN", "MOVK", "RET") or (insn.op == "BRK" and saw_svc):
+            continue
+        elif (
+            insn.op == "ORR_REG"
+            and insn.rn == 31
+            and insn.shift_amt == 0
+            and insn.rd in range(0, 9)
+        ):
             continue
         else:
             raise AssertionError(

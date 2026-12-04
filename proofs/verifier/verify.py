@@ -462,6 +462,9 @@ def main() -> int:
         "--check-smt2", action="store_true", help="Re-verify emitted .smt2 proof certificates"
     )
     ap.add_argument(
+        "--audit-smt2", action="store_true", help="Audit emitted .smt2 hygiene & portability"
+    )
+    ap.add_argument(
         "--smt2-dir", default="", help="Directory for --emit-smt2 / --check-smt2 files"
     )
     ap.add_argument(
@@ -548,6 +551,19 @@ def main() -> int:
     smt2_dir = Path(args.smt2_dir) if args.smt2_dir else SMT2_DIR
     if args.check_smt2 and not args.emit_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)
+    if args.audit_smt2 and not args.emit_smt2:
+        from smt2_cert import audit_cert_dir
+
+        rep = audit_cert_dir(smt2_dir, args.filter)
+        if rep["errors"]:
+            print(f"verify: AUDIT-SMT2 FAIL — {rep['errors'][0]}", file=sys.stderr)
+            return 1
+        print(
+            f"verify: AUDIT-SMT2 OK — {rep['total_files']} certs ({rep['total_bytes']} B, "
+            f"pure_smtlib26={rep['pure_smtlib26_files']}/{rep['total_files']}, "
+            f"logics={rep['logics']}, extensions={rep['extensions']})"
+        )
+        return 0
     if args.check_archive:
         from smt2_cert import verify_cert_archive
 
@@ -594,6 +610,9 @@ def main() -> int:
     if emit_dir is not None and emit_dir.exists():
         for old_smt in emit_dir.glob("*.smt2"):
             old_smt.unlink()
+        old_manifest = emit_dir / "manifest.json"
+        if old_manifest.exists():
+            old_manifest.unlink()
     use_cache = (not args.no_cache) and (emit_dir is None)
     cache_entries = _load_cache(CACHE_PATH)
     file_memo: Dict[Path, str] = {}
@@ -758,6 +777,18 @@ def main() -> int:
         print(
             f"verify: PACK-SMT2 — {args.pack_smt2} ({n_packed} certs, "
             f"bundle={b_sha[:16]}..., archive_sha256={arc_sha[:16]}...)"
+        )
+    if args.audit_smt2:
+        from smt2_cert import audit_cert_dir
+
+        rep = audit_cert_dir(smt2_dir, args.filter)
+        if rep["errors"]:
+            print(f"verify: AUDIT-SMT2 FAIL — {rep['errors'][0]}", file=sys.stderr)
+            return 1
+        print(
+            f"verify: AUDIT-SMT2 OK — {rep['total_files']} certs ({rep['total_bytes']} B, "
+            f"pure_smtlib26={rep['pure_smtlib26_files']}/{rep['total_files']}, "
+            f"logics={rep['logics']}, extensions={rep['extensions']})"
         )
     if args.check_smt2:
         return _check_smt2_dir(smt2_dir, args.filter, args.jobs, args.verbose)

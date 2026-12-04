@@ -88,12 +88,19 @@ over its assembled 32-bit AArch64 machine instruction words. Zero unproven funct
      quantifiers automatically select `AUFBV` with `expand_select_store` and conjunct splitting.
 5. **100% Coverage Gate (`proofs/verifier/verify.py`):**
    Fails if ANY compiled global text symbol lacks a spec, or if any spec has no matching
-   compiled symbol. Passing `--emit-smt2` exports standalone standard SMT-LIB2 obligations
-   into `.cache/verify/smt2/` with a tamper-evident v2 SHA-256 Merkle `manifest.json` (`smt2_cert.py`)
-   binding every certificate, symbol digest, and Z3 version (`bundle_sha256`). `--pack-smt2 <file.tar.gz>`
-   packs a bit-reproducible archive, and `--check-smt2` / `--check-archive <file.tar.gz>` verify
-   manifest integrity, hygiene (rejecting `(assert false)` shortcuts), and independently re-check
-   every `.smt2` certificate in isolated `z3.Context("proof", True)` workers deriving `false`.
+   compiled symbol. Passing `--emit-smt2` lowers non-portable Z3 rotate ops into pure SMT-LIB 2.6
+   `QF_BV` (`smt2_cert.lower_portable_smt2`), selects the tightest SMT-LIB 2.6 logic (`QF_BV`,
+   `QF_UFBV`, `QF_AUFBV`, `AUFBV`, `QF_BVFP`, `QF_UFBVFP`, `QF_AUFBVFP`, `AUFBVFP`), and exports
+   standalone obligations into `.cache/verify/smt2/` with a tamper-evident v2 SHA-256 Merkle
+   `manifest.json` (`smt2_cert.py`) binding every certificate, logic, symbol digest, and Z3 version
+   (`bundle_sha256`). `--pack-smt2 <file.tar.gz>` packs a bit-reproducible archive, `--audit-smt2`
+   runs the comment/string-aware SMT-LIB 2.6 S-expression hygiene & solver-portability auditor, and
+   `--check-smt2` / `--check-archive <file.tar.gz>` enforce fail-closed manifest/version/archive
+   integrity (rejecting missing manifests, version downgrades, duplicate tar entries, forbidden
+   meta-commands, and vacuous `(assert false)` / `(assert (not true))` shortcuts) and independently
+   re-check every `.smt2` certificate in isolated `z3.Context("proof", True)` workers while auditing
+   the Z3 proof DAG (`verify_z3_proof_object`) to confirm `false` is derived solely from the script's
+   non-trivial assertions with zero `PR_UNDEF` steps.
    Verification runs in parallel across CPU cores (`ProcessPoolExecutor` with an automatic
    stdio pipe-worker fallback for restricted sandboxes) using Longest-Processing-Time (LPT)
    scheduling and a sound SHA-256 incremental proof cache (`.cache/verify/cache.json`) keyed
@@ -132,7 +139,7 @@ across randomized + boundary inputs covering 100% of executable decoded opcodes 
 GPRs, NZCV flags, memory, jump-table `BR`, rodata, NEON, structure LD2-4/ST2-4/LD1R-4R, Crypto, LSE,
 LL/SC, CASP/LDXP/STXP, v8.5 flag-ops, PAC/BTI, scalar & SIMD FP16/32/64, directed FCVT/FRINT32/64,
 scalar-SIMD, fixed-point `#fbits`, and `FJCVTZS`).
-`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 72 fail-closed checks
+`proofs/verifier/test_soundness.py` (invoked by `just verify-selftest`) runs 77 fail-closed checks
 verifying that memory OOB, rodata writes, stack overflow, callee-saved GPR/SIMD clobbers, misaligned
 `SP` at `BL`, reachable `BRK`, broken loop base/step/variant, frame leaks, circular `@contract`s,
 OOB `BR` CFI, unmodeled words, invalid objects, tampered/shortcut `.smt2` certificates & archives,

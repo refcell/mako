@@ -689,16 +689,22 @@ def _test_smt2_certificates(td: Path, u256_funcs: dict) -> int:
     except AssertionError:
         sat_rejected = True
     assert sat_rejected, "SAT .smt2 certificate was NOT rejected!"
-    # Fail-closed: empty certificate with zero assertions must be rejected!
-    bad_empty = smt_dir / "bad_empty.smt2"
-    bad_empty.write_text("(set-logic QF_AUFBV)\n(check-sat)\n")
-    empty_rejected = False
-    try:
-        check_smt2_file(bad_empty)
-    except AssertionError:
-        empty_rejected = True
-    assert empty_rejected, "empty .smt2 certificate was NOT rejected!"
-    return len(certs) + 2
+    # Fail-closed: empty, (assert (not true)), and (push) certs must be rejected!
+    extra_bad = [
+        ("bad_empty.smt2", "(set-logic QF_AUFBV)\n(check-sat)\n"),
+        ("bad_not_true.smt2", "(set-logic QF_BV)\n(assert (not true))\n(check-sat)\n"),
+        ("bad_push.smt2", "(set-logic QF_BV)\n(push 1)\n(assert false)\n(check-sat)\n"),
+    ]
+    for bname, btxt in extra_bad:
+        bpath = smt_dir / bname
+        bpath.write_text(btxt)
+        rejected = False
+        try:
+            check_smt2_file(bpath)
+        except AssertionError:
+            rejected = True
+        assert rejected, f"malformed cert {bname} was NOT rejected!"
+    return len(certs) + 1 + len(extra_bad)
 
 
 _ITEM7_FRAME_ASM = r"""

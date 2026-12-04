@@ -1643,6 +1643,232 @@ def run_soundness_suite(td: Path | None = None) -> int:
         raise AssertionError("snd72: invalid sp-8 alignment goal must fail closed")
     n += 1
 
+    # 73. lower_portable_smt2: bit-exact Z3 equivalence for constant & symbolic RotateRight/Left
+    #     (incl. inside ForAll) and pure SMT-LIB 2.6 emission on real ROR assembly.
+    from smt2_cert import (
+        audit_cert_dir, audit_smt2_script, extract_cert_archive, lower_portable_smt2,
+    )
+
+    for bw in (8, 32, 64):
+        vx = z3.BitVec(f"snd73_x_{bw}", bw)
+        vs = z3.BitVec(f"snd73_s_{bw}", bw)
+        for expr_orig in (
+            z3.RotateRight(vx, 3),
+            z3.RotateLeft(vx, 5),
+            z3.RotateRight(vx, 0),
+            z3.RotateRight(vx, vs),
+            z3.RotateLeft(vx, vs),
+        ):
+            expr_low = lower_portable_smt2(expr_orig)
+            s73 = z3.SolverFor("QF_BV")
+            s73.add(expr_orig != expr_low)
+            assert s73.check() == z3.unsat, f"snd73: non-equivalent rotate lowering ({bw}b)"
+            s73_emit = z3.SolverFor("QF_BV")
+            s73_emit.add(z3.Not((expr_low ^ expr_low) == z3.BitVecVal(0, bw)))
+            smt_out = f"(set-logic QF_BV)\n{s73_emit.to_smt2().strip()}\n"
+            _, err73, _ = audit_smt2_script("rot.smt2", smt_out.encode("utf-8"))
+            assert err73 is None, f"snd73: lowered rotate failed SMT-LIB2 audit: {err73}"
+    # Quantified RotateRight inside ForAll lowers without breaking bound variables.
+    qv73 = z3.BitVec("snd73_qv", 32)
+    q_orig = z3.ForAll([qv73], z3.RotateRight(z3.RotateRight(qv73, 7), 25) == qv73)
+    q_low = lower_portable_smt2(q_orig)
+    sq73 = z3.SolverFor("AUFBV")
+    sq73.add(z3.Not(q_low))
+    assert sq73.check() == z3.unsat, "snd73: quantified RotateRight lowering must prove"
+    # Real compiled ROR function emits 100% parseable, proof-object-verified SMT-LIB 2.6 certs.
+    ror_s = td / "snd73_ror.S"
+    ror_o = td / "snd73_ror.o"
+    ror_s.write_text(
+        '#include "mako/abi.inc"\n'
+        "FN_BEGIN snd73_ror_rt\n"
+        "    ror     x0, x0, #13\n"
+        "    ror     x0, x0, #51\n"
+        "    ret\n"
+        "FN_END snd73_ror_rt\n"
+    )
+    subprocess.run(
+        ["clang", "-arch", "arm64", "-I", str(REPO_ROOT / "include"),
+         "-c", str(ror_s), "-o", str(ror_o)],
+        check=True,
+    )
+    ror_dir = td / "snd73_certs"
+    n73 = verify_function(
+        load_object(ror_o)["snd73_ror_rt"],
+        ProofSpec(name="snd73_ror_rt", postcond=lambda e, r: r.regs[0] == e.regs[0]),
+        emit_dir=ror_dir,
+    )
+    assert n73 >= 2
+    for c73 in sorted(ror_dir.glob("*.smt2")):
+        lg73, err73, notes73 = audit_smt2_script(c73.name, c73.read_bytes())
+        assert err73 is None and lg73 == "QF_BV" and not notes73, f"snd73: {err73} {notes73}"
+        check_smt2_file(c73)
+    n += 1
+
+    # 74. _logic_for UF/FP logic selection (QF_UFBV, QF_UFBVFP, AUFBVFP) + proof-object checks.
+    uf74 = z3.Function("snd74_uf", z3.BitVecSort(64), z3.BitVecSort(64))
+    x74, y74 = z3.BitVecs("snd74_x snd74_y", 64)
+    fp74 = z3.FP("snd74_fp", z3.Float32())
+    assert spec_api._logic_for([uf74(x74) == x74]) == "QF_UFBV"
+    assert spec_api._logic_for([z3.And(uf74(x74) == x74, z3.fpIsZero(fp74))]) == "QF_UFBVFP"
+    uf_dir = td / "snd74_uf_certs"
+    n74 = verify_function(
+        load_object(ror_o)["snd73_ror_rt"],
+        ProofSpec(
+            name="snd74_uf_fn",
+            precond=lambda st: uf74(st.regs[0]) == st.regs[1],
+            postcond=lambda e, r: uf74(r.regs[0]) == e.regs[1],
+        ),
+        emit_dir=uf_dir,
+    )
+    assert n74 >= 2
+    uf_logics = set()
+    for c74 in sorted(uf_dir.glob("*.smt2")):
+        lg74, err74, _ = audit_smt2_script(c74.name, c74.read_bytes())
+        assert err74 is None, f"snd74: {err74}"
+        uf_logics.add(lg74)
+        check_smt2_file(c74)
+    assert "QF_UFBV" in uf_logics, f"snd74: expected QF_UFBV cert, got {uf_logics}"
+    # AUFBVFP certificate with Store+ForAll must pass check_smt2_file (expand_select_store).
+    aufbvfp_smt = td / "snd74_aufbvfp.smt2"
+    aufbvfp_smt.write_text(
+        "(set-logic AUFBVFP)\n"
+        "(declare-fun m () (Array (_ BitVec 64) (_ FloatingPoint 8 24)))\n"
+        "(declare-fun i () (_ BitVec 64))\n"
+        "(declare-fun j () (_ BitVec 64))\n"
+        "(declare-fun z () (_ FloatingPoint 8 24))\n"
+        "(assert (forall ((k (_ BitVec 64))) (fp.isZero (select m k))))\n"
+        "(assert (fp.isZero z))\n"
+        "(assert (not (fp.isZero (select (store m j z) i))))\n"
+        "(check-sat)\n"
+    )
+    check_smt2_file(aufbvfp_smt)
+    n += 1
+
+    # 75. Strict SMT-LIB 2.6 S-expression hygiene auditor rejects shortcuts & forbidden commands.
+    bad_scripts = [
+        ("not_true", "(set-logic QF_BV)\n(assert (not true))\n(check-sat)\n"),
+        ("eq_tf", "(set-logic QF_BV)\n(assert (= true false))\n(check-sat)\n"),
+        ("distinct_self", "(set-logic QF_BV)\n(declare-fun x () (_ BitVec 8))\n"
+         "(assert (distinct x x))\n(check-sat)\n"),
+        ("comment_checksat", "(set-logic QF_BV)\n(declare-fun x () (_ BitVec 8))\n"
+         "(assert (not (= x x)))\n; (check-sat)\n"),
+        ("push_cmd", "(set-logic QF_BV)\n(push 1)\n(declare-fun x () (_ BitVec 8))\n"
+         "(assert (not (= x x)))\n(check-sat)\n"),
+        ("reset_cmd", "(set-logic QF_BV)\n(reset)\n(check-sat)\n"),
+        ("set_option", "(set-logic QF_BV)\n(set-option :produce-proofs false)\n"
+         "(assert (not (= (_ bv0 8) (_ bv1 8))))\n(check-sat)\n"),
+        ("dup_checksat", "(set-logic QF_BV)\n(assert (= (_ bv0 8) (_ bv1 8)))\n"
+         "(check-sat)\n(check-sat)\n"),
+        ("bad_logic", "(set-logic ALL)\n(assert (= (_ bv0 8) (_ bv1 8)))\n(check-sat)\n"),
+        ("ext_rotr", "(set-logic QF_BV)\n(declare-fun x () (_ BitVec 64))\n"
+         "(assert (not (= (ext_rotate_right x (_ bv1 64)) x)))\n(check-sat)\n"),
+    ]
+    for tag, body in bad_scripts:
+        _, err75, _ = audit_smt2_script(f"{tag}.smt2", body.encode("utf-8"))
+        assert err75 is not None, f"snd75: hygiene failed to reject {tag}"
+        p75 = td / f"snd75_{tag}.smt2"
+        p75.write_text(body)
+        _expect_fail(f"snd75_check_{tag}", lambda p=p75: check_smt2_file(p))
+    n += 1
+
+    # 76. Fail-closed manifest & archive tamper rejection (missing manifest, version downgrade,
+    #     filtered bundle_sha256 tamper, duplicate tar members, manifest-less archive).
+    import gzip as _gzip
+    import io as _io
+    import json as _json
+    import tarfile as _tarfile
+
+    m76_dir = td / "snd76_certs"
+    n76 = verify_function(
+        load_object(ror_o)["snd73_ror_rt"],
+        ProofSpec(name="snd73_ror_rt", postcond=lambda e, r: r.regs[0] == e.regs[0]),
+        emit_dir=m76_dir,
+    )
+    build_cert_manifest(m76_dir, {"snd73_ror_rt": "a" * 64}, {"snd73_ror_rt": n76}, "5.4.1")
+    m76_path = m76_dir / "manifest.json"
+    orig_m76 = m76_path.read_text()
+    # Missing manifest.json must be rejected by default!
+    m76_path.unlink()
+    _, _, errs76 = verify_cert_manifest(m76_dir)
+    assert errs76, "snd76: missing manifest.json was NOT rejected"
+    # Downgraded manifest version must NOT silently skip SHA-256 verification!
+    bad_ver = _json.loads(orig_m76)
+    bad_ver["version"] = "mako-smt2-cert-v1"
+    m76_path.write_text(_json.dumps(bad_ver))
+    _, _, errs76 = verify_cert_manifest(m76_dir)
+    assert errs76, "snd76: downgraded manifest version was NOT rejected"
+    # Tampered bundle_sha256 must be rejected EVEN under a filter!
+    bad_bsha = _json.loads(orig_m76)
+    bad_bsha["bundle_sha256"] = "0" * 64
+    m76_path.write_text(_json.dumps(bad_bsha))
+    _, _, errs76 = verify_cert_manifest(m76_dir, safe_flt="snd73_ror_rt")
+    assert errs76, "snd76: tampered bundle_sha256 under filter was NOT rejected"
+    m76_path.write_text(orig_m76)
+    # Duplicate member in .tar.gz must be rejected by extract_cert_archive!
+    dup_arc = td / "snd76_dup.tar.gz"
+    tbuf = _io.BytesIO()
+    with _tarfile.open(fileobj=tbuf, mode="w") as tf:
+        for nm, data in [("manifest.json", orig_m76.encode()), ("manifest.json", b"{}")]:
+            ti = _tarfile.TarInfo(nm)
+            ti.size = len(data)
+            tf.addfile(ti, _io.BytesIO(data))
+    with _gzip.open(dup_arc, "wb") as gz:
+        gz.write(tbuf.getvalue())
+    (td / "snd76_out1").mkdir()
+    _expect_fail(
+        "snd76_dup_tar_member", lambda: extract_cert_archive(dup_arc, td / "snd76_out1")
+    )
+    # Manifest-less .tar.gz must be rejected by extract_cert_archive!
+    noman_arc = td / "snd76_noman.tar.gz"
+    first_c76 = sorted(m76_dir.glob("*.smt2"))[0]
+    tbuf2 = _io.BytesIO()
+    with _tarfile.open(fileobj=tbuf2, mode="w") as tf:
+        raw_c = first_c76.read_bytes()
+        ti = _tarfile.TarInfo(first_c76.name)
+        ti.size = len(raw_c)
+        tf.addfile(ti, _io.BytesIO(raw_c))
+    with _gzip.open(noman_arc, "wb") as gz:
+        gz.write(tbuf2.getvalue())
+    (td / "snd76_out2").mkdir()
+    _expect_fail(
+        "snd76_missing_manifest_arc", lambda: extract_cert_archive(noman_arc, td / "snd76_out2")
+    )
+    n += 1
+
+    # 77. Deterministic archive round-trip + audit_cert_dir across real mako functions spanning
+    #     QF_BV, QF_UFBV, QF_AUFBV, and AUFBV (incl. ROR + UF + quantified loop proofs).
+    import verify as _verify_mod
+
+    if not spec_api.get_registry():
+        _verify_mod._load_specs(REPO_ROOT / "proofs" / "specs")
+    real_funcs = _verify_mod._collect_functions()
+    real_specs = spec_api.get_registry()
+    rt_names = ["mako_bswap64", "mako_adler32", "mako_rlp_encode_u64"]
+    rt_dir = td / "snd77_rt"
+    rt_digs: dict[str, str] = {}
+    rt_obs: dict[str, int] = {}
+    for idx77, rname in enumerate(rt_names):
+        rt_obs[rname] = verify_function(real_funcs[rname], real_specs[rname], emit_dir=rt_dir)
+        rt_digs[rname] = f"{idx77:064x}"
+    build_cert_manifest(rt_dir, rt_digs, rt_obs, z3.get_version_string(), filtered=True)
+    audit77 = audit_cert_dir(rt_dir)
+    assert not audit77["errors"], f"snd77: audit errors: {audit77['errors']}"
+    assert audit77["pure_smtlib26_files"] == audit77["total_files"], (
+        f"snd77: expected 100% pure SMT-LIB 2.6, got {audit77}"
+    )
+    assert {"QF_BV", "QF_UFBV", "QF_AUFBV"} <= set(audit77["logics"].keys()), (
+        f"snd77: expected QF_BV/QF_UFBV/QF_AUFBV logics, got {audit77['logics']}"
+    )
+    rt_arc1 = td / "snd77_1.tar.gz"
+    rt_arc2 = td / "snd77_2.tar.gz"
+    c1, rb1, rs1 = pack_cert_archive(rt_dir, rt_arc1)
+    c2, rb2, rs2 = pack_cert_archive(rt_dir, rt_arc2)
+    assert c1 == c2 == sum(rt_obs.values()) and rb1 == rb2 and rs1 == rs2, (
+        "snd77: real-function certificate archive not bit-for-bit reproducible"
+    )
+    assert verify_cert_archive(rt_arc1, _check_smt2_dir, "", 1, False) == 0
+    n += 1
+
     return n
 
 
