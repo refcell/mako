@@ -1602,6 +1602,464 @@ def _run_phase6_fault_proof_vectors(lib: ctypes.CDLL) -> int:
         raise AssertionError("wrpc_parse_job_status accepted out-of-range status=5")
     return checked + 2
 
+def _run_phase7_fault_proof_vectors(lib: ctypes.CDLL) -> int:
+    """Phase 7: Nitro COSE/CRL, ProverService, RpcCache, Collector, L2Provider & ProofAdapter."""
+    checked = 0
+    # 1. RFC 8949 CBOR + RFC 8152/9052 Nitro COSE_Sign1 + AWS Nitro CRL & SignerReconciler.
+    cbh = (ctypes.c_uint8 * 32)()
+    cbor_cases = (
+        (b"\x17", 0, 23, 1, 0),
+        (b"\x18\xff", 0, 255, 2, 0),
+        (b"\x59\x01\x02", 2, 0x0102, 3, 0),
+        (b"\x5f", 2, 0, 1, 1),
+    )
+    for raw, exp_maj, exp_val, exp_hl, exp_ind in cbor_cases:
+        rb = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        rc = lib.mako_cbor_read_head(rb, len(raw), 0, cbh)
+        got = struct.unpack_from("<QQQQ", bytes(cbh), 0)
+        if rc != 0 or got != (exp_maj, exp_val, exp_hl, exp_ind):
+            raise AssertionError(f"cbor_read_head({raw.hex()}) rc={rc} got={got}")
+        checked += 1
+    bad_cbor = (ctypes.c_uint8 * 1).from_buffer_copy(b"\x1c")
+    if lib.mako_cbor_read_head(bad_cbor, 1, 0, cbh) == 0:
+        raise AssertionError("cbor_read_head accepted reserved additional-info=28")
+    checked += 1
+
+    prot_tlv = b"\x44\xa1\x01\x38\x22"  # h'a1013822' (ES384: alg = -35)
+    sig96 = bytes((i * 11 + 5) & 0xFF for i in range(96))
+    sig_tlv = b"\x58\x60" + sig96
+    cose_out = (ctypes.c_uint8 * 64)()
+    tbs_out = (ctypes.c_uint8 * 512)()
+    for tagged, payload in ((True, b"nitro-attest-v1"), (False, b"P" * 300)):
+        if len(payload) < 24:
+            pay_tlv = bytes([0x40 + len(payload)]) + payload
+        else:
+            pay_tlv = b"\x59" + len(payload).to_bytes(2, "big") + payload
+        doc = (b"\xd2" if tagged else b"") + b"\x84" + prot_tlv + b"\xa0" + pay_tlv + sig_tlv
+        db = (ctypes.c_uint8 * len(doc)).from_buffer_copy(doc)
+        rc = lib.mako_cose_parse_sign1(db, len(doc), cose_out)
+        if rc != 0:
+            raise AssertionError(f"cose_parse_sign1 tagged={tagged} failed rc={rc}")
+        tbs_n = lib.mako_cose_build_tbs(db, len(doc), cose_out, tbs_out, 512)
+        exp_tbs = b"\x84\x6aSignature1" + prot_tlv + b"\x40" + pay_tlv
+        if tbs_n != len(exp_tbs) or bytes(tbs_out[:tbs_n]) != exp_tbs:
+            raise AssertionError(f"cose_build_tbs mismatch tagged={tagged} n={tbs_n}")
+        checked += 2
+    bad_docs = (
+        b"\x84\x44\xa1\x01\x38\x21\xa0\x41\xaa" + sig_tlv,  # wrong alg (-34)
+        b"\x84" + prot_tlv + b"\xa1\x01\x02\x41\xaa" + sig_tlv,  # non-empty unprotected
+        b"\x84" + prot_tlv + b"\xa0\x41\xaa\x58\x5f" + sig96[:95],  # 95B sig
+        b"\x84" + prot_tlv + b"\xa0\x41\xaa" + sig_tlv + b"\x00",  # trailing byte
+    )
+    for idx, bdoc in enumerate(bad_docs):
+        db = (ctypes.c_uint8 * len(bdoc)).from_buffer_copy(bdoc)
+        if lib.mako_cose_parse_sign1(db, len(bdoc), cose_out) == 0:
+            raise AssertionError(f"cose_parse_sign1 accepted invalid case {idx}")
+        checked += 1
+    host_cases = (
+        (b"crl.nitro-enclave.us-east-1.amazonaws.com", 1),
+        (b"nitro-enclave.amazonaws.com.evil.com", 0),
+        (b"s3.us-east-1.amazonaws.com", 0),
+    )
+    for h, exp_ok in host_cases:
+        hb = (ctypes.c_uint8 * len(h)).from_buffer_copy(h)
+        if lib.mako_reg_crl_host_allowed(hb, len(h)) != exp_ok:
+            raise AssertionError(f"reg_crl_host_allowed({h!r}) mismatch")
+        checked += 1
+    slots = (ctypes.c_uint8 * (64 * 3))()
+    # Slot 0: active resolved unregistered -> REGISTER when crl_clean=1, KEEP when crl_clean=0.
+    struct.pack_into("<QQQQQ", slots, 24, 10, 0, 0, 0, 0)
+    # Slot 1: active resolved registered -> KEEP when crl_clean=1, DEREGISTER when crl_clean=0.
+    struct.pack_into("<QQQQQ", slots, 64 + 24, 11, 1, 0, 0, 0)
+    # Slot 2: orphan on-chain registered past grace TTL -> DEREGISTER if all resolved else DEFER.
+    struct.pack_into("<QQQQQ", slots, 128 + 24, 0, 1, 1, 100, 0)
+    oreg, odereg = ctypes.c_uint64(0), ctypes.c_uint64(0)
+    rc = lib.mako_reg_reconcile_batch(slots, 3, 60, 1, ctypes.byref(oreg), ctypes.byref(odereg))
+    if rc != 0 or oreg.value != 1 or odereg.value != 1:
+        raise AssertionError(f"reconcile_batch clean rc={rc} reg={oreg.value} dereg={odereg.value}")
+    checked += 1
+    rc = lib.mako_reg_reconcile_batch(slots, 3, 60, 0, ctypes.byref(oreg), ctypes.byref(odereg))
+    if rc != 0 or oreg.value != 0 or odereg.value != 2:
+        raise AssertionError(f"reconcile_batch dirty rc={rc} reg={oreg.value} dereg={odereg.value}")
+    checked += 1
+    struct.pack_into("<Q", slots, 64 + 40, 2)  # slot 1 FAILED -> defers orphan slot 2
+    rc = lib.mako_reg_reconcile_batch(slots, 3, 60, 1, ctypes.byref(oreg), ctypes.byref(odereg))
+    a2 = struct.unpack_from("<Q", bytes(slots), 128 + 56)[0]
+    if rc != 0 or a2 != 4 or odereg.value != 0:
+        raise AssertionError(f"reconcile_batch unresolved failed: rc={rc} a2={a2}")
+    checked += 1
+
+    # 2. ProverService: domain-separated session IDs, pagination & idempotent lifecycle.
+    out32 = (ctypes.c_uint8 * 32)()
+    root32 = bytes((i * 9 + 3) & 0xFF for i in range(32))
+    rb32 = (ctypes.c_uint8 * 32).from_buffer_copy(root32)
+    for ns, sub in ((b"base/proposer", 0), (b"base/proposer", 1)):
+        nsb = (ctypes.c_uint8 * len(ns)).from_buffer_copy(ns)
+        rc = lib.mako_psrv_derive_session_id(out32, nsb, len(ns), sub, rb32)
+        exp_sid = _keccak256(lib, ns + b":" + sub.to_bytes(8, "big") + b":" + root32)
+        if rc != 0 or bytes(out32) != exp_sid:
+            raise AssertionError(f"psrv_derive_session_id({ns!r},{sub}) mismatch")
+        checked += 1
+    if lib.mako_psrv_derive_session_id(out32, rb32, 0, 0, rb32) == 0:
+        raise AssertionError("psrv_derive_session_id accepted empty namespace")
+    checked += 1
+    ol, oo = ctypes.c_uint64(0), ctypes.c_uint64(0)
+    if lib.mako_psrv_parse_page(0, 12, ctypes.byref(ol), ctypes.byref(oo)) != 0 or ol.value != 50:
+        raise AssertionError("psrv_parse_page default limit=50 failed")
+    if lib.mako_psrv_parse_page(1001, 0, ctypes.byref(ol), ctypes.byref(oo)) == 0:
+        raise AssertionError("psrv_parse_page accepted limit=1001")
+    rc = lib.mako_psrv_parse_page(10, ctypes.c_uint64(1 << 63), ctypes.byref(ol), ctypes.byref(oo))
+    if rc == 0:
+        raise AssertionError("psrv_parse_page accepted offset >= 2^63")
+    checked += 3
+    ptab = (ctypes.c_uint8 * (128 * 4))()
+    sid_b = (ctypes.c_uint8 * 32).from_buffer_copy(bytes(out32))
+    if lib.mako_psrv_prove_block_range(ptab, 4, sid_b, 100, 10, 0, 3, 1) != 0:  # CREATED
+        raise AssertionError("psrv_prove_block_range CREATED failed")
+    if lib.mako_psrv_prove_block_range(ptab, 4, sid_b, 100, 10, 0, 3, 1) != 1:  # REUSED
+        raise AssertionError("psrv_prove_block_range REUSED failed")
+    if lib.mako_psrv_prove_block_range(ptab, 4, sid_b, 100, 11, 0, 3, 1) != 6:  # ID_COLLISION
+        raise AssertionError("psrv_prove_block_range ID_COLLISION failed")
+    # Mark slot 0 SUCCEEDED with a TEE signer and verify delete_by_tee_signer purges it.
+    signer20 = bytes(range(0xA0, 0xB4))
+    struct.pack_into("<Q", ptab, 56, 3)  # PSRV_ST_SUCCEEDED
+    ctypes.memmove(ctypes.byref(ptab, 80), signer20, 20)
+    odel = ctypes.c_uint64(0)
+    s20b = (ctypes.c_uint8 * 20).from_buffer_copy(signer20)
+    rc = lib.mako_psrv_delete_by_tee_signer(ptab, 4, s20b, ctypes.byref(odel))
+    if rc != 0 or odel.value != 1:
+        raise AssertionError(f"psrv_delete_by_tee_signer failed: rc={rc} del={odel.value}")
+    checked += 4
+
+    # 3. Rollup RPC Cache: JSON-RPC builders, outputAtBlock parser & reorg invalidation.
+    jbuf = (ctypes.c_uint8 * 256)()
+    jlen = ctypes.c_uint64(0)
+    if lib.mako_rcache_req_output_at_block(7, 0x100, jbuf, 256, ctypes.byref(jlen)) != 0:
+        raise AssertionError("rcache_req_output_at_block failed")
+    req_s = bytes(jbuf[:jlen.value])
+    if b'"optimism_outputAtBlock"' not in req_s or b'"0x100"' not in req_s:
+        raise AssertionError(f"rcache_req_output_at_block bad json: {req_s!r}")
+    if lib.mako_rcache_req_sync_status(9, jbuf, 256, ctypes.byref(jlen)) != 0:
+        raise AssertionError("rcache_req_sync_status failed")
+    if b'"optimism_syncStatus"' not in bytes(jbuf[:jlen.value]):
+        raise AssertionError("rcache_req_sync_status missing method")
+    if lib.mako_rcache_req_sync_status(9, jbuf, 16, ctypes.byref(jlen)) == 0:
+        raise AssertionError("rcache_req_sync_status accepted tiny buffer")
+    checked += 3
+    h_or = bytes((i + 1) & 0xFF for i in range(32))
+    h_bh = bytes((i + 0x20) & 0xFF for i in range(32))
+    h_ph = bytes((i + 0x40) & 0xFF for i in range(32))
+    oab_json = (
+        '{"jsonrpc":"2.0","id":1,"result":{"outputRoot":"0x' + h_or.hex() + '",'
+        '"blockRef":{"hash":"0x' + h_bh.hex() + '","parentHash":"0x' + h_ph.hex() + '",'
+        '"number":4200,"timestamp":1710000000}}}'
+    )
+    oab_bytes = "".join(oab_json).encode()
+    ent = (ctypes.c_uint8 * 128)()
+    rc = lib.mako_rcache_parse_output_at_block(
+        (ctypes.c_uint8 * len(oab_bytes)).from_buffer_copy(oab_bytes), len(oab_bytes), ent,
+    )
+    if (
+        rc != 0
+        or struct.unpack_from("<Q", bytes(ent), 0)[0] != 4200
+        or struct.unpack_from("<Q", bytes(ent), 24)[0] != 1710000000
+        or bytes(ent[32:64]) != h_bh
+        or bytes(ent[64:96]) != h_ph
+        or bytes(ent[96:128]) != h_or
+    ):
+        raise AssertionError(f"rcache_parse_output_at_block mismatch rc={rc}")
+    bad_oab = b'{"jsonrpc":"2.0","id":1,"result":{"outputRoot":"0x1234"}}'
+    if lib.mako_rcache_parse_output_at_block(
+        (ctypes.c_uint8 * len(bad_oab)).from_buffer_copy(bad_oab), len(bad_oab), ent,
+    ) == 0:
+        raise AssertionError("rcache_parse_output_at_block accepted short outputRoot")
+    checked += 2
+    rcache = (ctypes.c_uint8 * 64)()
+    rentries = (ctypes.c_uint8 * (128 * 4))()
+    if lib.mako_rcache_init(rcache, rentries, 4) != 0:
+        raise AssertionError("rcache_init failed")
+    reorged = ctypes.c_uint64(0)
+    e1 = (ctypes.c_uint8 * 128)()
+    struct.pack_into("<QQQQ", e1, 0, 10, 1, 0, 1000)
+    ctypes.memmove(ctypes.byref(e1, 32), h_bh, 32)
+    ctypes.memmove(ctypes.byref(e1, 64), h_ph, 32)
+    rc = lib.mako_rcache_check_reorg_and_put(rcache, e1, ctypes.byref(reorged))
+    if rc != 0 or reorged.value != 0:
+        raise AssertionError("rcache initial put unexpectedly reorged")
+    e2 = (ctypes.c_uint8 * 128)()
+    struct.pack_into("<QQQQ", e2, 0, 11, 1, 0, 1002)
+    ctypes.memmove(ctypes.byref(e2, 32), h_or, 32)
+    ctypes.memmove(ctypes.byref(e2, 64), h_bh, 32)  # matches block 10 hash
+    rc = lib.mako_rcache_check_reorg_and_put(rcache, e2, ctypes.byref(reorged))
+    if rc != 0 or reorged.value != 0:
+        raise AssertionError("rcache contiguous put unexpectedly reorged")
+    e2_fork = (ctypes.c_uint8 * 128)()
+    struct.pack_into("<QQQQ", e2_fork, 0, 11, 1, 0, 1002)
+    ctypes.memmove(ctypes.byref(e2_fork, 32), h_ph, 32)  # conflicting hash at 11
+    ctypes.memmove(ctypes.byref(e2_fork, 64), bytes([0xFF]) * 32, 32)  # parent mismatch vs 10
+    rc = lib.mako_rcache_check_reorg_and_put(rcache, e2_fork, ctypes.byref(reorged))
+    if rc != 0 or reorged.value != 1:
+        raise AssertionError("rcache did not detect reorg on parent mismatch")
+    got_e = (ctypes.c_uint8 * 128)()
+    if lib.mako_rcache_get(rcache, 10, got_e) == 0:
+        raise AssertionError("rcache did not purge stale parent block 10 on reorg")
+    if lib.mako_rcache_get(rcache, 11, got_e) != 0 or bytes(got_e[32:64]) != h_ph:
+        raise AssertionError("rcache did not store new forked block 11")
+    checked += 5
+
+    # 4. CWIA DisputeGameFactory createWithInitData & Proposer Dispatcher/Collector.
+    ocnt = ctypes.c_uint64(0)
+    if lib.mako_dgf_game_lookup_count(1000, 100, ctypes.byref(ocnt)) != 0 or ocnt.value != 10:
+        raise AssertionError("dgf_game_lookup_count(1000,100) != 10")
+    if lib.mako_dgf_game_lookup_count(1000, 300, ctypes.byref(ocnt)) == 0:
+        raise AssertionError("dgf_game_lookup_count accepted non-divisible interval")
+    if lib.mako_dgf_game_lookup_count(3300, 100, ctypes.byref(ocnt)) == 0:
+        raise AssertionError("dgf_game_lookup_count accepted count=33 > 32")
+    checked += 3
+    paddr = bytes(range(1, 21))
+    iroots = bytes((i * 5 + 1) & 0xFF for i in range(64))
+    extra = (ctypes.c_uint8 * 128)()
+    elen = ctypes.c_uint64(0)
+    rc = lib.mako_dgf_encode_extra_data(
+        extra, 128, 0x123456, (ctypes.c_uint8 * 20).from_buffer_copy(paddr),
+        (ctypes.c_uint8 * 64).from_buffer_copy(iroots), 2, ctypes.byref(elen),
+    )
+    exp_ex = (0x123456).to_bytes(32, "big") + paddr + iroots
+    if rc != 0 or elen.value != 116 or bytes(extra[:116]) != exp_ex:
+        raise AssertionError(f"dgf_encode_extra_data mismatch rc={rc} len={elen.value}")
+    if lib.mako_dgf_encode_extra_data(
+        extra, 128, 0, (ctypes.c_uint8 * 20).from_buffer_copy(paddr),
+        (ctypes.c_uint8 * 64).from_buffer_copy(iroots), 0, ctypes.byref(elen),
+    ) != 0 or elen.value != 52:
+        raise AssertionError("dgf_encode_extra_data N=0 failed")
+    checked += 2
+    exp_sel = _keccak256(lib, b"createWithInitData(uint32,bytes32,bytes,bytes)")[:4]
+    init_d = b"\x00" + bytes(range(1, 66))  # 66B init data
+    cd_out = (ctypes.c_uint8 * 512)()
+    cd_n = lib.mako_dgf_encode_create_calldata(
+        cd_out, 512, 9, rb32, (ctypes.c_uint8 * 116).from_buffer_copy(exp_ex), 116,
+        (ctypes.c_uint8 * len(init_d)).from_buffer_copy(init_d), len(init_d),
+    )
+    if cd_n != 4 + 128 + 32 + 128 + 32 + 96 or bytes(cd_out[:4]) != exp_sel:
+        raise AssertionError(f"dgf_encode_create_calldata bad sel/len: n={cd_n}")
+    if int.from_bytes(bytes(cd_out[4:36]), "big") != 9 or bytes(cd_out[36:68]) != root32:
+        raise AssertionError("dgf_encode_create_calldata game_type/root mismatch")
+    checked += 2
+    l1h = (ctypes.c_uint8 * 32).from_buffer_copy(h_bh)
+    l1h_bad = (ctypes.c_uint8 * 32).from_buffer_copy(h_ph)
+    if lib.mako_disp_select_l1_head(200, 300, 50, 60, 60, l1h, l1h) != 0:
+        raise AssertionError("disp_select_l1_head rejected valid L1 head")
+    if lib.mako_disp_select_l1_head(301, 300, 50, 60, 60, l1h, l1h) == 0:
+        raise AssertionError("disp_select_l1_head accepted target > fin_l2")
+    if lib.mako_disp_select_l1_head(200, 300, 50, 60, 60, l1h, l1h_bad) == 0:
+        raise AssertionError("disp_select_l1_head accepted mismatched L1 hash")
+    checked += 3
+    if lib.mako_col_classify_submit(0, 0, -1, 3) != 2:  # L1_ORIGIN_OLD -> RESTART_KEEP
+        raise AssertionError("col_classify_submit(L1_ORIGIN_OLD) != RESTART_KEEP")
+    if lib.mako_col_classify_submit(0, 0, -1, 5) != 4:  # INVALID_SIGNER -> RESTART_DEL_SIGNER
+        raise AssertionError("col_classify_submit(INVALID_SIGNER) != RESTART_DEL_SIGNER")
+    if lib.mako_col_classify_submit(0, 0, -1, 6) != 3:  # INVALID_PROOF -> RESTART_DEL_ONE
+        raise AssertionError("col_classify_submit(INVALID_PROOF) != RESTART_DEL_ONE")
+    pwin = (ctypes.c_uint8 * 64)()
+    if (
+        lib.mako_pwin_init(pwin, 1000, 500, 4) != 0
+        or lib.mako_pwin_try_dispatch(pwin, 1100, 1500) != 0
+        or lib.mako_pwin_try_dispatch(pwin, 1600, 2000) == 0  # lag 600 > 500
+        or lib.mako_pwin_apply_collect(pwin, 1100, 0, 1100) != 0
+    ):
+        raise AssertionError("MakoPropWindow lifecycle check failed")
+    checked += 4
+
+    # 5. Oracle L2 Chain Provider: L2 hints, L1BlockInfo Bedrock..Jovian & SafeHeadFetcher.
+    hbuf = (ctypes.c_uint8 * 128)()
+    for htype, prefix in (
+        (6, b"l2-block-header "),
+        (7, b"l2-transactions "),
+        (8, b"l2-code "),
+        (10, b"l2-state-node "),
+    ):
+        hn = lib.mako_l2p_format_hint_hash(hbuf, 128, htype, rb32)
+        exp_h = prefix + root32.hex().encode()
+        if hn != len(exp_h) or bytes(hbuf[:hn]) != exp_h:
+            raise AssertionError(f"l2p_format_hint_hash({htype}) mismatch: {bytes(hbuf[:hn])!r}")
+        checked += 1
+    if lib.mako_l2p_format_hint_hash(hbuf, 128, 99, rb32) >= 0:
+        raise AssertionError("l2p_format_hint_hash accepted unknown hint type 99")
+    checked += 1
+    batcher = bytes(range(0xB0, 0xC4))
+    syscfg = (ctypes.c_uint8 * 64)()
+    bed_sel = _keccak256(
+        lib, b"setL1BlockValues(uint64,uint64,uint256,bytes32,uint64,bytes32,uint256,uint256)",
+    )[:4]
+    bed_cd = bytearray(260)
+    bed_cd[0:4] = bed_sel
+    bed_cd[28:36] = (19_000_001).to_bytes(8, "big")
+    bed_cd[60:68] = (1_700_000_012).to_bytes(8, "big")
+    bed_cd[176:196] = batcher
+    rc = lib.mako_l2p_decode_l1info_syscfg(
+        (ctypes.c_uint8 * 260).from_buffer_copy(bed_cd), 260, 30_000_000, syscfg,
+    )
+    if (
+        rc != 0
+        or bytes(syscfg[0:20]) != batcher
+        or struct.unpack_from("<QQQQQ", bytes(syscfg), 24)
+        != (19_000_001, 1_700_000_012, 30_000_000, 0, 0)
+    ):
+        raise AssertionError(f"l2p_decode_l1info Bedrock failed rc={rc}")
+    checked += 1
+    for sig, exp_len, bs, bbs in (
+        (b"setL1BlockValuesEcotone()", 164, 1368, 810949),
+        (b"setL1BlockValuesIsthmus()", 176, 2000, 900000),
+        (b"setL1BlockValuesJovian()", 178, 2500, 950000),
+    ):
+        sel = _keccak256(lib, sig)[:4]
+        cd = bytearray(exp_len)
+        cd[0:4] = sel
+        cd[4:8] = bs.to_bytes(4, "big")
+        cd[8:12] = bbs.to_bytes(4, "big")
+        cd[20:28] = (1_720_000_024).to_bytes(8, "big")
+        cd[28:36] = (20_000_005).to_bytes(8, "big")
+        cd[144:164] = batcher
+        rc = lib.mako_l2p_decode_l1info_syscfg(
+            (ctypes.c_uint8 * exp_len).from_buffer_copy(cd), exp_len, 60_000_000, syscfg,
+        )
+        if (
+            rc != 0
+            or bytes(syscfg[0:20]) != batcher
+            or struct.unpack_from("<QQQQQ", bytes(syscfg), 24)
+            != (20_000_005, 1_720_000_024, 60_000_000, bs, bbs)
+        ):
+            raise AssertionError(f"l2p_decode_l1info {sig!r} failed rc={rc}")
+        checked += 1
+    bad_l1 = (ctypes.c_uint8 * 164).from_buffer_copy(b"\xde\xad\xbe\xef" + bytes(160))
+    if lib.mako_l2p_decode_l1info_syscfg(bad_l1, 164, 30_000_000, syscfg) == 0:
+        raise AssertionError("l2p_decode_l1info accepted bad selector")
+    if lib.mako_l2p_decode_l1info_syscfg(
+        (ctypes.c_uint8 * 160).from_buffer_copy(cd[:160]), 160, 30_000_000, syscfg,
+    ) == 0:
+        raise AssertionError("l2p_decode_l1info accepted truncated Jovian calldata")
+    checked += 2
+    wstore = (ctypes.c_uint8 * 64)()
+    wents = (ctypes.c_uint8 * (64 * 4))()
+    wdata = (ctypes.c_uint8 * 512)()
+    lib.mako_mpt_store_init(wstore, wents, 4, wdata, 512)
+    out_pre = bytes(32) + h_or + h_ph + h_bh
+    out_dig = _keccak256(lib, out_pre)
+    pkey = (ctypes.c_uint8 * 32)()
+    lib.mako_preimage_key_encode(pkey, (ctypes.c_uint8 * 32).from_buffer_copy(out_dig), 2)
+    lib.mako_mpt_store_put(wstore, pkey, (ctypes.c_uint8 * 128).from_buffer_copy(out_pre), 128)
+    sh_out = (ctypes.c_uint8 * 32)()
+    out_dig_b = (ctypes.c_uint8 * 32).from_buffer_copy(out_dig)
+    rc = lib.mako_l2p_safe_head_fetch(wstore, out_dig_b, sh_out)
+    if rc != 0 or bytes(sh_out) != h_bh:
+        raise AssertionError(f"l2p_safe_head_fetch valid failed rc={rc}")
+    bad_pre = b"\x01" + out_pre[1:]  # invalid OutputV0 version byte
+    bad_dig = _keccak256(lib, bad_pre)
+    lib.mako_preimage_key_encode(pkey, (ctypes.c_uint8 * 32).from_buffer_copy(bad_dig), 2)
+    lib.mako_mpt_store_put(wstore, pkey, (ctypes.c_uint8 * 128).from_buffer_copy(bad_pre), 128)
+    bad_dig_b = (ctypes.c_uint8 * 32).from_buffer_copy(bad_dig)
+    if lib.mako_l2p_safe_head_fetch(wstore, bad_dig_b, sh_out) == 0:
+        raise AssertionError("l2p_safe_head_fetch accepted bad OutputV0 version")
+    checked += 2
+
+    # 6. Challenger ProofAdapter, Submitter & DelayedWETH Batch Bond-Claim Planner.
+    gaddr = bytes(range(0x11, 0x25))
+    gb20 = (ctypes.c_uint8 * 20).from_buffer_copy(gaddr)
+    for src, sub_b in ((0, b"tee/aws_nitro"), (1, b"zk/sp1/snark_plonk")):
+        rc = lib.mako_cadp_session_id(out32, src, gb20, 42)
+        pre_sid = (
+            b"base/challenger/proof-session/v2:" + sub_b + b":"
+            + gaddr + b":" + (42).to_bytes(8, "big")
+        )
+        if rc != 0 or bytes(out32) != _keccak256(lib, pre_sid):
+            raise AssertionError(f"cadp_session_id(src={src}) mismatch rc={rc}")
+        checked += 1
+    if lib.mako_cadp_session_id(out32, 2, gb20, 42) == 0:
+        raise AssertionError("cadp_session_id accepted invalid source=2")
+    checked += 1
+    sig65 = bytes((i * 3 + 1) & 0xFF for i in range(64)) + b"\x1b"
+    tee_prf = (ctypes.c_uint8 * 80)()
+    rc = lib.mako_cadp_encode_tee_dispute(
+        tee_prf, 80, 0, rb32, rb32, (ctypes.c_uint8 * 65).from_buffer_copy(sig65),
+    )
+    if rc != 66 or tee_prf[0] != 0 or tee_prf[65] != 27:
+        raise AssertionError(f"cadp_encode_tee_dispute failed rc={rc}")
+    if lib.mako_cadp_encode_tee_dispute(
+        tee_prf, 80, 0, rb32, l1h, (ctypes.c_uint8 * 65).from_buffer_copy(sig65),
+    ) != -15:
+        raise AssertionError("cadp_encode_tee_dispute accepted mismatched root")
+    zk_prf = (ctypes.c_uint8 * 64)()
+    vk4 = (ctypes.c_uint8 * 4).from_buffer_copy(b"\x5a\x09\x3a\x2f")
+    zk_raw = (ctypes.c_uint8 * 8).from_buffer_copy(b"\xde\xad\xbe\xef\x01\x02\x03\x04")
+    zk_n = lib.mako_cadp_encode_zk_dispute(zk_prf, 64, 1, 2, vk4, zk_raw, 8, 0)
+    if zk_n != 13 or bytes(zk_prf[:5]) != b"\x01\x5a\x09\x3a\x2f":
+        raise AssertionError(f"cadp_encode_zk_dispute mismatch n={zk_n}")
+    dcall = (ctypes.c_uint8 * 256)()
+    # Valid TEE nullify (0xb97cb80f) & ZK challenge (0xe41f96ad); reject TEE challenge.
+    n_nul = lib.mako_cadp_build_dispute_call(dcall, 256, 0, 1, tee_prf, 66, 3, rb32)
+    if n_nul <= 0 or bytes(dcall[:4]) != bytes.fromhex("b97cb80f"):
+        raise AssertionError(f"cadp_build_dispute_call TEE nullify failed n={n_nul}")
+    n_ch = lib.mako_cadp_build_dispute_call(dcall, 256, 1, 0, zk_prf, zk_n, 3, rb32)
+    if n_ch <= 0 or bytes(dcall[:4]) != bytes.fromhex("e41f96ad"):
+        raise AssertionError(f"cadp_build_dispute_call ZK challenge failed n={n_ch}")
+    if lib.mako_cadp_build_dispute_call(dcall, 256, 0, 0, tee_prf, 66, 3, rb32) >= 0:
+        raise AssertionError("cadp_build_dispute_call allowed TEE challenge()!")
+    if lib.mako_cadp_build_dispute_call(dcall, 256, 1, 1, tee_prf, 66, 3, rb32) >= 0:
+        raise AssertionError("cadp_build_dispute_call accepted source/proof-type mismatch")
+    checked += 7
+    b4 = (ctypes.c_uint8 * 4)()
+    sel_res = _keccak256(lib, b"resolve()")[:4]
+    sel_clm = _keccak256(lib, b"claimCredit()")[:4]
+    if lib.mako_cadp_encode_bond_call(b4, 4, 1) != 4 or bytes(b4) != sel_res:
+        raise AssertionError("cadp_encode_bond_call(RESOLVE) mismatch")
+    if lib.mako_cadp_encode_bond_call(b4, 4, 2) != 4 or bytes(b4) != sel_clm:
+        raise AssertionError("cadp_encode_bond_call(UNLOCK) mismatch")
+    if lib.mako_cadp_encode_bond_call(b4, 4, 3) != 4 or bytes(b4) != sel_clm:
+        raise AssertionError("cadp_encode_bond_call(WITHDRAW) mismatch")
+    checked += 3
+    if lib.mako_cadp_scan_due(0, 0, 100, 60) != 1 or lib.mako_cadp_scan_due(1, 90, 100, 60) != 0:
+        raise AssertionError("cadp_scan_due mismatch")
+    checked += 1
+    # 4-game batch bond-claim planner: RESOLVE, UNLOCK, WITHDRAW, and skipped non-mature.
+    caddrs = (ctypes.c_uint8 * 32)()
+    ctypes.memmove(caddrs, signer20, 20)
+    games = (ctypes.c_uint8 * (128 * 4))()
+    # Game 0: unresolved + game_over=1 -> RESOLVE (1)
+    ctypes.memmove(ctypes.byref(games, 0), gaddr, 20)
+    struct.pack_into("<Q", games, 24, 0)
+    ctypes.memmove(ctypes.byref(games, 32), signer20, 20)
+    struct.pack_into("<Q", games, 88, 1)
+    struct.pack_into("<Q", games, 120, 1000)
+    # Game 1: resolved + unlocked=0 -> UNLOCK (2)
+    ctypes.memmove(ctypes.byref(games, 128), gaddr, 20)
+    struct.pack_into("<Q", games, 128 + 24, 1)
+    ctypes.memmove(ctypes.byref(games, 128 + 32), signer20, 20)
+    struct.pack_into("<Q", games, 128 + 56, 1000)
+    struct.pack_into("<Q", games, 128 + 120, 2000)
+    # Game 2: resolved + unlocked=1 + mature (unlock_ts=1000, now=5000, delay=3600) -> WITHDRAW (3)
+    ctypes.memmove(ctypes.byref(games, 256), gaddr, 20)
+    struct.pack_into("<Q", games, 256 + 24, 2)
+    ctypes.memmove(ctypes.byref(games, 256 + 32), signer20, 20)
+    struct.pack_into("<Q", games, 256 + 56, 1000)
+    struct.pack_into("<Q", games, 256 + 96, 1)
+    struct.pack_into("<Q", games, 256 + 112, 1000)
+    struct.pack_into("<Q", games, 256 + 120, 3000)
+    # Game 3: resolved + unlocked=1 + NOT mature (unlock_ts=4000, now=5000, delay=3600) -> skip
+    ctypes.memmove(ctypes.byref(games, 384), gaddr, 20)
+    struct.pack_into("<Q", games, 384 + 24, 3)
+    ctypes.memmove(ctypes.byref(games, 384 + 32), signer20, 20)
+    struct.pack_into("<Q", games, 384 + 56, 4000)
+    struct.pack_into("<Q", games, 384 + 96, 1)
+    struct.pack_into("<Q", games, 384 + 112, 4000)
+    struct.pack_into("<Q", games, 384 + 120, 4000)
+    plan = (ctypes.c_uint8 * (64 * 4))()
+    pn = lib.mako_cadp_plan_bond_batch(games, 4, caddrs, 1, 5000, 3600, plan, 4)
+    acts = [struct.unpack_from("<Q", bytes(plan), i * 64 + 56)[0] for i in range(max(0, pn))]
+    if pn != 3 or acts != [1, 2, 3]:
+        raise AssertionError(f"cadp_plan_bond_batch mismatch: pn={pn} acts={acts}")
+    return checked + 1
+
+
 
 
 def main() -> int:
@@ -1661,6 +2119,36 @@ def main() -> int:
         "mako_zk_tx_fee_bump",
         "mako_wrpc_truncate_err",
         "mako_wrpc_parse_job_status",
+        "mako_cbor_read_head",
+        "mako_cose_parse_sign1",
+        "mako_cose_build_tbs",
+        "mako_reg_reconcile_batch",
+        "mako_psrv_derive_session_id",
+        "mako_psrv_parse_page",
+        "mako_psrv_prove_block_range",
+        "mako_psrv_delete_by_tee_signer",
+        "mako_rcache_init",
+        "mako_rcache_get",
+        "mako_rcache_check_reorg_and_put",
+        "mako_rcache_req_output_at_block",
+        "mako_rcache_req_sync_status",
+        "mako_rcache_parse_output_at_block",
+        "mako_dgf_game_lookup_count",
+        "mako_dgf_encode_extra_data",
+        "mako_dgf_encode_create_calldata",
+        "mako_disp_select_l1_head",
+        "mako_pwin_init",
+        "mako_pwin_try_dispatch",
+        "mako_pwin_apply_collect",
+        "mako_l2p_format_hint_hash",
+        "mako_l2p_decode_l1info_syscfg",
+        "mako_l2p_safe_head_fetch",
+        "mako_cadp_session_id",
+        "mako_cadp_encode_tee_dispute",
+        "mako_cadp_encode_zk_dispute",
+        "mako_cadp_build_dispute_call",
+        "mako_cadp_encode_bond_call",
+        "mako_cadp_plan_bond_batch",
     ):
         getattr(lib, fn).restype = ctypes.c_int64
     for fn in ("mako_bfp_fake_exp", "mako_eip2935_ring_slot"):
@@ -1678,6 +2166,9 @@ def main() -> int:
         "mako_hsvc_parse_hint_type",
         "mako_cdrv_bond_classify",
         "mako_wrpc_classify_err",
+        "mako_reg_crl_host_allowed",
+        "mako_col_classify_submit",
+        "mako_cadp_scan_due",
     ):
         getattr(lib, fn).restype = ctypes.c_uint64
 
@@ -1705,15 +2196,17 @@ def main() -> int:
     n_7702 = _run_eip7702_vectors(lib)
     n_op_c = _run_op_contracts_and_schedule_vectors(lib)
     n_op_p6 = _run_phase6_fault_proof_vectors(lib)
+    n_op_p7 = _run_phase7_fault_proof_vectors(lib)
     total = (
         n_rlp_ok + n_rlp_bad + n_trie + n_trie_any + n_trie_sec + n_tx
-        + n_crypto + n_zlib + n_op + n_op_c + n_op_p6 + n_bn + n_bls + n_p256
+        + n_crypto + n_zlib + n_op + n_op_c + n_op_p6 + n_op_p7 + n_bn + n_bls + n_p256
         + n_4844 + n_2935 + n_4788 + n_7702 + n_kzg + n_modexp + n_blake2f + n_chacha
     )
     print(
         f"vectors: PASS — {total} vectors verified against AArch64 libmako "
         f"(RLP={n_rlp_ok}+{n_rlp_bad}, MPT={n_trie}+{n_trie_any}+{n_trie_sec}, "
-        f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, OPProof={n_op + n_op_c + n_op_p6}, "
+        f"Tx={n_tx}, CryptoDiff={n_crypto}, ZlibDiff={n_zlib}, "
+        f"OPProof={n_op + n_op_c + n_op_p6 + n_op_p7}, "
         f"BN254={n_bn}, BLS12-381={n_bls}, P256={n_p256}, EIP4844={n_4844}, "
         f"KZG={n_kzg}, ModExp={n_modexp}, BLAKE2f={n_blake2f}, ChaCha={n_chacha}, "
         f"EIP2935={n_2935}, EIP4788={n_4788}, EIP7702={n_7702})"
