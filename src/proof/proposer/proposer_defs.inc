@@ -327,4 +327,39 @@
 #define RSLOT_GRACE_AGE           48
 #define RSLOT_ACTION              56
 
+/* --- Phase 10: Proposer Dispatcher, Collector, & DisputeGameFactory CWIA --- */
+#define DGF_SEL_CREATE_INITDATA   0x1011f377
+#define DGF_SEL_GAMES             0x5f0150cb
+#define DGF_SEL_GAME_IMPLS        0x1b685b9e
+#define COL_MAX_INTERMEDIATE      32
+#define COL_MAX_EXTRA_LEN         1076
+#define COL_MAX_INIT_LEN          512
+#define COL_MAX_INFLIGHT          32
+#define SUBM_REV_ROOT_MISMATCH    7
+
+#define DISP_ACT_ACCEPT           0
+#define DISP_ACT_RESET_RETRY      1
+#define DISP_ACT_BACKOFF          2
+
+#define COL_POLL_WAIT             0
+#define COL_POLL_READY            1
+#define COL_POLL_DELETE_RETRY     2
+
+#define COL_SUB_ADVANCE           0
+#define COL_SUB_IDLE              1
+#define COL_SUB_RESTART_KEEP      2
+#define COL_SUB_RESTART_DEL_ONE   3
+#define COL_SUB_RESTART_DEL_SIGNER 4
+
+/* MakoPropWindow (64 bytes): */
+#define PW_SIZE                   64
+#define PW_ANCHOR_L2              0
+#define PW_SUBMITTED_L2           8
+#define PW_DISPATCHED_L2          16
+#define PW_MAX_LAG                24
+#define PW_MAX_INFLIGHT           32
+#define PW_INFLIGHT_COUNT         40
+#define PW_RESTARTS               48
+#define PW_FLAGS                  56
+
 #endif /* MAKO_PROOF_PROPOSER_DEFS_INC */
