@@ -356,6 +356,150 @@ FN_BEGIN mako_test_x25519_fuzz
     ret
 FN_END mako_test_x25519_fuzz
 
+/* =========================================================================
+ * Test 3: Differential & aliasing tests for register-resident fe25519_mul/sqr
+ * Compares fast fe25519_mul/sqr against u256_mul_wide + fe25519_reduce512.
+ * Stack (352B): +32 prng[32], +64 a[32], +96 b[32], +128 wide[64],
+ *               +192 ref[32], +224 got[32], +256 alias[32].
+ * ========================================================================= */
+FN_BEGIN mako_test_fe25519_mul_sqr_fast
+    stp     x29, x30, [sp, #-352]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    add     x0, sp, #32
+    movz    x1, #0x2551
+    movk    x1, #0x9f01, lsl #16
+    bl      SYM(mako_prng_seed)
+
+    /* Edge cases: 0, 1, p-1, 2^256-1, plus 64 random pairs */
+    mov     x19, #68
+.Lfe_ms_loop:
+    cmp     x19, #68
+    b.eq    .Lfe_ms_zero
+    cmp     x19, #67
+    b.eq    .Lfe_ms_max
+    cmp     x19, #66
+    b.eq    .Lfe_ms_pm1
+    cmp     x19, #65
+    b.eq    .Lfe_ms_one
+    /* Random a, b */
+    mov     x20, #0
+.Lfe_ms_fill:
+    add     x0, sp, #32
+    bl      SYM(mako_prng_next)
+    add     x1, sp, #64
+    str     x0, [x1, x20, lsl #3]
+    add     x20, x20, #1
+    cmp     x20, #8
+    b.lo    .Lfe_ms_fill
+    b       .Lfe_ms_check
+.Lfe_ms_zero:
+    stp     xzr, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    stp     xzr, xzr, [sp, #96]
+    stp     xzr, xzr, [sp, #112]
+    b       .Lfe_ms_check
+.Lfe_ms_max:
+    mov     x0, #-1
+    stp     x0, x0, [sp, #64]
+    stp     x0, x0, [sp, #80]
+    stp     x0, x0, [sp, #96]
+    stp     x0, x0, [sp, #112]
+    b       .Lfe_ms_check
+.Lfe_ms_pm1:
+    mov     x0, #-20
+    mov     x1, #-1
+    mov     x2, #0x7fffffffffffffff
+    stp     x0, x1, [sp, #64]
+    stp     x1, x2, [sp, #80]
+    stp     x0, x1, [sp, #96]
+    stp     x1, x2, [sp, #112]
+    b       .Lfe_ms_check
+.Lfe_ms_one:
+    mov     x0, #1
+    stp     x0, xzr, [sp, #64]
+    stp     xzr, xzr, [sp, #80]
+    mov     x0, #-19
+    mov     x1, #-1
+    mov     x2, #0x7fffffffffffffff
+    stp     x0, x1, [sp, #96]
+    stp     x1, x2, [sp, #112]
+.Lfe_ms_check:
+    /* 1. Reference mul: reduce512(u256_mul_wide(a, b)) */
+    add     x0, sp, #128
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_u256_mul_wide)
+    add     x0, sp, #192
+    add     x1, sp, #128
+    bl      SYM(mako_fe25519_reduce512)
+    /* Fast mul out-of-place */
+    add     x0, sp, #224
+    add     x1, sp, #64
+    add     x2, sp, #96
+    bl      SYM(mako_fe25519_mul)
+    add     x0, sp, #192
+    add     x1, sp, #224
+    mov     x2, #32
+    bl      .Lx25519_memcmp
+    cbnz    x0, .Lfe_ms_fail
+    /* Fast mul aliased dst == a */
+    ldp     x0, x1, [sp, #64]
+    ldp     x2, x3, [sp, #80]
+    stp     x0, x1, [sp, #256]
+    stp     x2, x3, [sp, #272]
+    add     x0, sp, #256
+    add     x1, sp, #256
+    add     x2, sp, #96
+    bl      SYM(mako_fe25519_mul)
+    add     x0, sp, #192
+    add     x1, sp, #256
+    mov     x2, #32
+    bl      .Lx25519_memcmp
+    cbnz    x0, .Lfe_ms_fail
+    /* 2. Reference sqr: reduce512(u256_mul_wide(a, a)) */
+    add     x0, sp, #128
+    add     x1, sp, #64
+    add     x2, sp, #64
+    bl      SYM(mako_u256_mul_wide)
+    add     x0, sp, #192
+    add     x1, sp, #128
+    bl      SYM(mako_fe25519_reduce512)
+    /* Fast sqr out-of-place */
+    add     x0, sp, #224
+    add     x1, sp, #64
+    bl      SYM(mako_fe25519_sqr)
+    add     x0, sp, #192
+    add     x1, sp, #224
+    mov     x2, #32
+    bl      .Lx25519_memcmp
+    cbnz    x0, .Lfe_ms_fail
+    /* Fast sqr aliased dst == a */
+    ldp     x0, x1, [sp, #64]
+    ldp     x2, x3, [sp, #80]
+    stp     x0, x1, [sp, #256]
+    stp     x2, x3, [sp, #272]
+    add     x0, sp, #256
+    add     x1, sp, #256
+    bl      SYM(mako_fe25519_sqr)
+    add     x0, sp, #192
+    add     x1, sp, #256
+    mov     x2, #32
+    bl      .Lx25519_memcmp
+    cbnz    x0, .Lfe_ms_fail
+
+    subs    x19, x19, #1
+    b.ne    .Lfe_ms_loop
+    mov     x0, #0
+    b       .Lfe_ms_ret
+.Lfe_ms_fail:
+    mov     x0, #1
+.Lfe_ms_ret:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #352
+    ret
+FN_END mako_test_fe25519_mul_sqr_fast
+
 SECTION_RODATA
 .balign 8
 /* RFC 7748 sec. 5.2 Vector 1 */

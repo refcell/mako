@@ -261,6 +261,53 @@ FN_BEGIN mako_fe25519_reduce512
     ret
 FN_END mako_fe25519_reduce512
 
+/* void mako_fe25519_reduce_regs(U256 *dst, <unused x1>, u64 r0..r7 in x2..x9)
+ * Register-resident canonical reduction of 512-bit value in x2..x9 mod p = 2^255 - 19.
+ * Zero stack frame; tail-called directly from mako_fe25519_mul and mako_fe25519_sqr. */
+FN_BEGIN mako_fe25519_reduce_regs
+    mov     x16, #38
+    mul     x10, x6, x16
+    umulh   x6, x6, x16
+    mul     x11, x7, x16
+    umulh   x7, x7, x16
+    mul     x12, x8, x16
+    umulh   x8, x8, x16
+    mul     x13, x9, x16
+    umulh   x9, x9, x16
+    adds    x2, x2, x10
+    adcs    x3, x3, x11
+    adcs    x4, x4, x12
+    adcs    x5, x5, x13
+    adc     x9, x9, xzr
+    adds    x3, x3, x6
+    adcs    x4, x4, x7
+    adcs    x5, x5, x8
+    adc     x9, x9, xzr
+    lsr     x10, x5, #63
+    orr     x10, x10, x9, lsl #1
+    and     x5, x5, #0x7fffffffffffffff
+    add     x11, x10, x10, lsl #1
+    add     x11, x11, x10, lsl #4
+    adds    x2, x2, x11
+    adcs    x3, x3, xzr
+    adcs    x4, x4, xzr
+    adc     x5, x5, xzr
+    mov     x12, #-19
+    mov     x13, #-1
+    mov     x14, #0x7fffffffffffffff
+    subs    x6, x2, x12
+    sbcs    x7, x3, x13
+    sbcs    x8, x4, x13
+    sbcs    x9, x5, x14
+    csel    x2, x6, x2, hs
+    csel    x3, x7, x3, hs
+    csel    x4, x8, x4, hs
+    csel    x5, x9, x5, hs
+    stp     x2, x3, [x0, #0]
+    stp     x4, x5, [x0, #16]
+    ret
+FN_END mako_fe25519_reduce_regs
+
 /* void mako_fe25519_mul_a24(U256 *dst, const U256 *a)
  * dst = (a * 121665) mod p for canonical a < p (RFC 7748 a24 = (486662 - 2) / 4 = 0x1db41). */
 FN_BEGIN mako_fe25519_mul_a24
@@ -310,31 +357,7 @@ FN_END mako_fe25519_mul_a24
  * 3. Multiplication, squaring, inversion, and (p-5)/8 exponentiation
  * ========================================================================= */
 
-/* void mako_fe25519_mul(U256 *dst, const U256 *a, const U256 *b). Alias-safe. */
-FN_BEGIN mako_fe25519_mul
-    stp     x29, x30, [sp, #-96]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    mov     x19, x0
-    add     x0, sp, #32
-    bl      SYM(mako_u256_mul_wide)
-    mov     x0, x19
-    add     x1, sp, #32
-    bl      SYM(mako_fe25519_reduce512)
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #96
-    ret
-FN_END mako_fe25519_mul
-
-/* void mako_fe25519_sqr(U256 *dst, const U256 *a). Alias-safe. */
-FN_BEGIN mako_fe25519_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_fe25519_mul)
-    ldp     x29, x30, [sp], #16
-    ret
-FN_END mako_fe25519_sqr
+/* mako_fe25519_mul and mako_fe25519_sqr live in src/common/crypto/x25519_mul.S */
 
 /* void mako_fe25519_sqrn(U256 *dst, const U256 *a, u64 n)
  * Computes dst = a^(2^n) mod p for n >= 1. Alias-safe. */
