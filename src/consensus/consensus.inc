@@ -918,4 +918,54 @@
 #define CDST_PKT_L1_HASH_LO                      80
 #define CDST_PKT_SIZE                            88
 
+/* Discv5 Kademlia routing, bounded ENR BootStore, and PeerMonitoring (base-ref parity). */
+#define MAKO_BOOTSTORE_CAP                       32
+#define MAKO_PMON_BAN_CAP                        32
+#define MAKO_SCORE_Q16                           65536
+#define MAKO_PSCORE_OFF                          0
+#define MAKO_PSCORE_LIGHT                        1
+#define MAKO_PMON_DEFAULT_EPS                    10
+#define MAKO_PMON_BAN_REFRESHED                  0
+#define MAKO_PMON_BAN_NEW                        1
+#define MAKO_PMON_BAN_PROTECTED                  2
+
+/* DiscPeerRec (112 bytes, 8-byte aligned; validated Discv5/ENR peer record). */
+#define DPEER_NODE_ID                            0
+#define DPEER_PEER_ID                            32
+#define DPEER_IP                                 48
+#define DPEER_UDP_PORT                           72
+#define DPEER_TCP_PORT                           80
+#define DPEER_ENR_SEQ                            88
+#define DPEER_CHAIN_ID                           96
+#define DPEER_LAST_SEEN_NS                       104
+#define DPEER_SIZE                               112
+
+/* BootStore (3616 bytes, 16-byte aligned; 32-entry FIFO ring w/ chain_id ENR validation). */
+#define BSTORE_CHAIN_ID                          0
+#define BSTORE_HEAD                              8
+#define BSTORE_COUNT                             16
+#define BSTORE_EVICTED                           24
+#define BSTORE_RECS                              32
+#define BSTORE_SIZE                              3616
+
+/* PeerBanEntry (32 bytes, 8-byte aligned; timed auto-ban record). */
+#define PBAN_PEER_ID                             0
+#define PBAN_UNTIL_NS                            16
+#define PBAN_ACTIVE                              24
+#define PBAN_SIZE                                32
+
+/* PeerMonitor (1104 bytes, 16-byte aligned; score decay + timed ban enforcement). */
+#define PMON_BAN_THRESH                          0
+#define PMON_BAN_DURATION_NS                     8
+#define PMON_DECAY_Q16                           16
+#define PMON_DECAY_ZERO_EPS                      24
+#define PMON_DECAY_INTERVAL_NS                   32
+#define PMON_LAST_DECAY_NS                       40
+#define PMON_TOTAL_BANS                          48
+#define PMON_TOTAL_UNBANS                        56
+#define PMON_ACTIVE_BANS                         64
+#define PMON_PAD                                 72
+#define PMON_BANS                                80
+#define PMON_SIZE                                1104
+
 #endif /* MAKO_CONSENSUS_INC */
