@@ -173,4 +173,43 @@
 #define PSES_UPDATED_TS           112
 #define PSES_FLAGS                120
 
+/* --- Phase 9: Bounded L1/L2 & Rollup RPC Cache with Reorg Invalidation --- */
+#define RCACHE_MAX_CAP            64
+
+/* MakoRpcCacheEntry (128 bytes, stride <<7):
+ *  [0]       block_num (u64)
+ *  [8]       valid (u64: 0=empty, 1=occupied)
+ *  [16]      last_use (u64: monotonic LRU tick)
+ *  [24]      timestamp (u64)
+ *  [32..63]  block_hash (32B)
+ *  [64..95]  parent_hash (32B)
+ *  [96..127] output_root (32B) */
+#define RCENT_SIZE                128
+#define RCENT_BLOCK_NUM           0
+#define RCENT_VALID               8
+#define RCENT_LAST_USE            16
+#define RCENT_TIMESTAMP           24
+#define RCENT_BLOCK_HASH          32
+#define RCENT_PARENT_HASH         64
+#define RCENT_OUTPUT_ROOT         96
+
+/* MakoRpcCache (64 bytes):
+ *  [0]  entries (MakoRpcCacheEntry *)
+ *  [8]  cap (u64, 1..64)
+ *  [16] count (u64)
+ *  [24] tick (u64)
+ *  [32] hits (u64)
+ *  [40] misses (u64)
+ *  [48] evictions (u64)
+ *  [56] reorg_purges (u64) */
+#define RCACHE_SIZE               64
+#define RCACHE_ENTRIES            0
+#define RCACHE_CAP                8
+#define RCACHE_COUNT              16
+#define RCACHE_TICK               24
+#define RCACHE_HITS               32
+#define RCACHE_MISSES             40
+#define RCACHE_EVICTIONS          48
+#define RCACHE_REORG_PURGES       56
+
 #endif /* MAKO_PROOF_HOST_DEFS_INC */
