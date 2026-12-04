@@ -662,4 +662,35 @@
 #define BMTR_TOTAL_EXEC_HI             176  /* u64: u128 hi */
 #define BMTR_TOTAL_DA_SIZE             184  /* u64 */
 
+/* BasePayloadAttributes (`MakoPayloadAttrs`, 160 bytes, 8-byte aligned).
+ * Flags bitmask (`BPATTR_FLAGS`):
+ *   bit 0: withdrawals present (Some)   bit 3: gas_limit present (Some)
+ *   bit 1: beacon_root present (Some)   bit 4: eip_1559_params present (Some)
+ *   bit 2: no_tx_pool == Some(true)     bit 5: min_base_fee present (Some) */
+#define BPATTR_SIZE                    160
+#define BPATTR_FLAGS                   0    /* u64: BPATTR_F_* bitmask */
+#define BPATTR_TIMESTAMP               8    /* u64: block timestamp (seconds) */
+#define BPATTR_PREV_RANDAO             16   /* B256 (32B) */
+#define BPATTR_FEE_RECIPIENT           48   /* Address (20B) + 4B pad */
+#define BPATTR_BEACON_ROOT             72   /* B256 (32B): parent_beacon_block_root */
+#define BPATTR_TXS_PTR                 104  /* const Slice *: forced EIP-2718 txs */
+#define BPATTR_TXS_COUNT               112  /* u64: forced tx count */
+#define BPATTR_GAS_LIMIT               120  /* u64: optional gas_limit */
+#define BPATTR_EIP1559_PARAMS          128  /* B64 (8B): be32 denom || be32 elast */
+#define BPATTR_MIN_BASE_FEE            136  /* u64: optional min_base_fee (Jovian+) */
+#define BPATTR_WD_RLP_PTR              144  /* const u8 *: pre-RLP withdrawals */
+#define BPATTR_WD_RLP_LEN              152  /* u64: byte len (0 -> 0xc0 empty list) */
+
+#define BPATTR_F_HAS_WITHDRAWALS       1
+#define BPATTR_F_HAS_BEACON_ROOT       2
+#define BPATTR_F_NO_TX_POOL            4
+#define BPATTR_F_HAS_GAS_LIMIT         8
+#define BPATTR_F_HAS_EIP1559           16
+#define BPATTR_F_HAS_MIN_BF            32
+
+/* Engine API / SSZ Execution Payload protocol limits (base-common-rpc-types-engine). */
+#define MAKO_MAX_TXS_PER_PAYLOAD       1048576   /* 1 << 20 */
+#define MAKO_MAX_WITHDRAWALS_PER_PAYLOAD 0       /* Base V2+ withdrawals must be empty */
+#define MAKO_MAX_DECOMP_ENVELOPE_BYTES 10485760  /* 10 MiB */
+
 #endif /* MAKO_LAYOUT_INC */
