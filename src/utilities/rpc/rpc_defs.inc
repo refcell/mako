@@ -130,4 +130,47 @@
 #define FLT_REG_SLOTS            16
 #define FLT_REG_SIZE             784
 
+/* RPC/Engine circuit breaker (MakoRpcBreaker) & 32-slot deadline tracker (MakoRpcSched). */
+#define RCB_STATE_CLOSED         0
+#define RCB_STATE_OPEN           1
+#define RCB_STATE_HALF_OPEN      2
+#define RCB_MAX_COOLDOWN_NS      86400000000000 /* 24 hours */
+
+/* MakoRpcBreaker: 80 bytes. */
+#define RCB_STATE                0
+#define RCB_FAIL_THRESH          8
+#define RCB_SUCCESS_THRESH       16
+#define RCB_COOLDOWN_NS          24
+#define RCB_HALF_OPEN_MAX        32
+#define RCB_FAIL_CNT             40
+#define RCB_SUCCESS_CNT          48
+#define RCB_HALF_INFLIGHT        56
+#define RCB_OPENED_AT_NS         64
+#define RCB_TRIP_COUNT           72
+#define RCB_SIZE                 80
+
+/* MakoRpcInflight: 40 bytes per slot; MakoRpcSched: 1344 bytes (64B hdr + 32 x 40B). */
+#define RSCH_MAX_SLOTS           32
+#define RSCH_PRIO_LOW            0
+#define RSCH_PRIO_NORMAL         1
+#define RSCH_PRIO_HIGH           2
+
+#define RSCH_ENT_ACTIVE          0
+#define RSCH_ENT_REQ_ID          8
+#define RSCH_ENT_DEADLINE        16
+#define RSCH_ENT_STARTED         24
+#define RSCH_ENT_PRIO            32
+#define RSCH_ENT_SIZE            40
+
+#define RSCH_NEXT_ID             0
+#define RSCH_ACTIVE_CNT          8
+#define RSCH_DEFAULT_TO_NS       16
+#define RSCH_COMPLETED           24
+#define RSCH_TIMED_OUT           32
+#define RSCH_REJECTED            40
+#define RSCH_LAST_RTT_NS         48
+#define RSCH_RESERVED            56
+#define RSCH_SLOTS               64
+#define RSCH_SIZE                1344
+
 #endif /* MAKO_RPC_DEFS_INC */
