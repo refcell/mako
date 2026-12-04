@@ -285,7 +285,7 @@ FN_BEGIN mako_bn254_g2_line_step
     mov     x0, x20
     mov     x1, x20
     add     x2, sp, #128
-    bl      SYM(mako_bn254_fp12_mul)
+    bl      SYM(mako_bn254_fp12_mul_by_034)
 
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
@@ -627,10 +627,7 @@ FN_BEGIN mako_bn254_final_exp_easy
 
     add     x0, sp, #416
     add     x1, sp, #32
-    bl      SYM(mako_bn254_fp12_frob_p)
-    add     x0, sp, #416
-    add     x1, sp, #416
-    bl      SYM(mako_bn254_fp12_frob_p)/* f2 = f1^(p^2) */
+    bl      SYM(mako_bn254_fp12_frob_p2)       /* f2 = f1^(p^2) */
 
     mov     x0, x19
     add     x1, sp, #416
@@ -657,13 +654,13 @@ FN_BEGIN mako_bn254_fe_hard_powers
     /* A = m^(2u) -> out4[0] scratch; B = A^2 (#32); C = A*B (#416) */
     mov     x0, x19
     mov     x1, x20
-    bl      SYM(mako_bn254_fp12_pow_u)
+    bl      SYM(mako_bn254_fp12_pow_u_cyc)
     mov     x0, x19
     mov     x1, x19
-    bl      SYM(mako_bn254_fp12_sqr)   /* A */
+    bl      SYM(mako_bn254_fp12_cyclotomic_sqr)   /* A */
     add     x0, sp, #32
     mov     x1, x19
-    bl      SYM(mako_bn254_fp12_sqr)   /* B */
+    bl      SYM(mako_bn254_fp12_cyclotomic_sqr)   /* B */
     add     x0, sp, #416
     mov     x1, x19
     add     x2, sp, #32
@@ -672,13 +669,13 @@ FN_BEGIN mako_bn254_fe_hard_powers
     /* D = C^u (#800); E = D^2 (#1184); F = E^u (#1568) */
     add     x0, sp, #800
     add     x1, sp, #416
-    bl      SYM(mako_bn254_fp12_pow_u)
+    bl      SYM(mako_bn254_fp12_pow_u_cyc)
     add     x0, sp, #1184
     add     x1, sp, #800
-    bl      SYM(mako_bn254_fp12_sqr)
+    bl      SYM(mako_bn254_fp12_cyclotomic_sqr)
     add     x0, sp, #1568
     add     x1, sp, #1184
-    bl      SYM(mako_bn254_fp12_pow_u)
+    bl      SYM(mako_bn254_fp12_pow_u_cyc)
 
     /* G = F*D (#1952); H = G*B -> out4[1] (m^l1) */
     add     x0, sp, #1952
@@ -744,20 +741,11 @@ FN_BEGIN mako_bn254_final_exp_hard
     /* l2 = l2^(p^2) */
     add     x0, sp, #800
     add     x1, sp, #800
-    bl      SYM(mako_bn254_fp12_frob_p)
-    add     x0, sp, #800
-    add     x1, sp, #800
-    bl      SYM(mako_bn254_fp12_frob_p)
+    bl      SYM(mako_bn254_fp12_frob_p2)
     /* l3 = l3^(p^3) */
     add     x0, sp, #1184
     add     x1, sp, #1184
-    bl      SYM(mako_bn254_fp12_frob_p)
-    add     x0, sp, #1184
-    add     x1, sp, #1184
-    bl      SYM(mako_bn254_fp12_frob_p)
-    add     x0, sp, #1184
-    add     x1, sp, #1184
-    bl      SYM(mako_bn254_fp12_frob_p)
+    bl      SYM(mako_bn254_fp12_frob_p3)
 
     add     x0, sp, #32
     add     x1, sp, #32

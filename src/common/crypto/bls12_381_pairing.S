@@ -493,7 +493,7 @@ FN_BEGIN mako_bls_miller_loop
     add     x0, sp, #352
     add     x1, sp, #352
     add     x2, sp, #928
-    bl      SYM(mako_bls_fp12_mul)
+    bl      SYM(mako_bls_fp12_mul_by_014)
 
     lsr     x9, x22, x23
     tbz     x9, #0, .Lbml_loop
@@ -507,7 +507,7 @@ FN_BEGIN mako_bls_miller_loop
     add     x0, sp, #352
     add     x1, sp, #352
     add     x2, sp, #928
-    bl      SYM(mako_bls_fp12_mul)
+    bl      SYM(mako_bls_fp12_mul_by_014)
     b       .Lbml_loop
 
 .Lbml_done:
@@ -549,11 +549,7 @@ FN_BEGIN mako_bls_final_exp_easy
 
     add     x0, sp, #640
     add     x1, sp, #64
-    bl      SYM(mako_bls_fp12_frob)
-
-    add     x0, sp, #640
-    add     x1, sp, #640
-    bl      SYM(mako_bls_fp12_frob)            /* t1 = t0^(p^2) */
+    bl      SYM(mako_bls_fp12_frob_p2)         /* t1 = t0^(p^2) */
 
     mov     x0, x19
     add     x1, sp, #640
@@ -622,10 +618,7 @@ FN_BEGIN mako_bls_final_exp_hard
 
     add     x0, sp, #1216
     add     x1, sp, #64
-    bl      SYM(mako_bls_fp12_frob)
-    add     x0, sp, #1216
-    add     x1, sp, #1216
-    bl      SYM(mako_bls_fp12_frob)            /* y2^(p^2) */
+    bl      SYM(mako_bls_fp12_frob_p2)         /* y2^(p^2) */
 
     add     x0, sp, #640
     add     x1, sp, #640
@@ -642,7 +635,7 @@ FN_BEGIN mako_bls_final_exp_hard
 
     add     x0, sp, #640
     add     x1, sp, #1792
-    bl      SYM(mako_bls_fp12_sqr)
+    bl      SYM(mako_bls_fp12_cyclotomic_sqr)
     add     x0, sp, #640
     add     x1, sp, #640
     add     x2, sp, #1792

@@ -52,6 +52,8 @@ _SZ2 = {
     "mako_bls_fp6_inv_c": 288,
     "mako_bls_fp6_inv": 288,
     "mako_bls_fp12_sqr": 576,
+    "mako_bls_fp12_sqr_complex": 576,
+    "mako_bls_fp12_cyclotomic_sqr": 576,
     "mako_bls_fp12_conj": 576,
     "mako_bls_fp12_inv": 576,
     "mako_bls_fp12_frob": 576,

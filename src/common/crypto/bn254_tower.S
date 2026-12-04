@@ -446,81 +446,7 @@ FN_END mako_bn254_fp2_cross
 
 /* F_p6 mul: c0=a0*b0+xi*(a1*b2+a2*b1), c1=(a0*b1+a1*b0)+xi*(a2*b2), c2=(a0*b2+a2*b0)+a1*b1. */
 FN_BEGIN mako_bn254_fp6_mul
-    sub     sp, sp, #512
-    stp     x29, x30, [sp, #0]
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    /* v0=#48, v1=#112, v2=#176, tmp=#240, out=#304..495 */
-    mov     x19, x0
-    mov     x20, x1
-    mov     x21, x2
-
-    add     x0, sp, #48
-    mov     x1, x20
-    mov     x2, x21
-    bl      SYM(mako_bn254_fp2_mul)
-    add     x0, sp, #112
-    add     x1, x20, #64
-    add     x2, x21, #64
-    bl      SYM(mako_bn254_fp2_mul)
-    add     x0, sp, #176
-    add     x1, x20, #128
-    add     x2, x21, #128
-    bl      SYM(mako_bn254_fp2_mul)
-
-    /* out.c0 = v0 + xi*(a1*b2 + a2*b1) */
-    add     x0, sp, #240
-    add     x1, x20, #64
-    add     x2, x20, #128
-    add     x3, x21, #64
-    add     x4, x21, #128
-    bl      SYM(mako_bn254_fp2_cross)
-    add     x0, sp, #240
-    add     x1, sp, #240
-    bl      SYM(mako_bn254_fp2_mul_xi)
-    add     x0, sp, #304
-    add     x1, sp, #48
-    add     x2, sp, #240
-    bl      SYM(mako_bn254_fp2_add)
-
-    /* out.c1 = (a0*b1 + a1*b0) + xi*v2 */
-    add     x0, sp, #240
-    mov     x1, x20
-    add     x2, x20, #64
-    mov     x3, x21
-    add     x4, x21, #64
-    bl      SYM(mako_bn254_fp2_cross)
-    add     x0, sp, #176
-    add     x1, sp, #176
-    bl      SYM(mako_bn254_fp2_mul_xi)
-    add     x0, sp, #368
-    add     x1, sp, #240
-    add     x2, sp, #176
-    bl      SYM(mako_bn254_fp2_add)
-
-    /* out.c2 = (a0*b2 + a2*b0) + v1 */
-    add     x0, sp, #240
-    mov     x1, x20
-    add     x2, x20, #128
-    mov     x3, x21
-    add     x4, x21, #128
-    bl      SYM(mako_bn254_fp2_cross)
-    add     x0, sp, #432
-    add     x1, sp, #240
-    add     x2, sp, #112
-    bl      SYM(mako_bn254_fp2_add)
-
-    mov     x0, x19
-    add     x1, sp, #304
-    mov     x2, #192
-    bl      SYM(mako_sha256_copy_bytes)
-
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp, #0]
-    add     sp, sp, #512
-    ret
+    b       SYM(mako_bn254_fp6_mul_karatsuba)
 FN_END mako_bn254_fp6_mul
 
 /* F_p6 inverse: A=a0^2-xi*a1*a2, B=xi*a2^2-a0*a1, C=a1^2-a0*a2, F=a0*A+xi*(a2*B+a1*C). */
@@ -679,12 +605,7 @@ FN_BEGIN mako_bn254_fp12_mul
 FN_END mako_bn254_fp12_mul
 
 FN_BEGIN mako_bn254_fp12_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_bn254_fp12_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_bn254_fp12_sqr_complex)
 FN_END mako_bn254_fp12_sqr
 
 FN_BEGIN mako_bn254_fp12_conj

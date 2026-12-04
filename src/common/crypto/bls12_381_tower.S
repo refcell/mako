@@ -822,12 +822,7 @@ FN_BEGIN mako_bls_fp12_mul
 FN_END mako_bls_fp12_mul
 
 FN_BEGIN mako_bls_fp12_sqr
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x2, x1
-    bl      SYM(mako_bls_fp12_mul)
-    ldp     x29, x30, [sp], #16
-    ret
+    b       SYM(mako_bls_fp12_sqr_complex)
 FN_END mako_bls_fp12_sqr
 
 FN_BEGIN mako_bls_fp12_conj
@@ -982,7 +977,7 @@ FN_BEGIN mako_bls_fp12_pow_x
     sub     x22, x22, #1
     add     x0, sp, #64
     add     x1, sp, #64
-    bl      SYM(mako_bls_fp12_sqr)
+    bl      SYM(mako_bls_fp12_cyclotomic_sqr)
     lsr     x9, x21, x22
     tbz     x9, #0, .Lbpx_loop
     add     x0, sp, #64

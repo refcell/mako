@@ -42,16 +42,18 @@ def _pair_handler(
         "mako_bn254_fp2_neg": 64, "mako_bn254_fp2_conj": 64,
         "mako_bn254_fp2_sqr": 64, "mako_bn254_fp2_inv": 64,
         "mako_bn254_g2_frob_p": 128,
-        "mako_bn254_fp12_sqr": 384, "mako_bn254_fp12_conj": 384,
-        "mako_bn254_fp12_inv": 384, "mako_bn254_fp12_frob_p": 384,
-        "mako_bn254_fp12_pow_u": 384,
+        "mako_bn254_fp12_sqr": 384, "mako_bn254_fp12_cyclotomic_sqr": 384,
+        "mako_bn254_fp12_conj": 384, "mako_bn254_fp12_inv": 384,
+        "mako_bn254_fp12_frob_p": 384, "mako_bn254_fp12_frob_p2": 384,
+        "mako_bn254_fp12_frob_p3": 384,
+        "mako_bn254_fp12_pow_u": 384, "mako_bn254_fp12_pow_u_cyc": 384,
         "mako_bn254_final_exp_easy": 384, "mako_bn254_final_exp_hard": 384,
         "mako_bn254_final_exp": 384,
     }
     sz3 = {
         "mako_bn254_fp_mul": 32,
         "mako_bn254_fp2_add": 64, "mako_bn254_fp2_sub": 64, "mako_bn254_fp2_mul": 64,
-        "mako_bn254_fp12_mul": 384,
+        "mako_bn254_fp12_mul": 384, "mako_bn254_fp12_mul_by_034": 384,
     }
     if target in sz2:
         sz = sz2[target]

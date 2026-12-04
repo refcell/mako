@@ -37,12 +37,13 @@ def _tower_handler(
         "mako_bn254_fp2_neg": 64, "mako_bn254_fp2_conj": 64,
         "mako_bn254_fp2_sqr": 64, "mako_bn254_fp2_mul_xi": 64, "mako_bn254_fp2_inv": 64,
         "mako_bn254_fp6_neg": 192, "mako_bn254_fp6_mul_v": 192, "mako_bn254_fp6_inv": 192,
-        "mako_bn254_fp12_sqr": 384,
+        "mako_bn254_fp12_sqr": 384, "mako_bn254_fp12_sqr_complex": 384,
     }
     sz_map_3 = {
         "mako_bn254_fp_add": 32, "mako_bn254_fp_sub": 32, "mako_bn254_fp_mul": 32,
         "mako_bn254_fp2_add": 64, "mako_bn254_fp2_sub": 64, "mako_bn254_fp2_mul": 64,
         "mako_bn254_fp6_add": 192, "mako_bn254_fp6_sub": 192, "mako_bn254_fp6_mul": 192,
+        "mako_bn254_fp6_mul_karatsuba": 192,
         "mako_bn254_fp12_mul": 384,
     }
     if target in sz_map_2:
