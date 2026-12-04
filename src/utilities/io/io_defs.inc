@@ -95,4 +95,25 @@
 #define EVL_KIND_TIMER        1
 #define EVL_KIND_FD           2
 
+/* Zero-alloc buffered stream reader/writer over IoVtable (src/utilities/io/bufio.S). */
+#define BUFIO_MAX_CAP         65536
+#define BUFIO_MAX_RETRIES     64
+
+/* MakoBufReader: 48 bytes. */
+#define BUFR_VT               0
+#define BUFR_BUF              8
+#define BUFR_CAP              16
+#define BUFR_POS              24
+#define BUFR_LEN              32
+#define BUFR_EOF              40
+#define BUFR_SIZE             48
+
+/* MakoBufWriter: 40 bytes. */
+#define BUFW_VT               0
+#define BUFW_BUF              8
+#define BUFW_CAP              16
+#define BUFW_LEN              24
+#define BUFW_WRITTEN          32
+#define BUFW_SIZE             40
+
 #endif /* MAKO_IO_DEFS_INC */
